@@ -495,11 +495,13 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: "-C force-unwind-tables=no"
+          CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS: "-C force-unwind-tables=no"
         run: |
           bunx tauri android build --apk --split-per-abi
           bunx tauri android build --apk
           cd src-tauri/gen/android
-          ./gradlew :app:assembleArm64FcmRelease :app:assembleArmFcmRelease :app:assembleUniversalFcmRelease
+          ./gradlew :app:assembleArm64FcmRelease :app:assembleArmFcmRelease :app:assembleUniversalFcmRelease -x rustBuildArm64Release -x rustBuildArmRelease -x rustBuildX86Release -x rustBuildX86_64Release -x rustBuildUniversalRelease
 
       - name: List All Android Outputs
         run: |
