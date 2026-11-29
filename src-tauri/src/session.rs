@@ -290,6 +290,20 @@ impl SessionManager {
             .unwrap_or_default()
     }
 
+    pub async fn active_local_id_value(&self) -> Option<u64> {
+        *self.active_local_id.read().await
+    }
+
+    pub async fn disconnect_all_clients(&self) {
+        let clients: Vec<(u64, MaxClient)> = {
+            let mut map = self.clients.write().unwrap_or_else(|e| e.into_inner());
+            map.drain().collect()
+        };
+        for (_, client) in clients {
+            client.disconnect().await;
+        }
+    }
+
     pub fn active_client(&self) -> MaxClient {
         if let Ok(lid_guard) = self.active_local_id.try_read() {
             if let Some(lid) = *lid_guard {
@@ -718,8 +732,16 @@ impl SessionManager {
                 .resolve_root()
                 .map(|r| is_notify_when_inactive_at(&r, local_id))
                 .unwrap_or(false);
-            let should_reconnect =
-                !token_invalid && !self.is_suppress_reconnect().await && (is_active || bg_wanted);
+            #[cfg(target_os = "android")]
+            let bg_allowed = crate::daemon::is_app_foreground()
+                || crate::daemon::is_background_notifications_enabled();
+            #[cfg(not(target_os = "android"))]
+            let bg_allowed = true;
+
+            let should_reconnect = !token_invalid
+                && !self.is_suppress_reconnect().await
+                && bg_allowed
+                && (is_active || bg_wanted);
 
             if should_reconnect {
                 self.reconnect_notify.notify_one();
@@ -758,8 +780,15 @@ impl SessionManager {
                     .get(&local_id)
                     .map(|rt| rt.token_invalid)
                     .unwrap_or(false);
+                #[cfg(target_os = "android")]
+                let bg_disallowed = !crate::daemon::is_app_foreground()
+                    && !crate::daemon::is_background_notifications_enabled();
+                #[cfg(not(target_os = "android"))]
+                let bg_disallowed = false;
+
                 let stop = token_invalid
                     || mgr.is_suppress_reconnect().await
+                    || bg_disallowed
                     || (is_active && !mgr.is_ui_attached());
                 if stop {
                     break;

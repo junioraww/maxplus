@@ -14,6 +14,12 @@
   import { proxyConfig, loadProxyConfig } from "$lib/stores/proxySettings";
   import { callRecordSettings } from "$lib/services/callRecorder";
   import { getCurrentAccount, setAccountMeta } from "$lib/stores/accounts";
+  import {
+    clientSettings,
+    initClientSettings,
+    setAndroidBackgroundNotifications,
+  } from "$lib/stores/clientSettings";
+  import { platform } from "@tauri-apps/plugin-os";
   import API from "$lib/stores/api";
   import Switch from "$components/common/Switch.svelte";
 
@@ -22,6 +28,7 @@
 
   $: from = $page.url.searchParams.get("from") || "/?card=settings";
 
+  let isAndroid = false;
   let currentAccId = null;
   let presenceEnabled = true;
   let telemetryMode = "fake";
@@ -36,6 +43,12 @@
       : "Отключен";
 
   onMount(async () => {
+    try {
+      isAndroid = platform() === "android";
+    } catch {
+      isAndroid = typeof navigator !== "undefined" && /android/i.test(navigator.userAgent || "");
+    }
+    initClientSettings();
     loadProxyConfig();
     const acc = await getCurrentAccount().catch(() => null);
     if (acc?.id) {
@@ -101,6 +114,30 @@
   {/if}
 
   <div class="content-container">
+    {#if isAndroid}
+      <div class="section-header">
+        <h2>Уведомления</h2>
+      </div>
+
+      <div class="settings-card">
+        <div
+          class="toggle-row"
+          on:click={() => setAndroidBackgroundNotifications(!$clientSettings.androidBackgroundNotifications)}
+        >
+          <div class="toggle-info">
+            <span class="toggle-title">Фоновые уведомления</span>
+            <span class="toggle-desc"
+              >Поддерживать подключение в фоне для мгновенных уведомлений и звонков</span
+            >
+          </div>
+          <Switch
+            checked={$clientSettings.androidBackgroundNotifications}
+            ariaLabel="Фоновые уведомления"
+          />
+        </div>
+      </div>
+    {/if}
+
     <div class="section-header">
       <h2>Сеть и активность</h2>
     </div>

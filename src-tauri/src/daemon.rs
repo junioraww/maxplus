@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 
 static DAEMON_RUNNING: AtomicBool = AtomicBool::new(false);
 static APP_IN_FOREGROUND: AtomicBool = AtomicBool::new(false);
+static BACKGROUND_NOTIFICATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
 static DAEMON_RECONNECT_NOTIFY: OnceLock<Arc<Notify>> = OnceLock::new();
 static DAEMON_RT_HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
@@ -28,6 +29,159 @@ pub fn is_daemon_running() -> bool {
     DAEMON_RUNNING.load(Ordering::SeqCst)
 }
 
+pub fn is_background_notifications_enabled() -> bool {
+    BACKGROUND_NOTIFICATIONS_ENABLED.load(Ordering::SeqCst)
+}
+
+fn client_settings_path(root: &std::path::Path) -> std::path::PathBuf {
+    root.join("data").join("common").join("client_settings")
+}
+
+pub fn load_background_notifications_setting(root: &std::path::Path) -> bool {
+    let path = client_settings_path(root);
+    let enabled = crate::stores::Storage::new(None)
+        .load(&path)
+        .and_then(|v| v.get("androidBackgroundNotifications").and_then(|b| b.as_bool()))
+        .unwrap_or(true);
+    BACKGROUND_NOTIFICATIONS_ENABLED.store(enabled, Ordering::SeqCst);
+    enabled
+}
+
+pub fn save_background_notifications_setting(root: &std::path::Path, enabled: bool) {
+    BACKGROUND_NOTIFICATIONS_ENABLED.store(enabled, Ordering::SeqCst);
+    let path = client_settings_path(root);
+    let storage = crate::stores::Storage::new(None);
+    let mut data = storage.load(&path).unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = data.as_object_mut() {
+        obj.insert(
+            "androidBackgroundNotifications".to_string(),
+            serde_json::json!(enabled),
+        );
+    } else {
+        data = serde_json::json!({ "androidBackgroundNotifications": enabled });
+    }
+    let _ = storage.save(&path, &data);
+}
+
+#[cfg(target_os = "android")]
+fn jni_is_background_daemon_enabled() -> Option<bool> {
+    let vm = crate::notifications::GLOBAL_JVM.get()?;
+    vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
+        let res = if let Some(global_cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
+            env.call_static_method(
+                global_cls.as_obj(),
+                jni_str!("isBackgroundDaemonEnabled"),
+                jni_sig!("()Z"),
+                &[],
+            )?
+            .z()?
+        } else {
+            let main_class = env.find_class(jni_str!("me/junioraww/max/MainActivity"))?;
+            env.call_static_method(
+                main_class,
+                jni_str!("isBackgroundDaemonEnabled"),
+                jni_sig!("()Z"),
+                &[],
+            )?
+            .z()?
+        };
+        Ok(res)
+    })
+    .ok()
+}
+
+#[cfg(target_os = "android")]
+fn jni_set_background_daemon_enabled(enabled: bool) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+            let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+                if let Some(global_cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
+                    let _ = env.call_static_method(
+                        global_cls.as_obj(),
+                        jni_str!("setBackgroundDaemonEnabled"),
+                        jni_sig!("(Z)V"),
+                        &[jni::objects::JValue::Bool(enabled)],
+                    );
+                } else {
+                    let main_class = env.find_class(jni_str!("me/junioraww/max/MainActivity"))?;
+                    let _ = env.call_static_method(
+                        main_class,
+                        jni_str!("setBackgroundDaemonEnabled"),
+                        jni_sig!("(Z)V"),
+                        &[jni::objects::JValue::Bool(enabled)],
+                    );
+                }
+                Ok(())
+            });
+        }
+    }));
+}
+
+pub fn init_background_notifications_state(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(root) = app.path().app_data_dir() else {
+        return;
+    };
+    let stored = load_background_notifications_setting(&root);
+    #[cfg(target_os = "android")]
+    {
+        if let Some(native_enabled) = jni_is_background_daemon_enabled() {
+            if native_enabled != stored {
+                save_background_notifications_setting(&root, native_enabled);
+            } else {
+                BACKGROUND_NOTIFICATIONS_ENABLED.store(native_enabled, Ordering::SeqCst);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = stored;
+        BACKGROUND_NOTIFICATIONS_ENABLED.store(true, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+pub async fn get_background_notifications_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri::Manager;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "android")]
+    {
+        if let Some(native_enabled) = jni_is_background_daemon_enabled() {
+            let stored = load_background_notifications_setting(&root);
+            if native_enabled != stored {
+                save_background_notifications_setting(&root, native_enabled);
+            } else {
+                BACKGROUND_NOTIFICATIONS_ENABLED.store(native_enabled, Ordering::SeqCst);
+            }
+            return Ok(native_enabled);
+        }
+    }
+    Ok(load_background_notifications_setting(&root))
+}
+
+#[tauri::command]
+pub async fn set_background_notifications_enabled(
+    app: tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    save_background_notifications_setting(&root, enabled);
+
+    #[cfg(target_os = "android")]
+    {
+        jni_set_background_daemon_enabled(enabled);
+        if !enabled {
+            stop_daemon();
+            if !is_app_foreground() {
+                crate::session::manager().disconnect_all_clients().await;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub fn set_app_foreground(in_foreground: bool) {
     let prev = APP_IN_FOREGROUND.swap(in_foreground, Ordering::SeqCst);
     if prev == in_foreground {
@@ -35,7 +189,8 @@ pub fn set_app_foreground(in_foreground: bool) {
     }
 
     let spawn_update = || {
-        let client = crate::session::manager().active_client();
+        let mgr = crate::session::manager();
+        let client = mgr.active_client();
         async move {
             client.set_presence(in_foreground).await;
             if client.is_connected().await && client.is_synced().await {
@@ -45,13 +200,48 @@ pub fn set_app_foreground(in_foreground: bool) {
                     .is_err()
                 {
                     if in_foreground && !client.probe_liveness().await {
-                        trigger_daemon_reconnect();
+                        if is_daemon_running() {
+                            trigger_daemon_reconnect();
+                        } else if let (Some(lid), Some(root)) =
+                            (mgr.active_local_id_value().await, mgr.resolve_root())
+                        {
+                            if !mgr.is_suppress_reconnect().await && !mgr.is_token_invalid().await {
+                                if let Ok((reused, snapshot)) =
+                                    mgr.ensure_session_for_account(&root, Some(lid), true).await
+                                {
+                                    mgr.emit_to_ui(
+                                        "session:online",
+                                        serde_json::json!({ "reused": reused, "snapshot": snapshot }),
+                                    );
+                                }
+                            }
+                        }
                     }
                 } else if in_foreground {
-                    crate::session::manager().emit_to_ui("session:foreground", serde_json::json!({}));
+                    mgr.emit_to_ui("session:foreground", serde_json::json!({}));
                 }
             } else if in_foreground {
-                trigger_daemon_reconnect();
+                if is_daemon_running() {
+                    trigger_daemon_reconnect();
+                } else if let (Some(lid), Some(root)) =
+                    (mgr.active_local_id_value().await, mgr.resolve_root())
+                {
+                    if !mgr.is_suppress_reconnect().await && !mgr.is_token_invalid().await {
+                        if let Ok((reused, snapshot)) =
+                            mgr.ensure_session_for_account(&root, Some(lid), true).await
+                        {
+                            mgr.emit_to_ui(
+                                "session:online",
+                                serde_json::json!({ "reused": reused, "snapshot": snapshot }),
+                            );
+                        }
+                    }
+                }
+            }
+
+            #[cfg(target_os = "android")]
+            if !in_foreground && !is_background_notifications_enabled() {
+                mgr.disconnect_all_clients().await;
             }
         }
     };
@@ -60,6 +250,8 @@ pub fn set_app_foreground(in_foreground: bool) {
         handle.spawn(spawn_update());
     } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
         handle.spawn(spawn_update());
+    } else {
+        tauri::async_runtime::spawn(spawn_update());
     }
 }
 
@@ -601,6 +793,16 @@ pub async fn handle_daemon_packet(val: &Value, account: i64, app_dir: &str, clie
 }
 
 pub fn start_daemon(app_dir: String, account_id: i64) {
+    let root = crate::stores::resolve_app_root(&app_dir);
+    if !load_background_notifications_setting(&root) {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    if jni_is_background_daemon_enabled() == Some(false) {
+        save_background_notifications_setting(&root, false);
+        return;
+    }
+
     if DAEMON_RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -752,4 +954,44 @@ pub extern "system" fn Java_me_junioraww_max_AppState_notifyAppStateNative<'loca
     in_foreground: jboolean,
 ) {
     set_app_foreground(in_foreground);
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_me_junioraww_max_DaemonControlReceiver_onDaemonDisabledNative<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    app_dir: JString<'local>,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let rust_app_dir: String = match unowned_env.with_env(|env| {
+            app_dir.try_to_string(env)
+        }).into_outcome() {
+            jni::Outcome::Ok(v) => v,
+            _ => return,
+        };
+
+        let root = crate::stores::resolve_app_root(&rust_app_dir);
+        save_background_notifications_setting(&root, false);
+        stop_daemon();
+
+        let mgr = crate::session::manager();
+        mgr.emit_to_ui(
+            "client-settings:changed",
+            serde_json::json!({ "androidBackgroundNotifications": false }),
+        );
+
+        if !is_app_foreground() {
+            let disconnect_fut = async move {
+                crate::session::manager().disconnect_all_clients().await;
+            };
+            if let Some(handle) = DAEMON_RT_HANDLE.get() {
+                handle.spawn(disconnect_fut);
+            } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(disconnect_fut);
+            } else {
+                tauri::async_runtime::spawn(disconnect_fut);
+            }
+        }
+    }));
 }

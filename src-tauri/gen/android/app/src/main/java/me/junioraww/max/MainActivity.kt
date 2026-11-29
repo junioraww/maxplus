@@ -61,6 +61,27 @@ class MainActivity : TauriActivity() {
     }
 
     @JvmStatic
+    fun isBackgroundDaemonEnabled(): Boolean {
+      val ctx = getApplicationContextStatic() ?: return true
+      return MaxBackgroundService.isEnabled(ctx)
+    }
+
+    @JvmStatic
+    fun setBackgroundDaemonEnabled(enabled: Boolean) {
+      val ctx = getApplicationContextStatic() ?: return
+      MaxBackgroundService.setEnabled(ctx, enabled)
+      if (enabled) {
+        if (BuildConfig.USE_PUSHLESS_DAEMON) {
+          MaxBackgroundService.start(ctx)
+          MaxDaemonWatchdogWorker.schedule(ctx)
+        }
+      } else {
+        MaxBackgroundService.stop(ctx)
+        MaxDaemonWatchdogWorker.cancel(ctx)
+      }
+    }
+
+    @JvmStatic
     fun checkVpnTunnelState(): Boolean {
       val ctx = getApplicationContextStatic() ?: return false
       return try {
