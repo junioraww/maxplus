@@ -71,9 +71,23 @@ class ScreenCaptureService : Service() {
     private val clients = CopyOnWriteArrayList<OutputStream>()
     private val wsClients = CopyOnWriteArrayList<OutputStream>()
     private var reusableBitmap: Bitmap? = null
+    @Volatile
+    private var lastJpegBytes: ByteArray? = null
     private var targetWidth = 720
     private var targetHeight = 1280
     private var isStreaming = false
+    private var keepaliveHandler: Handler? = null
+    private val keepaliveRunnable = object : Runnable {
+        override fun run() {
+            if (!isStreaming) return
+            lastJpegBytes?.let { bytes ->
+                if (wsClients.isNotEmpty()) {
+                    broadcastWsFrame(bytes)
+                }
+            }
+            keepaliveHandler?.postDelayed(this, 250L)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -91,12 +105,19 @@ class ScreenCaptureService : Service() {
     }
 
     private fun startCaptureSession() {
-        createNotificationChannel()
-        val notification = buildForegroundNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            createNotificationChannel()
+            val notification = buildForegroundNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("MaxPlus", "ScreenCaptureService startForeground failed", e)
+            MainActivity.instance?.notifyScreenCaptureResultNative(false, 0, 0, 0)
+            stopSelf()
+            return
         }
 
         val code = pendingResultCode
@@ -156,8 +177,11 @@ class ScreenCaptureService : Service() {
             }, handler)
 
             isStreaming = true
+            keepaliveHandler = handler
+            handler.postDelayed(keepaliveRunnable, 250L)
             MainActivity.instance?.notifyScreenCaptureResultNative(true, port, targetWidth, targetHeight)
         } catch (e: Throwable) {
+            android.util.Log.e("MaxPlus", "ScreenCaptureService capture setup failed", e)
             teardown()
             MainActivity.instance?.notifyScreenCaptureResultNative(false, 0, 0, 0)
             stopSelf()
@@ -231,6 +255,7 @@ class ScreenCaptureService : Service() {
                     out.write(handshake.toByteArray(Charsets.US_ASCII))
                     out.flush()
                     wsClients.add(out)
+                    lastJpegBytes?.let { sendWsFrameToClient(out, it) }
                 } else {
                     val header = "HTTP/1.1 200 OK\r\n" +
                         "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
@@ -284,6 +309,7 @@ class ScreenCaptureService : Service() {
                 try { frameBitmap.recycle() } catch (_: Throwable) {}
             }
 
+            lastJpegBytes = jpegBytes
             broadcastFrame(jpegBytes)
         } catch (_: Throwable) {
         } finally {
@@ -308,35 +334,53 @@ class ScreenCaptureService : Service() {
             }
         }
         if (wsClients.isNotEmpty()) {
-            val len = bytes.size
-            val wsHeader = when {
-                len <= 125 -> byteArrayOf(0x82.toByte(), len.toByte())
-                len <= 65535 -> byteArrayOf(
-                    0x82.toByte(),
-                    126.toByte(),
-                    ((len ushr 8) and 0xFF).toByte(),
-                    (len and 0xFF).toByte()
-                )
-                else -> byteArrayOf(
-                    0x82.toByte(),
-                    127.toByte(),
-                    0, 0, 0, 0,
-                    ((len ushr 24) and 0xFF).toByte(),
-                    ((len ushr 16) and 0xFF).toByte(),
-                    ((len ushr 8) and 0xFF).toByte(),
-                    (len and 0xFF).toByte()
-                )
+            broadcastWsFrame(bytes)
+        }
+    }
+
+    private fun buildWsHeader(len: Int): ByteArray = when {
+        len <= 125 -> byteArrayOf(0x82.toByte(), len.toByte())
+        len <= 65535 -> byteArrayOf(
+            0x82.toByte(),
+            126.toByte(),
+            ((len ushr 8) and 0xFF).toByte(),
+            (len and 0xFF).toByte()
+        )
+        else -> byteArrayOf(
+            0x82.toByte(),
+            127.toByte(),
+            0, 0, 0, 0,
+            ((len ushr 24) and 0xFF).toByte(),
+            ((len ushr 16) and 0xFF).toByte(),
+            ((len ushr 8) and 0xFF).toByte(),
+            (len and 0xFF).toByte()
+        )
+    }
+
+    private fun sendWsFrameToClient(client: OutputStream, bytes: ByteArray) {
+        try {
+            val wsHeader = buildWsHeader(bytes.size)
+            synchronized(client) {
+                client.write(wsHeader)
+                client.write(bytes)
+                client.flush()
             }
-            for (client in wsClients) {
-                try {
-                    synchronized(client) {
-                        client.write(wsHeader)
-                        client.write(bytes)
-                        client.flush()
-                    }
-                } catch (_: Throwable) {
-                    wsClients.remove(client)
+        } catch (_: Throwable) {
+            wsClients.remove(client)
+        }
+    }
+
+    private fun broadcastWsFrame(bytes: ByteArray) {
+        val wsHeader = buildWsHeader(bytes.size)
+        for (client in wsClients) {
+            try {
+                synchronized(client) {
+                    client.write(wsHeader)
+                    client.write(bytes)
+                    client.flush()
                 }
+            } catch (_: Throwable) {
+                wsClients.remove(client)
             }
         }
     }
@@ -379,6 +423,9 @@ class ScreenCaptureService : Service() {
     private fun teardown() {
         if (!isStreaming && mediaProjection == null && virtualDisplay == null && imageReader == null) return
         isStreaming = false
+        keepaliveHandler?.removeCallbacks(keepaliveRunnable)
+        keepaliveHandler = null
+        lastJpegBytes = null
         pendingResultCode = 0
         pendingResultData = null
 
