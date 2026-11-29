@@ -19,6 +19,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicInteger
 
 class MaxBackgroundService : Service() {
 
@@ -35,6 +36,66 @@ class MaxBackgroundService : Service() {
         @JvmStatic
         @Volatile
         var isDaemonConnected = false
+
+        private val receivedNotificationCount = AtomicInteger(0)
+
+        @JvmStatic
+        fun incrementNotificationCount(context: Context) {
+            receivedNotificationCount.incrementAndGet()
+            if (isServiceRunning) {
+                refreshNotification(context)
+            }
+        }
+
+        fun refreshNotification(context: Context) {
+            try {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(SERVICE_NOTIFICATION_ID, buildServiceNotification(context))
+            } catch (e: Throwable) {
+                Log.w("MaxPlus", "Failed to refresh service notification", e)
+            }
+        }
+
+        fun buildServiceNotification(context: Context): Notification {
+            val stopIntent = PendingIntent.getBroadcast(
+                context,
+                101,
+                Intent(context, DaemonControlReceiver::class.java).apply {
+                    action = ACTION_STOP_DAEMON
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val openIntent = PendingIntent.getActivity(
+                context,
+                102,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val count = receivedNotificationCount.get()
+            val contentText = if (count > 0) {
+                "Фоновые уведомления · $count"
+            } else {
+                "Фоновые уведомления"
+            }
+
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("MAX+")
+                .setContentText(contentText)
+                .setOngoing(true)
+                .setSilent(true)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setContentIntent(openIntent)
+                .addAction(0, "Отключить", stopIntent)
+                .build()
+        }
 
         fun isEnabled(context: Context): Boolean {
             return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -122,6 +183,7 @@ class MaxBackgroundService : Service() {
             Log.e("MaxPlus", "serviceWakeLock acquire error", e)
         }
         isServiceRunning = true
+        receivedNotificationCount.set(0)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -146,6 +208,7 @@ class MaxBackgroundService : Service() {
     override fun onDestroy() {
         isServiceRunning = false
         isDaemonConnected = false
+        receivedNotificationCount.set(0)
         try {
             if (serviceWakeLock?.isHeld == true) serviceWakeLock?.release()
         } catch (_: Throwable) {}
@@ -163,10 +226,11 @@ class MaxBackgroundService : Service() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing == null || existing.name != "Фоновые уведомления") {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    "Служба связи MAX+",
+                    "Фоновые уведомления",
                     NotificationManager.IMPORTANCE_MIN
                 ).apply {
                     description = "Поддержание соединения для входящих звонков и сообщений"
@@ -181,36 +245,7 @@ class MaxBackgroundService : Service() {
     }
 
     private fun startForegroundServiceNotification() {
-        val stopIntent = PendingIntent.getBroadcast(
-            this,
-            101,
-            Intent(this, DaemonControlReceiver::class.java).apply {
-                action = ACTION_STOP_DAEMON
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val openIntent = PendingIntent.getActivity(
-            this,
-            102,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("MAX+")
-            .setContentText("Фоновая служба связи активна")
-            .setOngoing(true)
-            .setSilent(true)
-            .setShowWhen(false)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setContentIntent(openIntent)
-            .addAction(0, "Отключить", stopIntent)
-            .build()
+        val notification = buildServiceNotification(this)
 
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING

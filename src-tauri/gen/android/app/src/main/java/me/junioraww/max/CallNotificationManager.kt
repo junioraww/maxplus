@@ -258,6 +258,7 @@ object CallNotificationManager {
 
     val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     notificationManager.notify(CALL_NOTIFICATION_ID, builder.build())
+    MaxBackgroundService.incrementNotificationCount(context)
 
     acquireScreenWakeLock(context)
     playAlerts(context, soundEnabled, vibrationEnabled)

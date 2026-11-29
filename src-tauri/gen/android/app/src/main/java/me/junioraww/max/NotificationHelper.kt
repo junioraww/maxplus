@@ -359,6 +359,7 @@ class NotificationHelper(private val ctx: Context) {
     }
 
     manager().notify(notifId, builder.build())
+    MaxBackgroundService.incrementNotificationCount(ctx)
   }
   
   fun handleEditMessage(data: Map<String, String>) {
@@ -630,6 +631,9 @@ class NotificationHelper(private val ctx: Context) {
 
     manager().notify(tagFor(account, chatId), notifId, builder.build())
     updateGroupSummary(account, accountLabel)
+    if (!alertOnce) {
+      MaxBackgroundService.incrementNotificationCount(ctx)
+    }
   }
 
   internal fun updateGroupSummary(account: Long, accountLabel: String = getAccountLabel(account)) {
