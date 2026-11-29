@@ -133,23 +133,15 @@ function labelLocalTracks(sdp, userId, cameraTrackId, screenTrackId) {
       .replace(new RegExp(`^(a=ssrc:\\d+ msid:\\S+) ${escaped}\\s*$`, 'gm'), `$1 ${prefix}:sCAMERA`)
       .replace(new RegExp(`^(a=ssrc:\\d+ label:)${escaped}\\s*$`, 'gm'), `$1${prefix}:sCAMERA`);
     if (!result.includes(`${prefix}:sCAMERA`) && !screenTrackId) {
-      const lines = result.split('\n');
-      let inVideo = false;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (line.startsWith('m=')) {
-          inVideo = line.startsWith('m=video');
-        } else if (inVideo) {
-          if (line.startsWith('a=msid:')) {
-            lines[i] = line.replace(/^a=msid:(\S+)\s+\S+/, `a=msid:$1 ${prefix}:sCAMERA`);
-          } else if (line.startsWith('a=ssrc:') && line.includes(' msid:')) {
-            lines[i] = line.replace(/^(a=ssrc:\d+\s+msid:\S+)\s+\S+/, `$1 ${prefix}:sCAMERA`);
-          } else if (line.startsWith('a=ssrc:') && line.includes(' label:')) {
-            lines[i] = line.replace(/^(a=ssrc:\d+\s+label:)\S+/, `$1${prefix}:sCAMERA`);
-          }
-        }
-      }
-      result = lines.join('\n');
+      const sections = result.split(/(?=^m=)/m);
+      result = sections.map(sec => {
+        if (!sec.startsWith('m=video')) return sec;
+        if (!/^a=(sendonly|sendrecv)\s*$/m.test(sec)) return sec;
+        return sec
+          .replace(/^a=msid:(\S+)\s+\S+/gm, `a=msid:$1 ${prefix}:sCAMERA`)
+          .replace(/^(a=ssrc:\d+\s+msid:\S+)\s+\S+/gm, `$1 ${prefix}:sCAMERA`)
+          .replace(/^(a=ssrc:\d+\s+label:)\S+/gm, `$1${prefix}:sCAMERA`);
+      }).join('');
     }
   }
   if (screenTrackId) {
@@ -159,23 +151,15 @@ function labelLocalTracks(sdp, userId, cameraTrackId, screenTrackId) {
       .replace(new RegExp(`^(a=ssrc:\\d+ msid:\\S+) ${escaped}\\s*$`, 'gm'), `$1 ${prefix}:sSCREEN`)
       .replace(new RegExp(`^(a=ssrc:\\d+ label:)${escaped}\\s*$`, 'gm'), `$1${prefix}:sSCREEN`);
     if (!result.includes(`${prefix}:sSCREEN`) && !cameraTrackId) {
-      const lines = result.split('\n');
-      let inVideo = false;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (line.startsWith('m=')) {
-          inVideo = line.startsWith('m=video');
-        } else if (inVideo) {
-          if (line.startsWith('a=msid:')) {
-            lines[i] = line.replace(/^a=msid:(\S+)\s+\S+/, `a=msid:$1 ${prefix}:sSCREEN`);
-          } else if (line.startsWith('a=ssrc:') && line.includes(' msid:')) {
-            lines[i] = line.replace(/^(a=ssrc:\d+\s+msid:\S+)\s+\S+/, `$1 ${prefix}:sSCREEN`);
-          } else if (line.startsWith('a=ssrc:') && line.includes(' label:')) {
-            lines[i] = line.replace(/^(a=ssrc:\d+\s+label:)\S+/, `$1${prefix}:sSCREEN`);
-          }
-        }
-      }
-      result = lines.join('\n');
+      const sections = result.split(/(?=^m=)/m);
+      result = sections.map(sec => {
+        if (!sec.startsWith('m=video')) return sec;
+        if (!/^a=(sendonly|sendrecv)\s*$/m.test(sec)) return sec;
+        return sec
+          .replace(/^a=msid:(\S+)\s+\S+/gm, `a=msid:$1 ${prefix}:sSCREEN`)
+          .replace(/^(a=ssrc:\d+\s+msid:\S+)\s+\S+/gm, `$1 ${prefix}:sSCREEN`)
+          .replace(/^(a=ssrc:\d+\s+label:)\S+/gm, `$1${prefix}:sSCREEN`);
+      }).join('');
     }
   }
   return result;
@@ -525,6 +509,7 @@ class MaxCallSession {
   #remoteDtlsFingerprint = null;
   #androidScreenCapture = null;
   #unlistenScreenCaptureStopped = null;
+  #attachedCanvases = new Set();
   #cameraToggling = false;
   #remoteStream = null;
   #participantStreams = new Map();
@@ -573,10 +558,9 @@ class MaxCallSession {
   get encryption() { return this.#encryption; }
 
   #applyTrackLabels(sdp) {
-    const isScreen = Boolean(get(activeCall).screenOn);
     const isVideo = Boolean(get(activeCall).videoOn);
     const camTrack = this.#cameraStream?.getVideoTracks()[0]?.id || (isLinuxClient && isVideo ? 'camera0' : null);
-    const scrTrack = this.#screenStream?.getVideoTracks()[0]?.id || (isLinuxClient && isScreen ? 'screen0' : null);
+    const scrTrack = this.#screenStream?.getVideoTracks()[0]?.id || null;
     return labelLocalTracks(sdp, this.#myCallUserId, camTrack, scrTrack);
   }
 
@@ -605,6 +589,9 @@ class MaxCallSession {
       if (track) {
         try {
           await tr.sender?.replaceTrack(track);
+          if (isScreen && this.#screenStream?.getVideoTracks()[0]) {
+            this.#screenSender = tr.sender;
+          }
         } catch {}
       }
       try {
@@ -1429,8 +1416,10 @@ class MaxCallSession {
       this.#pc = null;
     }
     this.#remoteDescSet = false;
+    this.#screenSender = null;
     this.#pendingCandidates = [];
     this.#pendingLocalCandidates = [];
+    this.#allLocalCandidates = [];
 
     const pc = await this.#buildPeerConnection();
     this.#isSfuPc = true;
@@ -1761,11 +1750,19 @@ class MaxCallSession {
     }
 
     const processedVideo = mediaPipeline.getProcessedVideoTrack();
-    const videoTracks = (processedVideo ? [processedVideo] : (this.#cameraStream?.getVideoTracks() || [])).concat(this.#screenStream?.getVideoTracks() || []);
-    if (videoTracks.length > 0) {
-      for (const track of videoTracks) {
+    const camTracks = processedVideo ? [processedVideo] : (this.#cameraStream?.getVideoTracks() || []);
+    const scrTracks = this.#screenStream?.getVideoTracks() || [];
+    if (camTracks.length > 0 || scrTracks.length > 0) {
+      for (const track of camTracks) {
         const sender = pc.addTrack(track, this.#cameraStream || this.#screenStream);
         if (sender) this.#encryption.applyToSender(sender, 'video');
+      }
+      for (const track of scrTracks) {
+        const sender = pc.addTrack(track, this.#screenStream);
+        if (sender) {
+          this.#screenSender = sender;
+          this.#encryption.applyToSender(sender, 'video');
+        }
       }
     } else {
       try {
@@ -1815,6 +1812,19 @@ class MaxCallSession {
 
     if (this.#encryption.mode === CALL_MODE.SECURE && !(isLinuxClient && (this.#encryption.bypassEncrypt || this.#encryption.bypassDecrypt)) && typeof pc.setEncryptionKeys === 'function') {
       pc.setEncryptionKeys(this.#encryption.getExportedKeys()).catch(() => {});
+    }
+
+    if (typeof pc.attachVideoCanvas === 'function') {
+      for (const canvas of this.#attachedCanvases) {
+        pc.attachVideoCanvas(canvas);
+      }
+    }
+
+    if (isLinuxClient) {
+      const st = get(activeCall);
+      if (st.videoOn && typeof pc.setCameraEnabled === 'function') {
+        pc.setCameraEnabled(true).catch(() => {});
+      }
     }
 
     this.#pc = pc;
@@ -2040,7 +2050,6 @@ class MaxCallSession {
       this.#extractAndApplyFingerprint(sdp, false);
 
       let pc = await this.#buildPeerConnection();
-      await this.#prepareVideoSlot(pc, sdp);
       const cleanSdp = sanitizeSdpBundle(sdp);
       const SessionDesc = getRTCSessionDescription();
       const descObj = SessionDesc ? new SessionDesc({ type, sdp: cleanSdp }) : { type, sdp: cleanSdp };
@@ -2050,12 +2059,12 @@ class MaxCallSession {
         if (String(descErr).includes('order of m-lines') || String(descErr).includes('m-line') || String(descErr).includes('InvalidAccessError')) {
           log('Subsequent offer m-line order mismatch, rebuilding SFU peer connection');
           pc = await this.#rebuildSfuPc();
-          await this.#prepareVideoSlot(pc, sdp);
           await pc.setRemoteDescription(descObj);
         } else {
           throw descErr;
         }
       }
+      await this.#prepareVideoSlot(pc, sdp);
       this.#remoteDescSet = true;
       await this.#flushCandidates();
 
@@ -2814,28 +2823,7 @@ class MaxCallSession {
   }
 
   async enableScreen(on) {
-    if (this.#destroyed) return;
-    if (isLinuxClient) {
-      patchCallState({ screenOn: on, localScreenStream: null });
-      if (this.#pc && typeof this.#pc.setScreenEnabled === 'function') {
-        await this.#pc.setScreenEnabled(on);
-      } else if (this.#pc && typeof this.#pc.setCameraEnabled === 'function') {
-        await this.#pc.setCameraEnabled(on || get(activeCall).videoOn);
-      }
-      if (this.#pc && this.#topology !== 'SERVER') {
-        await this.#renegotiate();
-      }
-      await this.#voiceChannel?.send('change-media-settings', {
-        mediaSettings: {
-          isVideoEnabled: get(activeCall).videoOn,
-          isAudioEnabled: !get(activeCall).muted,
-          isScreenSharingEnabled: on,
-          isAnimojiEnabled: false,
-        },
-      }).catch(() => {});
-      this.#sendSfuDisplayLayout();
-      return;
-    }
+    if (this.#destroyed || isLinuxClient) return;
     if (on && !this.#screenStream) {
       try {
         let stream = null;
@@ -2863,9 +2851,14 @@ class MaxCallSession {
           let streaming = true;
           let decoding = false;
           let ws = null;
+          stream = canvas.captureStream(15);
+          const trk = stream.getVideoTracks()[0];
           if (typeof WebSocket !== 'undefined' && typeof createImageBitmap === 'function') {
             ws = new WebSocket(`ws://127.0.0.1:${port}/screen.ws`);
             ws.binaryType = 'blob';
+            ws.onopen = () => log('[call:screen:ws] connected to local capture server on port', port);
+            ws.onerror = (err) => log('[call:screen:ws] error:', err);
+            ws.onclose = (ev) => log('[call:screen:ws] closed:', ev.code, ev.reason);
             ws.onmessage = async (event) => {
               if (!streaming || decoding || !(event.data instanceof Blob)) return;
               decoding = true;
@@ -2873,6 +2866,7 @@ class MaxCallSession {
                 const bmp = await createImageBitmap(event.data);
                 if (streaming) {
                   ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+                  if (typeof trk?.requestFrame === 'function') trk.requestFrame();
                 }
                 bmp.close();
               } catch {} finally {
@@ -2880,8 +2874,6 @@ class MaxCallSession {
               }
             };
           }
-          stream = canvas.captureStream(15);
-          const trk = stream.getVideoTracks()[0];
           const origStop = trk.stop.bind(trk);
           const cleanupCapture = () => {
             streaming = false;
@@ -2930,8 +2922,10 @@ class MaxCallSession {
         }
         patchCallState({ screenOn: true, localScreenStream: this.#screenStream });
       } catch (e) {
+        const errMsg = typeof e === 'string' ? e : (e?.message || e?.name || 'unknown error');
+        log('[call:screen:error]', errMsg, e);
         if (e?.name !== 'NotAllowedError' && e?.name !== 'AbortError') {
-          showAlert('Демонстрация экрана недоступна');
+          showAlert(`Демонстрация экрана недоступна: ${errMsg}`);
         }
         return;
       }
@@ -3035,6 +3029,7 @@ class MaxCallSession {
       this.#remoteStream = null;
     }
     this.#participantStreams.clear();
+    this.#attachedCanvases.clear();
     this.#signalQueue = Promise.resolve();
     try { mediaPipeline.clearSourceTracks(); } catch {}
     try { this.#voiceChannel?.close(); } catch {}
@@ -3059,12 +3054,16 @@ class MaxCallSession {
   }
 
   attachVideoCanvas(canvas) {
+    if (!canvas) return;
+    this.#attachedCanvases.add(canvas);
     if (this.#pc && typeof this.#pc.attachVideoCanvas === 'function') {
       this.#pc.attachVideoCanvas(canvas);
     }
   }
 
   detachVideoCanvas(canvas) {
+    if (!canvas) return;
+    this.#attachedCanvases.delete(canvas);
     if (this.#pc && typeof this.#pc.detachVideoCanvas === 'function') {
       this.#pc.detachVideoCanvas(canvas);
     }

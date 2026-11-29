@@ -69,7 +69,7 @@ fn jni_is_background_daemon_enabled() -> Option<bool> {
     vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
         let res = if let Some(global_cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
             env.call_static_method(
-                global_cls.as_obj(),
+                global_cls,
                 jni_str!("isBackgroundDaemonEnabled"),
                 jni_sig!("()Z"),
                 &[],
@@ -97,7 +97,7 @@ fn jni_set_background_daemon_enabled(enabled: bool) {
             let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
                 if let Some(global_cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
                     let _ = env.call_static_method(
-                        global_cls.as_obj(),
+                        global_cls,
                         jni_str!("setBackgroundDaemonEnabled"),
                         jni_sig!("(Z)V"),
                         &[jni::objects::JValue::Bool(enabled)],

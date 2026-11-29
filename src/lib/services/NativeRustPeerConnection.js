@@ -76,6 +76,8 @@ export class NativeRustPeerConnection extends EventTarget {
     this._audioChannel = null;
     this._candidatesChannel = null;
     this._stateChannel = null;
+    this._dataChannelEvents = null;
+    this._dataChannels = new Map();
     this._pendingRemoteCandidates = [];
 
     this._initPromise = this._init();
@@ -115,7 +117,7 @@ export class NativeRustPeerConnection extends EventTarget {
         this.dispatchEvent(new Event('icegatheringstatechange'));
         const ev = { candidate: null };
         this.onicecandidate?.(ev);
-        this.dispatchEvent(new CustomEvent('icecandidate', { detail: ev }));
+        this.dispatchEvent(Object.assign(new Event('icecandidate'), ev));
         return;
       }
       const candObj = {
@@ -125,7 +127,7 @@ export class NativeRustPeerConnection extends EventTarget {
       };
       const ev = { candidate: candObj };
       this.onicecandidate?.(ev);
-      this.dispatchEvent(new CustomEvent('icecandidate', { detail: ev }));
+      this.dispatchEvent(Object.assign(new Event('icecandidate'), ev));
     };
     invoke('webrtc_listen_candidates', {
       sessionId: this.sessionId,
@@ -184,6 +186,26 @@ export class NativeRustPeerConnection extends EventTarget {
       sessionId: this.sessionId,
       channel: this._audioChannel,
     }).catch((e) => console.error('[NativeRustPeerConnection] listen_audio error:', e));
+
+    this._dataChannelEvents = new Channel();
+    this._dataChannelEvents.onmessage = (payload) => {
+      if (!payload || !payload.label) return;
+      const bytes = Array.isArray(payload.data) ? new Uint8Array(payload.data) : new Uint8Array(0);
+      let dc = this._dataChannels.get(payload.label);
+      if (!dc) {
+        dc = this._makeDataChannelProxy(payload.label, true);
+        this._dataChannels.set(payload.label, dc);
+        const ev = { channel: dc };
+        this.ondatachannel?.(ev);
+        this.dispatchEvent(Object.assign(new Event('datachannel'), ev));
+      }
+      const msgEv = { data: bytes.buffer };
+      dc.onmessage?.(msgEv);
+    };
+    invoke('webrtc_listen_data_channel', {
+      sessionId: this.sessionId,
+      channel: this._dataChannelEvents,
+    }).catch((e) => console.error('[NativeRustPeerConnection] listen_data_channel error:', e));
   }
 
   attachVideoCanvas(canvas) {
@@ -384,15 +406,6 @@ export class NativeRustPeerConnection extends EventTarget {
     });
   }
 
-  async setScreenEnabled(enabled) {
-    await this._initPromise;
-    if (this.sessionId == null) return;
-    await invoke('webrtc_set_screen_enabled', {
-      sessionId: this.sessionId,
-      enabled: Boolean(enabled),
-    });
-  }
-
   async setMicMuted(muted) {
     await this._initPromise;
     if (this.sessionId == null) return;
@@ -470,25 +483,72 @@ export class NativeRustPeerConnection extends EventTarget {
     return transceiver;
   }
 
-  createDataChannel(label, options = {}) {
+  _makeDataChannelProxy(label, isRemote = false) {
     const dc = {
       label,
-      id: options.id ?? 0,
-      readyState: 'open',
-      send: () => {},
+      id: 0,
+      readyState: isRemote ? 'open' : 'connecting',
+      binaryType: 'arraybuffer',
+      send: (data) => {
+        if (this._closed || dc.readyState === 'closed') return;
+        let arr;
+        if (typeof data === 'string') {
+          arr = Array.from(new TextEncoder().encode(data));
+        } else if (data instanceof Uint8Array) {
+          arr = Array.from(data);
+        } else if (data instanceof ArrayBuffer) {
+          arr = Array.from(new Uint8Array(data));
+        } else if (ArrayBuffer.isView(data)) {
+          arr = Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+        } else {
+          return;
+        }
+        this._initPromise.then(() => {
+          if (this._closed || this.sessionId == null) return;
+          invoke('webrtc_send_data_channel', {
+            sessionId: this.sessionId,
+            label,
+            data: arr,
+          }).catch(() => {});
+        });
+      },
       close: () => {
         dc.readyState = 'closed';
+        dc.onclose?.({ type: 'close' });
       },
-      addEventListener: () => {},
+      addEventListener: (type, fn) => {
+        if (type === 'open') dc.onopen = fn;
+        else if (type === 'close') dc.onclose = fn;
+        else if (type === 'message') dc.onmessage = fn;
+        else if (type === 'error') dc.onerror = fn;
+      },
       removeEventListener: () => {},
       onopen: null,
       onclose: null,
       onmessage: null,
       onerror: null,
     };
-    setTimeout(() => {
-      dc.onopen?.({ type: 'open' });
-    }, 0);
+    return dc;
+  }
+
+  createDataChannel(label, options = {}) {
+    const dc = this._makeDataChannelProxy(label, false);
+    dc.id = options.id ?? 0;
+    this._dataChannels.set(label, dc);
+    this._initPromise.then(() => {
+      if (this._closed || this.sessionId == null) return Promise.resolve();
+      return invoke('webrtc_create_data_channel', {
+        sessionId: this.sessionId,
+        label,
+      });
+    }).then(() => {
+      if (dc.readyState !== 'closed') {
+        dc.readyState = 'open';
+        dc.onopen?.({ type: 'open' });
+      }
+    }).catch((err) => {
+      dc.onerror?.({ error: err });
+    });
     return dc;
   }
 

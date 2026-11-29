@@ -854,14 +854,16 @@
           {/if}
         </button>
 
-        <button
-          class="ctrl-btn"
-          class:ctrl-btn--active={screenOn}
-          on:click={onToggleScreen}
-          aria-label={screenOn ? 'Stop sharing' : 'Share screen'}
-        >
-          <img src="/icons/screen-share.svg" alt="" width="24" height="24" />
-        </button>
+        {#if !isLinux}
+          <button
+            class="ctrl-btn"
+            class:ctrl-btn--active={screenOn}
+            on:click={onToggleScreen}
+            aria-label={screenOn ? 'Stop sharing' : 'Share screen'}
+          >
+            <img src="/icons/screen-share.svg" alt="" width="24" height="24" />
+          </button>
+        {/if}
 
         {#if !isGroupCall}
           <button
