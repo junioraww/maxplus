@@ -173,6 +173,7 @@ pub fn run() {
             webapp_proxy::set_app_handle(handle.clone());
             video::set_app_handle(handle.clone());
             proxy_manager::load_initial_settings(&handle);
+            daemon::init_background_notifications_state(&handle);
 
             #[cfg(desktop)]
             {
@@ -507,6 +508,8 @@ pub fn run() {
             proxy_manager::test_proxy_connection,
             proxy_manager::check_vpn_status,
             proxy_manager::set_vpn_bypass,
+            daemon::get_background_notifications_enabled,
+            daemon::set_background_notifications_enabled,
             commands::exit_app,
             commands::proxy_http_request,
             commands::parse_mxp,

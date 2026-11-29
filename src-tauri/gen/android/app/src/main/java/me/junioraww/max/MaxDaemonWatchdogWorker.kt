@@ -36,6 +36,10 @@ class MaxDaemonWatchdogWorker(
                 workRequest
             )
         }
+
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        }
     }
 
     override fun doWork(): Result {
