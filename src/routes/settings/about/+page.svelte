@@ -1,5 +1,5 @@
 <script>
-  import { platform, version as getVersion } from "@tauri-apps/plugin-os";
+  import { arch, platform, version as getVersion } from "@tauri-apps/plugin-os";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
   import { app } from "@tauri-apps/api";
@@ -13,6 +13,8 @@
 
   let version = "...";
   let environment = "...";
+  let showObtainium = import.meta.env.DEV;
+  let obtainiumVariant = "foss-arm64";
   let doingStuff = "";
   let checking = false;
   let showCredits = false;
@@ -51,10 +53,71 @@
     }
   }
 
+  function resolveObtainiumVariant(identifier, cpuArch) {
+    const isFcm = identifier === "ru.oneme.app";
+    const lowerArch = (cpuArch || "").toLowerCase();
+    const isArm64 = lowerArch.includes("aarch64") || lowerArch.includes("arm64");
+    const isArmV7 = !isArm64 && lowerArch.includes("arm");
+
+    if (isFcm) {
+      return isArm64 ? "fcm-arm64" : "fcm-universal";
+    }
+    if (isArm64) return "foss-arm64";
+    if (isArmV7) return "foss-arm";
+    return "foss-universal";
+  }
+
+  function buildObtainiumDeepLink(variant) {
+    const isFcm = variant.startsWith("fcm-");
+    const additionalSettings = JSON.stringify({
+      customLinkFilterRegex: ".*\\.apk$",
+      versionExtractionRegEx: "([0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?)",
+      matchGroupToUse: "1",
+      versionDetection: true,
+      filterByLinkText: false,
+      skipSort: false,
+      reverseSort: false,
+      sortByLastLinkSegment: false,
+      versionExtractWholePage: false,
+    });
+    const config = {
+      id: isFcm ? "ru.oneme.app" : "me.junioraww.max",
+      url: `https://maxplus.dev/api/obtainium/${variant}`,
+      author: "junioraww",
+      name: isFcm ? "Max+ (FCM)" : "Max+",
+      overrideSource: "HTML",
+      additionalSettings,
+    };
+    return `obtainium://app/${encodeURIComponent(JSON.stringify(config))}`;
+  }
+
+  async function openObtainiumAutoUpdate() {
+    try {
+      await openUrl(buildObtainiumDeepLink(obtainiumVariant));
+    } catch (err) {
+      console.error("[obtainium] openUrl failed:", err);
+      showAlert("Obtainium не найден. Откроется страница загрузки Obtainium.");
+      openObtainiumSite();
+    }
+  }
+
+  function openObtainiumSite() {
+    openUrl("https://obtainium.imranr.dev/");
+  }
+
   onMount(async () => {
     version = "v" + (await app.getVersion());
     const _platform = await platform();
+    const isAndroid = _platform.toLowerCase() === "android";
+    showObtainium = isAndroid || import.meta.env.DEV;
     environment = _platform[0].toUpperCase() + _platform.slice(1) + " " + (await getVersion());
+    if (isAndroid) {
+      const [identifier, cpuArch] = await Promise.all([
+        app.getIdentifier().catch(() => "me.junioraww.max"),
+        arch().catch(() => "aarch64"),
+      ]);
+      obtainiumVariant = resolveObtainiumVariant(identifier, cpuArch);
+    }
   });
 
   function openGit() {
@@ -105,6 +168,25 @@
       <h1 class="app-title">Max+</h1>
       <p class="app-desc">Клиент «Макс» {phrase}</p>
     </div>
+
+    {#if showObtainium}
+      <SettingsSection title="Авто-обновления">
+        <SettingsRow
+          title="Добавить в Obtainium"
+          value={obtainiumVariant}
+          on:click={openObtainiumAutoUpdate}
+        >
+          <img slot="icon" class="src-icon obtainium-icon" src="/icons/web/obtainium.svg" alt="Obtainium" />
+        </SettingsRow>
+        <SettingsRow
+          title="Скачать Obtainium"
+          value="obtainium.imranr.dev"
+          on:click={openObtainiumSite}
+        >
+          <img slot="icon" class="src-icon obtainium-icon" src="/icons/web/obtainium.svg" alt="Obtainium" />
+        </SettingsRow>
+      </SettingsSection>
+    {/if}
 
     <SettingsSection title="Исходный код">
       <SettingsRow title="GitHub" on:click={openGit}>
@@ -197,6 +279,10 @@
     height: 22px;
     object-fit: contain;
     display: block;
+  }
+
+  .obtainium-icon {
+    border-radius: 5px;
   }
 
   .github-icon {
