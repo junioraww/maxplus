@@ -1,5 +1,6 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
+  import { get } from "svelte/store";
   import { fade } from "svelte/transition";
   import API, { currentRealChats, currentRealContacts, currentUser } from "$lib/stores/api";
   import { getChat } from "$lib/stores/messages";
@@ -84,7 +85,7 @@
     });
 
   $: localMatchedContacts = ($currentRealContacts || [])
-    .map((id) => getContact(id))
+    .map((id) => get(getContact(id)))
     .filter((contact) => {
       if (!contact || contact.id === $currentUser || !searchQuery.trim()) return false;
       const q = searchQuery.toLowerCase().trim();
@@ -93,7 +94,7 @@
     });
 
   $: allLocalContacts = ($currentRealContacts || [])
-    .map((id) => getContact(id))
+    .map((id) => get(getContact(id)))
     .filter((contact) => contact && contact.id !== $currentUser);
 
   async function handleInput(e) {
@@ -236,7 +237,7 @@
     {#if !searchQuery.trim()}
       {#if allLocalContacts.length > 0}
         <div class="section-header">Все контакты</div>
-        {#each allLocalContacts as contact (contact.id)}
+        {#each allLocalContacts as contact, idx (contact?.id ?? idx)}
           <div class="local-contact-item" on:click={() => openDirectChat(contact)}>
             <Avatar contactId={contact.id} size={44} />
             <div class="local-contact-name">{getContactDisplayName(contact) || "Без имени"}</div>
@@ -261,7 +262,7 @@
       {#if localMatchedChats.length > 0 || localMatchedContacts.length > 0}
         {#if localMatchedContacts.length > 0}
           <div class="section-header">Контакты</div>
-          {#each localMatchedContacts as contact (contact.id)}
+          {#each localMatchedContacts as contact, idx (contact?.id ?? idx)}
             <div class="local-contact-item" on:click={() => openDirectChat(contact)}>
               <Avatar contactId={contact.id} size={44} />
               <div class="local-contact-name">{getContactDisplayName(contact) || "Без имени"}</div>
@@ -271,7 +272,7 @@
 
         {#if localMatchedChats.length > 0}
           <div class="section-header">Чаты и каналы</div>
-          {#each localMatchedChats as chat (chat.id)}
+          {#each localMatchedChats as chat, idx (chat?.id ?? idx)}
             <ChatItem {chat} on:open={() => openFoundChat(chat.id)} />
           {/each}
         {/if}

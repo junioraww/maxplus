@@ -162,11 +162,17 @@
 
   $: hasBotWebApp = Boolean(
     isBot && (
+      $contact?.options?.includes?.("HAS_WEBAPP") ||
+      $contact?.options?.includes?.("HAS_WEB_APP") ||
+      $contact?.options?.includes?.("WEBAPP") ||
       $contact?.options?.includes?.("WEB_APP") ||
       $contact?.options?.includes?.("APP") ||
+      $contact?.webApp ||
       $contact?.app ||
+      currentChat?.options?.HAS_WEBAPP ||
       currentChat?.options?.WEB_APP ||
       currentChat?.options?.hasWebApp ||
+      currentChat?.webApp ||
       currentChat?.bot?.app
     )
   );

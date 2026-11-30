@@ -1,4 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { add as addLog } from "$lib/stores/logs";
 import {
   saveStorageKey,
   getStorageKey,
@@ -143,6 +144,8 @@ export function createBridgeClient({
       priv: isPrivate,
     };
 
+    console.debug("[WebAppBridge] ->", method, JSON.stringify(enrichedData));
+    addLog({ bridge: "emit", botId, method, data: enrichedData, priv: isPrivate });
     postToFrame(JSON.stringify(message));
   }
 
@@ -196,8 +199,11 @@ export function createBridgeClient({
     const requestId =
       payload.requestId !== undefined && payload.requestId !== null
         ? payload.requestId
-        : null;
+        : (payload.request_id !== undefined && payload.request_id !== null ? payload.request_id : null);
     const method = normalizeMethod(rawMethod);
+
+    console.debug("[WebAppBridge] <-", rawMethod, "=>", method, JSON.stringify({ requestId, payload }));
+    addLog({ bridge: "recv", botId, rawMethod, method, requestId, payload });
 
     switch (method) {
       case "WebAppReady":
@@ -210,21 +216,26 @@ export function createBridgeClient({
         break;
 
       case "WebAppClose":
+        console.debug("[WebAppBridge] WebAppClose triggered", { botId, requestId, payload });
+        if (requestId !== null) sendOk(method, requestId, "ok", isPrivate);
         onClose();
         break;
 
       case "WebAppExpand":
+        if (requestId !== null) sendOk(method, requestId, "ok", isPrivate);
         onExpand();
         break;
 
       case "WebAppSetupBackButton":
         customBackButton = !!payload.isVisible;
         onBackButtonChange(customBackButton);
+        if (requestId !== null) sendOk(method, requestId, "ok", isPrivate);
         break;
 
       case "WebAppSetupClosingBehavior":
         closeConfirmation = !!payload.needConfirmation;
         onClosingBehaviorChange(closeConfirmation);
+        if (requestId !== null) sendOk(method, requestId, "ok", isPrivate);
         break;
 
       case "WebAppSetupScreenCaptureBehavior":
@@ -311,14 +322,16 @@ export function createBridgeClient({
       case "WebAppRequestPhone": {
         try {
           const res = await onPhoneRequested(botId);
-          if (res) {
+          if (res?.error) {
+            sendError(method, requestId, "request_error", isPrivate);
+          } else if (res && res.phone) {
             emitToWebApp(
               method,
               {
                 ...(requestId !== null ? { requestId } : {}),
-                phone: res.phone,
-                hash: res.hash,
-                authDate: res.authDate,
+                phone: String(res.phone),
+                ...(res.hash != null ? { hash: String(res.hash) } : {}),
+                ...(res.authDate != null ? { authDate: String(res.authDate) } : {}),
               },
               isPrivate
             );
@@ -336,7 +349,7 @@ export function createBridgeClient({
         const url = payload.url;
         if (url) {
           if (typeof onOpenLink === "function") {
-            onOpenLink(url);
+            await onOpenLink(url);
           } else {
             try {
               await openUrl(url);
@@ -344,6 +357,9 @@ export function createBridgeClient({
               window.open(url, "_blank");
             }
           }
+          if (requestId !== null) sendOk(method, requestId, "opened", isPrivate);
+        } else {
+          sendError(method, requestId, "invalid_request", isPrivate);
         }
         break;
       }

@@ -97,12 +97,14 @@
 
 <style>
   .modal-backdrop {
-    position: fixed; inset: 0; background: transparent;
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
     z-index: var(--z-modal, 7); display: flex; justify-content: center; align-items: center;
     padding: 20px; box-sizing: border-box;
+    animation: modalFadeIn 0.18s ease forwards;
   }
   .modal-backdrop.is-portal-child {
     position: relative; inset: auto; z-index: auto; padding: 0;
+    background: transparent; animation: none;
   }
   .modal-backdrop.is-portal-child .modal-card {
     animation: none;

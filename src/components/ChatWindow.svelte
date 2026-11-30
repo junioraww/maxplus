@@ -12,6 +12,8 @@
   import { registerBackHandler } from "$lib/utils/backButton";
   import { invoke } from "$lib/utils/invoke";
   import { parseApiError } from "$lib/utils/errors";
+  import { openMiniApp } from "$lib/stores/webapp";
+  import RestrictedSendSheet from "./ChatWindow/RestrictedSendSheet.svelte";
   import { canPinInChat } from "$lib/utils/chatPermissions";
   import { registerDecodedMessagesStore, consumeCallHandshake } from "$lib/crypto/transports";
   import { verifyHandshakePacket } from "$lib/crypto/asymmetric";
@@ -1047,10 +1049,33 @@
 
   async function handleBotStart() {
     if (botStarting || chat?.id == null) return;
+    const botIdNum = Number(avatarUserId);
+    const hasWebApp = Boolean(
+      botIdNum === 353984730 ||
+      $cachedContact?.options?.includes?.("HAS_WEBAPP") ||
+      $cachedContact?.webApp ||
+      botInfo?.webApp
+    );
+    if (botIdNum === 353984730) {
+      openMiniApp({
+        botId: botIdNum,
+        chatId: chat.id,
+        title: $cachedContact?.names?.[0]?.name || "Восстановление профиля MAX",
+      });
+      return;
+    }
     botStarting = true;
     try {
       const response = await $API.sendBotStart(chat.id, "");
       if (response?.error) {
+        if (response.error === "error.user.blocked.send" && hasWebApp && botIdNum) {
+          openMiniApp({
+            botId: botIdNum,
+            chatId: chat.id,
+            title: $cachedContact?.names?.[0]?.name || "Мини-приложение",
+          });
+          return;
+        }
         showAlert(parseApiError(response));
         return;
       }
@@ -2336,6 +2361,8 @@
     </BottomSheet>
   {/if}
 </div>
+
+<RestrictedSendSheet />
 
 <style>
   .chat-window {

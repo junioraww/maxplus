@@ -11,6 +11,7 @@ import { encryptMessage } from "$lib/crypto/messages";
 import { get } from "svelte/store";
 import { showAlert } from "$lib/utils/alert";
 import { parseApiError } from "$lib/utils/errors";
+import { openRestrictedSendSheet } from "./RestrictedSendSheet.svelte";
 
 export async function sendMessage(
   chat,
@@ -159,14 +160,22 @@ export async function sendMessage(
     console.error(err);
     const errText = parseApiError(err);
     markFailed(errText);
-    showAlert(errText);
+    if (err?.error === "error.user.restricted.send" || err?.payload?.error === "error.user.restricted.send") {
+      openRestrictedSendSheet();
+    } else {
+      showAlert(errText);
+    }
     throw err;
   }
 
   if (response?.error) {
     const errorText = parseApiError(response);
     markFailed(errorText);
-    showAlert(errorText);
+    if (response.error === "error.user.restricted.send") {
+      openRestrictedSendSheet();
+    } else {
+      showAlert(errorText);
+    }
     return response;
   }
 

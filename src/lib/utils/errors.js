@@ -20,7 +20,8 @@ export function parseApiError(err) {
   if (err.error) {
     if (typeof err.error === "string") {
       if (err.error === "WRONG_PASSWORD") return "Неверный пароль";
-      if (err.error === "error.user.blocked.send") return "Начать диалог не получится. Возможности профиля ограничены";
+      if (err.error === "error.user.blocked.send") return "Неизвестная ошибка";
+      if (err.error === "error.user.restricted.send") return "Пользователь ограничил получение сообщений";
       return err.localizedMessage || err.title || err.message || err.error;
     }
     return JSON.stringify(err.error);
