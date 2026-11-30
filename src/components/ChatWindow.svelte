@@ -1384,7 +1384,7 @@
   }
 
   function handleClick(e) {
-    if (currentDragX > 10 || isClosingBySwipe) {
+    if (isSwipingChat || currentDragX > 0 || isClosingBySwipe) {
       e.stopPropagation();
       e.preventDefault();
       return;
@@ -1581,6 +1581,7 @@
 
   function handleMessageClick(msg, e) {
     if (!msg) return;
+    if (isSwipingChat || currentDragX > 0 || isClosingBySwipe) return;
     if (Date.now() - lastDropoutClosedAt < 400) return;
     if ($isSelecting) {
       toggleMessageSelection(msg.id);

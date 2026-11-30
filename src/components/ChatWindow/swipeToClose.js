@@ -16,6 +16,33 @@ export function swipeToClose(node, options = {}) {
   let mouseDragEngaged = false;
   let activeMouseMove = null;
   let activeMouseUp = null;
+  let clickSuppressCleanup = null;
+
+  function suppressNextClick() {
+    if (clickSuppressCleanup) {
+      clickSuppressCleanup();
+      clickSuppressCleanup = null;
+    }
+
+    const onCaptureClick = (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      cleanup();
+    };
+
+    const timer = setTimeout(cleanup, 120);
+
+    function cleanup() {
+      clearTimeout(timer);
+      window.removeEventListener("click", onCaptureClick, true);
+      if (clickSuppressCleanup === cleanup) {
+        clickSuppressCleanup = null;
+      }
+    }
+
+    clickSuppressCleanup = cleanup;
+    window.addEventListener("click", onCaptureClick, true);
+  }
 
   function emitState() {
     onStateChange({
@@ -87,6 +114,8 @@ export function swipeToClose(node, options = {}) {
       return;
     }
 
+    suppressNextClick();
+
     const threshold = chatWindowWidth * 0.3;
     if (currentDragX >= threshold) {
       isClosingBySwipe = true;
@@ -107,6 +136,9 @@ export function swipeToClose(node, options = {}) {
   function handleTouchCancel() {
     isTouchTracking = false;
     if (!isClosingBySwipe) {
+      if (isSwipingChat) {
+        suppressNextClick();
+      }
       isSwipingChat = false;
       isScrollingChat = false;
       currentDragX = 0;
@@ -173,6 +205,8 @@ export function swipeToClose(node, options = {}) {
         return;
       }
 
+      suppressNextClick();
+
       const threshold = chatWindowWidth * 0.3;
       if (currentDragX >= threshold) {
         isClosingBySwipe = true;
@@ -220,6 +254,10 @@ export function swipeToClose(node, options = {}) {
     },
     destroy() {
       cleanupMouseListeners();
+      if (clickSuppressCleanup) {
+        clickSuppressCleanup();
+        clickSuppressCleanup = null;
+      }
       node.removeEventListener("touchstart", handleTouchStart);
       node.removeEventListener("touchmove", handleTouchMove);
       node.removeEventListener("touchend", handleTouchEnd);

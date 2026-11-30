@@ -164,19 +164,22 @@
     if ((layer.type !== "screen" && layer.type !== "drawer") || layer.isClosing || layer.options?.canSwipe === false) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
-    const winWidth = typeof window !== "undefined" ? window.innerWidth : 380;
-    const targetRect = e.currentTarget.getBoundingClientRect();
-    const edgeThreshold = Math.max(120, winWidth * 0.35);
-    const isEdge = (e.clientX - targetRect.left) <= edgeThreshold;
-    const isHeader = Boolean(e.target.closest("header, [class*='topbar'], [class*='toolbar'], [class*='header'], .nav-bar, .settings-topbar, .toolbar, .top-nav, .tg-topbar, .settings-header"));
-
-    if (!isEdge && !isHeader) return;
-
-    if (isHeader && !isEdge && Boolean(e.target.closest("button, a, input, select, textarea, [role='button']"))) {
+    if (
+      Boolean(
+        e.target.closest(
+          "input, textarea, select, [contenteditable], .chips-scroll, .tabs-container, .folder-tabs-row, .slider, .no-drag, [data-no-drag]"
+        )
+      )
+    ) {
       return;
     }
 
-    if (isEdge && Boolean(e.target.closest("input, select, textarea"))) {
+    const isHeader = Boolean(
+      e.target.closest(
+        "header, [class*='topbar'], [class*='toolbar'], [class*='header'], .nav-bar, .settings-topbar, .toolbar, .top-nav, .tg-topbar, .settings-header"
+      )
+    );
+    if (isHeader && Boolean(e.target.closest("button, a, [role='button']"))) {
       return;
     }
 
@@ -195,7 +198,7 @@
     if (!touch) return;
     const dx = touch.clientX - swipeStartX;
     const dy = touch.clientY - swipeStartY;
-    if ((isSwiping || (dx > 6 && dx > Math.abs(dy) * 0.75)) && e.cancelable) {
+    if ((isSwiping || (dx > 10 && dx > Math.abs(dy) * 1.15)) && e.cancelable) {
       e.preventDefault();
     }
   }
@@ -206,12 +209,15 @@
     const dy = e.clientY - swipeStartY;
 
     if (!isSwiping) {
-      if (dx > 7 && dx > Math.abs(dy) * 0.75) {
+      if (dx > 10 && dx > Math.abs(dy) * 1.15) {
         isSwiping = true;
+        if (typeof window !== "undefined") {
+          window.getSelection?.()?.removeAllRanges?.();
+        }
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {}
-      } else if (Math.abs(dy) > 38 || dx < -14) {
+      } else if ((Math.abs(dy) > 14 && Math.abs(dy) >= Math.abs(dx)) || dx < -14) {
         activeSwipeLayerId = null;
         return;
       }
@@ -615,6 +621,7 @@
     animation: none !important;
     transition: none !important;
     touch-action: none !important;
+    user-select: none;
   }
 
   .portal-layer-screen.layer-transparent {
