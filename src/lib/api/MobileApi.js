@@ -226,7 +226,10 @@ export default class MobileApi extends BaseAPI {
       const opc = response.opcode;
 
       if (opc === 128) {
-        const message = response.payload.message;
+        const message = response?.payload?.message;
+        if (!message || typeof message !== "object") {
+          return;
+        }
         message.chatId = response.payload.chatId;
 
         clearChatTyping(message.chatId, message.sender ?? message.from);

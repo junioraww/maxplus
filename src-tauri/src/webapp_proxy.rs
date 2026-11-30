@@ -790,7 +790,8 @@ fn handle_request(
     let res = match chosen_res {
         Some(r) => r,
         None => {
-            let err_msg = last_err.map(|e| e.to_string()).unwrap_or_else(|| "Bad Gateway".to_string());
+            let err_msg = last_err.map(|e| format!("{:?}", e)).unwrap_or_else(|| "Bad Gateway".to_string());
+            eprintln!("[webapp_proxy] 502 {} -> {}", chosen_target, err_msg);
             let entry = WebAppLogEntry {
                 id: LOG_ID_COUNTER.fetch_add(1, Ordering::SeqCst),
                 timestamp,

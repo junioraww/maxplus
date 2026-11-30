@@ -39,6 +39,7 @@
   let showMenu = false;
   let showConfirmClose = false;
   let showPhoneConfirm = false;
+  let customPhoneInput = "";
   let phoneResolvePromise = null;
   let showSettingsModal = false;
   let showReportModal = false;
@@ -288,8 +289,13 @@
         updateAppMeta(app.id, { needConfirmation: needed });
       },
       onPhoneRequested: async (botId) => {
+        if (phoneResolvePromise) {
+          phoneResolvePromise(null);
+          phoneResolvePromise = null;
+        }
         return new Promise((resolve) => {
           phoneResolvePromise = resolve;
+          customPhoneInput = "";
           showPhoneConfirm = true;
         });
       },
@@ -410,17 +416,34 @@
 
   async function handleConfirmPhone() {
     showPhoneConfirm = false;
+    const customPhone = customPhoneInput.trim();
+    customPhoneInput = "";
     try {
-      const res = await $API.sharePhoneWithBot(app.botId);
+      if (customPhone) {
+        if (phoneResolvePromise) {
+          phoneResolvePromise({
+            phone: customPhone,
+            authDate: String(Math.floor(Date.now() / 1000)),
+          });
+        }
+        return;
+      }
+      const raw = await $API.sharePhoneWithBot(app.botId);
+      const res = raw?.payload || raw;
+      if (!res || raw?.error || res?.error || !res?.phone) {
+        if (phoneResolvePromise) phoneResolvePromise({ error: true });
+        return;
+      }
+      const authDateVal = res.authDate ?? res.auth_date;
       if (phoneResolvePromise) {
         phoneResolvePromise({
-          phone: res.phone,
-          hash: res.hash,
-          authDate: res.authDate || res.auth_date,
+          phone: String(res.phone),
+          hash: res.hash != null ? String(res.hash) : undefined,
+          authDate: authDateVal != null ? String(authDateVal) : undefined,
         });
       }
     } catch {
-      if (phoneResolvePromise) phoneResolvePromise(null);
+      if (phoneResolvePromise) phoneResolvePromise({ error: true });
     } finally {
       phoneResolvePromise = null;
     }
@@ -745,12 +768,22 @@
 {#if showPhoneConfirm}
   <ConfirmModal
     title="Передать номер телефона?"
-    message="Мини-приложение запрашивает ваш номер телефона для авторизации."
+    message="Мини-приложение запрашивает ваш номер телефона для авторизации. Оставьте поле пустым, чтобы отправить номер аккаунта."
     confirmText="Поделиться"
     cancelText="Отклонить"
+    isDangerous={false}
     on:confirm={handleConfirmPhone}
     on:cancel={handleCancelPhone}
-  />
+  >
+    <input
+      type="tel"
+      class="phone-confirm-input"
+      bind:value={customPhoneInput}
+      placeholder="Свой номер (опционально, +7...)"
+      autocomplete="tel"
+      on:keydown={(e) => e.key === "Enter" && handleConfirmPhone()}
+    />
+  </ConfirmModal>
 {/if}
 
 {#if showSettingsModal}
@@ -1103,6 +1136,26 @@
     color: #9ca3af;
     font-size: 13px;
     margin: 0 0 16px 0;
+  }
+
+  .phone-confirm-input {
+    width: 100%;
+    height: 42px;
+    box-sizing: border-box;
+    margin-top: 8px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+    background: var(--bg-pill, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary, #ffffff);
+    font-size: 16px;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+
+  .phone-confirm-input:focus {
+    border-color: var(--accent-primary, #3b82f6);
   }
 
   .modal-actions-col {
