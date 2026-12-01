@@ -1,5 +1,4 @@
 <script>
-  import { save } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
   import { fade } from "svelte/transition";
   import { onMount, onDestroy, createEventDispatcher } from "svelte";
@@ -145,20 +144,14 @@
         ...device
       };
 
-      const path = await save({
-        defaultPath: "device.json",
-        filters: [
-          {
-            name: "Конфиг девайса (.json)",
-            extensions: ["json"],
-          },
-        ],
-      });
-
-      if (!path) return;
-
       const json = JSON.stringify(dataToSave, null, 2);
-      await invoke("write_file_string", { path, content: json });
+      const { saveTextFile } = await import("$lib/utils/fileTransfer");
+      await saveTextFile({
+        defaultPath: "device.json",
+        filters: [{ name: "Конфиг девайса (.json)", extensions: ["json"] }],
+        content: json,
+        mimeType: "application/json",
+      });
     } catch (e) {
       console.error(e);
     } finally {

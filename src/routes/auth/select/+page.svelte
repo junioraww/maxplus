@@ -1,5 +1,4 @@
 <script>
-  import { save } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
   import { pickFileText } from "$lib/utils/filePicker";
   import {
@@ -301,21 +300,14 @@
     };
 
     const fileName = `${account.contact?.names?.[0]?.firstName || account.meta?.firstName || account.id || "account"}.json`;
-
-    const path = await save({
-      defaultPath: fileName,
-      filters: [
-        {
-          name: "Аккаунт с токеном (.json)",
-          extensions: ["json"],
-        },
-      ],
-    });
-
-    if (!path) return;
-
     const json = JSON.stringify(dataToSave, null, 2);
-    await invoke("write_file_string", { path, content: json });
+    const { saveTextFile } = await import("$lib/utils/fileTransfer");
+    await saveTextFile({
+      defaultPath: fileName,
+      filters: [{ name: "Аккаунт с токеном (.json)", extensions: ["json"] }],
+      content: json,
+      mimeType: "application/json",
+    });
   }
 
   function closeMenu() {

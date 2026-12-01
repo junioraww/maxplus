@@ -1,7 +1,6 @@
 <script>
   import { fade, scale as scaleTransition } from "svelte/transition";
   import { invoke as tauriInvoke, Channel } from "@tauri-apps/api/core";
-  import { save } from "@tauri-apps/plugin-dialog";
   import { createEventDispatcher, onMount, onDestroy, tick } from "svelte";
   import { registerBackHandler } from "$lib/utils/backButton";
 
@@ -1070,36 +1069,32 @@
     if (isDownloadingMedia || !currentMedia) return;
     isDownloadingMedia = true;
     try {
+      const { downloadRemoteFile } = await import("$lib/utils/fileTransfer");
       if (currentMedia.isEncryptedMedia || (currentMedia._type === "PHOTO" && currentMedia.baseUrl) || (currentMedia._type === "VIDEO" && !currentMedia.videoId && currentMedia.baseUrl)) {
         if (!currentMedia.baseUrl && !currentMedia.localPath) {
           await ensureEncryptedMediaUrl(currentMedia);
         }
         const defaultName = currentMedia.name || (currentMedia._type === "PHOTO" ? `photo_${Date.now()}.jpg` : `video_${Date.now()}.mp4`);
-        const filePath = await save({
-          defaultPath: defaultName,
-          filters: currentMedia._type === "PHOTO"
-            ? [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }]
-            : [{ name: "Videos", extensions: ["mp4", "webm", "mov"] }],
-        });
-        if (filePath) {
-          const target = currentMedia.localPath || currentMedia.baseUrl;
-          if (target) {
-            await tauriInvoke("download_to_path", { url: target, path: filePath, onProgress: new Channel() });
-          }
+        const target = currentMedia.localPath || currentMedia.baseUrl;
+        if (target) {
+          await downloadRemoteFile({
+            url: target,
+            defaultName,
+            filters: currentMedia._type === "PHOTO"
+              ? [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }]
+              : [{ name: "Videos", extensions: ["mp4", "webm", "mov"] }],
+          });
         }
         return;
       }
       if (currentMedia._type === "PHOTO") {
         const url = currentMedia.baseUrl;
         if (!url) return;
-        const defaultName = currentMedia.name || `photo_${Date.now()}.jpg`;
-        const filePath = await save({
-          defaultPath: defaultName,
+        await downloadRemoteFile({
+          url,
+          defaultName: currentMedia.name || `photo_${Date.now()}.jpg`,
           filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
         });
-        if (filePath) {
-          await tauriInvoke("download_to_path", { url, path: filePath, onProgress: new Channel() });
-        }
       } else if (currentMedia._type === "VIDEO") {
         let videoUrl = videoCache[currentMedia.videoId] || currentMedia.baseUrl;
         if (!videoUrl && currentMedia.videoId) {
@@ -1123,14 +1118,11 @@
           videoUrl = unwrapProxiedMediaUrl(videoUrl);
         }
         if (!videoUrl) return;
-        const defaultName = currentMedia.name || `video_${Date.now()}.mp4`;
-        const filePath = await save({
-          defaultPath: defaultName,
+        await downloadRemoteFile({
+          url: videoUrl,
+          defaultName: currentMedia.name || `video_${Date.now()}.mp4`,
           filters: [{ name: "Videos", extensions: ["mp4", "webm", "mov"] }],
         });
-        if (filePath) {
-          await tauriInvoke("download_to_path", { url: videoUrl, path: filePath, onProgress: new Channel() });
-        }
       }
     } catch (e) {
       console.error("Media download error:", e);

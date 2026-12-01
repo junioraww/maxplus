@@ -1,6 +1,5 @@
 <script>
   import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-  import { save } from "@tauri-apps/plugin-dialog";
   import { openPath, openUrl } from "@tauri-apps/plugin-opener";
   import { openProfile } from "$lib/stores/session";
   import { onDestroy } from 'svelte';
@@ -16,6 +15,9 @@
   import VideoNoteBubble from "$components/ChatWindow/VideoNoteBubble.svelte";
   import CallBubble from "$components/ChatWindow/CallBubble.svelte";
   import PollBubble from "$components/ChatWindow/PollBubble.svelte";
+  import FileAttachCard from "$components/ChatWindow/FileAttachCard.svelte";
+  import { downloadRemoteFile, downloadAndDecryptFile } from "$lib/utils/fileTransfer";
+  import { classifyFile } from "$lib/utils/fileTypeUtils";
 
   export let getFile;
   export let attaches;
@@ -24,6 +26,7 @@
   export let messageId = null;
   export let isMe = false;
   export let mediaOnly = false;
+  export let hasText = false;
 
   function formatDuration(msRaw) {
     const totalSec = Math.max(0, Math.round((Number(msRaw) || 0) / 1000));
@@ -37,6 +40,39 @@
   }
 
   let downloadingMap = {};
+  let downloadProgressMap = {};
+  let filePreviewUrls = {};
+  const pendingPreviewIds = new Set();
+
+  function resolveFilePreviewSrc(attach) {
+    if (!attach) return null;
+    if (attach.localPath) return convertFileSrc(attach.localPath);
+    if (attach.previewData) return getPlaceholderUrl(attach.previewData);
+    if (attach.baseUrl || attach.url) return getProxiedMediaUrl(attach.baseUrl || attach.url);
+
+    const fid = attach.fileId || attach.encryptedAttach?.fileId;
+    if (!fid || hasText || attach.isEncryptedMedia) return null;
+    if (filePreviewUrls[fid]) return filePreviewUrls[fid];
+
+    const info = classifyFile(attach.name || "", attach.mime || "");
+    if (info.isImage && typeof getFile === "function" && !pendingPreviewIds.has(fid)) {
+      pendingPreviewIds.add(fid);
+      getFile(fid)
+        .then(async (res) => {
+          if (!res?.url) return;
+          const resolved = await getAssetUrl(res.url).catch(() => null);
+          const finalSrc = resolved || getProxiedMediaUrl(res.url);
+          if (finalSrc) {
+            filePreviewUrls = {
+              ...filePreviewUrls,
+              [fid]: finalSrc,
+            };
+          }
+        })
+        .catch(() => {});
+    }
+    return null;
+  }
 
   $: mediaAttaches = (attaches || []).filter(
     (a) => {
@@ -315,31 +351,42 @@
     return Boolean(downloadingMap[fid]);
   }
 
+  function updateProgress(fileId, evt) {
+    const total = Number(evt?.total || 0);
+    const prog = Number(evt?.progress || 0);
+    if (total > 0) {
+      downloadProgressMap = {
+        ...downloadProgressMap,
+        [fileId]: Math.round((prog / total) * 100),
+      };
+    }
+  }
+
+  function markFileDownloaded(fileId, savedPath) {
+    for (const a of (attaches || [])) {
+      if (a.fileId === fileId || a.encryptedAttach?.fileId === fileId) {
+        a.filePath = savedPath;
+      }
+    }
+    attaches = attaches;
+  }
+
   async function handleFileClick(attach) {
     if (isDownloaded(attach)) { openFile(attach); return; }
     const fileId = attach.fileId || attach.encryptedAttach?.fileId;
     if (!fileId || isDownloading(attach)) return;
     downloadingMap = { ...downloadingMap, [fileId]: true };
-
-    const path = await save({
-      defaultPath: attach.name || "downloaded_file",
-    });
-
-    if (!path) {
-      downloadingMap = { ...downloadingMap, [fileId]: false };
-      return;
-    }
+    downloadProgressMap = { ...downloadProgressMap, [fileId]: null };
 
     try {
       if (attach.isEncryptedMedia) {
         if (attach.localPath) {
-          await invoke("download_to_path", { url: attach.localPath, path });
-          for (const a of (attaches || [])) {
-            if (a.fileId === fileId || a.encryptedAttach?.fileId === fileId) {
-              a.filePath = path;
-            }
-          }
-          attaches = attaches;
+          const res = await downloadRemoteFile({
+            url: attach.localPath,
+            defaultName: attach.name || "downloaded_file",
+            onProgress: (e) => updateProgress(fileId, e),
+          });
+          if (res.saved && res.path) markFileDownloaded(fileId, res.path);
           return;
         }
 
@@ -351,58 +398,45 @@
         }).catch(() => null);
         if (cached) {
           attach.localPath = cached;
-          await invoke("download_to_path", { url: cached, path });
-          for (const a of (attaches || [])) {
-            if (a.fileId === fileId || a.encryptedAttach?.fileId === fileId) {
-              a.filePath = path;
-            }
-          }
-          attaches = attaches;
+          const res = await downloadRemoteFile({
+            url: cached,
+            defaultName: attach.name || "downloaded_file",
+            onProgress: (e) => updateProgress(fileId, e),
+          });
+          if (res.saved && res.path) markFileDownloaded(fileId, res.path);
           return;
         }
       }
 
       const response = await getFile(fileId);
-      if (!response?.url) {
-        downloadingMap = { ...downloadingMap, [fileId]: false };
-        return;
-      }
+      if (!response?.url) return;
 
       if (attach.isEncryptedMedia) {
-        const tempEncPath = `${path}.enc`;
-        await invoke("download_to_path", {
-          url: response.url,
-          path: tempEncPath,
-        });
-
         const currentAccount = await getCurrentAccount();
         const settings = chatId ? get(getChatSettings(chatId)) : null;
-        await invoke("decrypt_media_file", {
-          account: Number(currentAccount?.id || 0),
-          chatId: Number(chatId || 0),
-          filePath: tempEncPath,
-          outPath: path,
-          targetPath: path,
-          password: settings?.password || null,
-        });
-      } else {
-        await invoke("download_to_path", {
+        const res = await downloadAndDecryptFile({
           url: response.url,
-          path,
+          defaultName: attach.name || "downloaded_file",
+          accountId: Number(currentAccount?.id || 0),
+          chatId: Number(chatId || 0),
+          fileId,
+          password: settings?.password || null,
+          onProgress: (e) => updateProgress(fileId, e),
         });
+        if (res.saved && res.path) markFileDownloaded(fileId, res.path);
+      } else {
+        const res = await downloadRemoteFile({
+          url: response.url,
+          defaultName: attach.name || "downloaded_file",
+          onProgress: (e) => updateProgress(fileId, e),
+        });
+        if (res.saved && res.path) markFileDownloaded(fileId, res.path);
       }
-
-      for (const a of (attaches || [])) {
-        if (a.fileId === fileId || a.encryptedAttach?.fileId === fileId) {
-          a.filePath = path;
-        }
-      }
-
-      attaches = attaches;
     } catch (err) {
       console.error("Ошибка при загрузке файла:", err);
     } finally {
       downloadingMap = { ...downloadingMap, [fileId]: false };
+      downloadProgressMap = { ...downloadProgressMap, [fileId]: null };
     }
   }
 
@@ -410,13 +444,9 @@
     try {
       if (attach.isEncryptedMedia) {
         const defaultName = attach.name || (attach._type === "VIDEO" ? `video_${Date.now()}.mp4` : `photo_${Date.now()}.jpg`);
-        const filePath = await save({
-          defaultPath: defaultName,
-        });
-        if (!filePath) return;
 
         if (attach.localPath) {
-          await invoke("download_to_path", { url: attach.localPath, path: filePath });
+          await downloadRemoteFile({ url: attach.localPath, defaultName });
           return;
         }
 
@@ -429,26 +459,20 @@
         }).catch(() => null);
         if (cached) {
           attach.localPath = cached;
-          await invoke("download_to_path", { url: cached, path: filePath });
+          await downloadRemoteFile({ url: cached, defaultName });
           return;
         }
 
         const response = await getFile(fileId);
         if (!response?.url) return;
 
-        const tempEncPath = `${filePath}.enc`;
-        await invoke("download_to_path", {
-          url: response.url,
-          path: tempEncPath,
-        });
-
         const settings = chatId ? get(getChatSettings(chatId)) : null;
-        await invoke("decrypt_media_file", {
-          account: accountId,
+        await downloadAndDecryptFile({
+          url: response.url,
+          defaultName,
+          accountId,
           chatId: Number(chatId || 0),
-          filePath: tempEncPath,
-          outPath: filePath,
-          targetPath: filePath,
+          fileId,
           password: settings?.password || null,
         });
         return;
@@ -456,14 +480,11 @@
       if (attach._type === "PHOTO") {
         const url = attach.baseUrl;
         if (!url) return;
-        const defaultName = attach.name || `photo_${Date.now()}.jpg`;
-        const filePath = await save({
-          defaultPath: defaultName,
+        await downloadRemoteFile({
+          url,
+          defaultName: attach.name || `photo_${Date.now()}.jpg`,
           filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
         });
-        if (filePath) {
-          await invoke("download_to_path", { url, path: filePath });
-        }
       } else if (attach._type === "VIDEO") {
         let videoUrl = null;
         if (attach.videoId && chatId != null && (attach.messageId || messageId)) {
@@ -484,14 +505,11 @@
         }
         if (!videoUrl) videoUrl = attach.baseUrl;
         if (!videoUrl) return;
-        const defaultName = attach.name || `video_${Date.now()}.mp4`;
-        const filePath = await save({
-          defaultPath: defaultName,
+        await downloadRemoteFile({
+          url: videoUrl,
+          defaultName: attach.name || `video_${Date.now()}.mp4`,
           filters: [{ name: "Videos", extensions: ["mp4", "webm", "mov"] }],
         });
-        if (filePath) {
-          await invoke("download_to_path", { url: videoUrl, path: filePath });
-        }
       }
     } catch (e) {
       console.error("downloadMediaItem error:", e);
@@ -499,6 +517,7 @@
   }
 </script>
 
+{#if mediaItems.length > 0}
 <div
   class="media-grid"
   class:media-only={mediaOnly}
@@ -607,32 +626,19 @@
     </div>
   {/each}
 </div>
+{/if}
 
 {#each mediaAttaches.filter(a => a._type === "FILE") as attach}
-  <div
-    class="file-attach"
-    on:mousedown|stopPropagation
-    on:mouseup|stopPropagation
-    on:click|stopPropagation={() => handleFileClick(attach)}
-  >
-    <div class="file-icon">
-      {#if isDownloading(attach)}
-        <div class="spinner"></div>
-      {:else if isDownloaded(attach)}
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm1 7V3.5L18.5 9H15z"/>
-        </svg>
-      {:else}
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-          <path d="M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h2zm-7 16h14v2H5v-2z"/>
-        </svg>
-      {/if}
-    </div>
-    <div class="file-info">
-      <div class="file-name">{attach.name}</div>
-      <div class="file-size">{(attach.size / 1024).toFixed(1)} KB</div>
-    </div>
-  </div>
+  {@const fid = attach.fileId || attach.encryptedAttach?.fileId}
+  <FileAttachCard
+    {attach}
+    isDownloading={isDownloading(attach)}
+    isDownloaded={isDownloaded(attach)}
+    progress={fid ? downloadProgressMap[fid] ?? null : null}
+    hasMessageText={hasText}
+    previewSrc={(fid && filePreviewUrls[fid]) || resolveFilePreviewSrc(attach)}
+    on:click={() => handleFileClick(attach)}
+  />
 {/each}
 
 {#each attaches.filter(a => a._type === "STICKER") as attach}
@@ -845,57 +851,6 @@
     justify-content: center;
     font-size: 18px;
     pointer-events: none;
-  }
-
-  .file-attach {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 8px;
-    border-radius: var(--msg-system-radius, 12px);
-    cursor: pointer;
-    background: transparent;
-    margin-top: 2px;
-    transition: background 0.15s ease;
-  }
-
-  .file-attach:hover {
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  .file-icon {
-    min-width: 40px;
-    max-width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    background: var(--accent-color, rgba(255, 255, 255, 0.18));
-    color: #ffffff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .file-info {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    min-width: 0;
-  }
-
-  .file-name {
-    font-size: 13px;
-    font-weight: 500;
-    color: inherit;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .file-size {
-    font-size: 11px;
-    color: var(--msg-time-color, rgba(255, 255, 255, 0.65));
-    margin-top: 2px;
   }
 
   .unsupported-attach {

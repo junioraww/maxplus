@@ -64,13 +64,13 @@ export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false)
     const answersCount = (poll.answers && poll.answers.length) || 3;
     const titleLength = (poll.title || "").length;
     const titleLines = Math.max(1, Math.ceil(titleLength / 35));
-    attachHeight += 44 + (titleLines * 24 + 8) + answersCount * 54 + 36;
+    attachHeight += 44 + (titleLines * 24 + 8) + answersCount * 54 + 20;
   }
 
   // 4. File attachments
   const files = attaches.filter((a) => (a._type || a.type) === "FILE");
   if (files.length > 0) {
-    attachHeight += files.length * 56 + 14;
+    attachHeight += files.length * 62;
   }
 
   // 5. Audio / Voice attachments

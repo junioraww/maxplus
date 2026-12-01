@@ -1367,13 +1367,14 @@
     const response = await invoke("pick", type !== "FILE" ? { type } : null).catch(() => null);
 
     if (!response || response === "CANCEL") return;
-    const { uri, mime_type: mime } = response;
+    const { uri, mime_type: mime, name } = response;
     const path = decodeURIComponent(uri);
 
     attaches.push({
       path,
       type,
       mime,
+      ...(name ? { name } : {}),
     });
     attaches = attaches;
   }

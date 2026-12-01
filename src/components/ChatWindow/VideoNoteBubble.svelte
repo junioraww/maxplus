@@ -1,7 +1,6 @@
 <script>
   import { onDestroy, onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { save } from '@tauri-apps/plugin-dialog';
   import { showAlert } from '$lib/utils/alert';
   import { getProxiedMediaUrl } from '$lib/utils/images';
   import API from '$lib/stores/api';
@@ -335,25 +334,17 @@
       return;
     }
     try {
-      const defaultName = `video_note_${mId}_${Date.now()}.mp4`;
-      const savePath = await save({
-        defaultPath: defaultName,
+      const { downloadRemoteFile } = await import('$lib/utils/fileTransfer');
+      const res = await downloadRemoteFile({
+        url,
+        defaultName: `video_note_${mId}_${Date.now()}.mp4`,
         filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'webm'] }],
+        fallbackDirectDownload: true,
       });
-      if (savePath) {
-        await invoke('download_to_path', { url, path: savePath });
-        showAlert('Видеосообщение сохранено');
-      } else {
-        await invoke('download', { url, name: defaultName });
-        showAlert('Загрузка в папку загрузок начата');
-      }
-    } catch (err) {
-      try {
-        await invoke('download', { url, name: `video_note_${mId}.mp4` });
-        showAlert('Загрузка в папку загрузок начата');
-      } catch (e) {
-        showAlert('Не удалось скачать видео');
-      }
+      if (res.fallback) showAlert('Загрузка в папку загрузок начата');
+      else if (res.saved) showAlert('Видеосообщение сохранено');
+    } catch (e) {
+      showAlert('Не удалось скачать видео');
     }
   }
 

@@ -17,6 +17,7 @@
   const dispatch = createEventDispatcher();
 
   let activeTab = "gallery";
+  let sendAsFiles = false;
   let recentMedia = [];
   let loadingRecent = false;
   let hasMediaPermission = true;
@@ -209,7 +210,7 @@
 
   function handleSelectRecent(item) {
     const detail = {
-      type: item.is_video ? "VIDEO" : "PHOTO",
+      type: sendAsFiles ? "FILE" : (item.is_video ? "VIDEO" : "PHOTO"),
       path: item.path,
       name: item.name,
       size: item.size,
@@ -292,7 +293,19 @@
             on:click={() => handleSelect("FILE")}
           >
             <span class="mask-icon action-btn-icon" style="-webkit-mask-image: url('/icons/file.svg'); mask-image: url('/icons/file.svg'); width: 20px; height: 20px; background-color: #ffffff;"></span>
-            <span>{isMobile ? "Выбрать файл" : "Выбрать файл на компьютере"}</span>
+            <span>Открыть файловый менеджер</span>
+          </button>
+
+          <button
+            type="button"
+            class="desktop-secondary-btn"
+            on:click={() => {
+              sendAsFiles = true;
+              activeTab = "gallery";
+            }}
+          >
+            <span class="mask-icon" style="-webkit-mask-image: url('/icons/gallery.svg'); mask-image: url('/icons/gallery.svg'); width: 16px; height: 16px; background-color: currentColor;"></span>
+            <span>Выбрать из галереи (как файл)</span>
           </button>
         </div>
       </div>
@@ -315,21 +328,34 @@
         <div class="desktop-gallery-wrap" transition:fade={{ duration: 120 }}>
           <div class="gallery-top-bar">
             <div class="gallery-top-info">
-              <span class="gallery-top-title">Недавние медиа</span>
+              <span class="gallery-top-title">{sendAsFiles ? "Отправка как файл" : "Недавние медиа"}</span>
               {#if recentMedia.length > 0}
                 <span class="gallery-count-badge">{recentMedia.length}</span>
               {/if}
             </div>
 
-            <button
-              type="button"
-              class="pick-all-btn"
-              on:click={() => handleSelect("PHOTO")}
-              title="Открыть системный диалог выбора файлов"
-            >
-              <span class="mask-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg'); width: 16px; height: 16px;"></span>
-              <span>Все файлы</span>
-            </button>
+            <div class="gallery-top-actions">
+              <button
+                type="button"
+                class="pick-all-btn"
+                class:is-file-mode={sendAsFiles}
+                on:click={() => (sendAsFiles = !sendAsFiles)}
+                title={sendAsFiles ? "Переключить в режим сжатого медиа" : "Отправлять выбранное без сжатия как файл"}
+              >
+                <span class="mask-icon" style="-webkit-mask-image: url('/icons/file.svg'); mask-image: url('/icons/file.svg'); width: 15px; height: 15px;"></span>
+                <span>{sendAsFiles ? "Как файл" : "Медиа"}</span>
+              </button>
+
+              <button
+                type="button"
+                class="pick-all-btn"
+                on:click={() => handleSelect(sendAsFiles ? "FILE" : "PHOTO")}
+                title="Открыть системный диалог выбора файлов"
+              >
+                <span class="mask-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg'); width: 16px; height: 16px;"></span>
+                <span>Все файлы</span>
+              </button>
+            </div>
           </div>
 
           {#if loadingRecent}
@@ -492,7 +518,7 @@
   .attaches-sheet-backdrop {
     position: fixed;
     inset: 0;
-    z-index: var(--z-modal, 45);
+    z-index: var(--z-sheet-backdrop);
     background: rgba(0, 0, 0, 0.6);
     display: flex;
     flex-direction: column;
@@ -510,7 +536,7 @@
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    z-index: var(--z-modal, 46);
+    z-index: var(--z-sheet);
     user-select: none;
     animation: sheetSlideUp 220ms cubic-bezier(0.1, 0.9, 0.2, 1) forwards;
     border: 1px solid var(--dropout-border, rgba(255, 255, 255, 0.08));
@@ -629,6 +655,17 @@
     padding: 1px 7px;
     border-radius: 10px;
     line-height: 16px;
+  }
+
+  .gallery-top-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pick-all-btn.is-file-mode {
+    background: var(--primary, #38bdf8);
+    color: #ffffff;
   }
 
   .pick-all-btn {
