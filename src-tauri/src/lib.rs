@@ -1,3 +1,4 @@
+pub mod bg_ipc;
 pub mod camouflage;
 pub mod proxy_manager;
 pub mod vpn_bypass;
@@ -168,6 +169,7 @@ pub fn run() {
             });
 
             let handle = app.handle().clone();
+            bg_ipc::set_ui_app_handle(handle.clone());
             session::manager().set_app_handle(handle.clone());
             notifications::set_app_handle(handle.clone());
             webapp_proxy::set_app_handle(handle.clone());

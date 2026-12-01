@@ -69,7 +69,8 @@ object NotificationDispatcher {
             senderId,
             account,
             senderName,
-            isGroup
+            isGroup,
+            mid
         )
     }
 

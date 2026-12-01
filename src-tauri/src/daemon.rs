@@ -15,7 +15,31 @@ static DAEMON_RUNNING: AtomicBool = AtomicBool::new(false);
 static APP_IN_FOREGROUND: AtomicBool = AtomicBool::new(false);
 static BACKGROUND_NOTIFICATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
 static DAEMON_RECONNECT_NOTIFY: OnceLock<Arc<Notify>> = OnceLock::new();
-static DAEMON_RT_HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+static BG_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+fn get_bg_runtime() -> Option<&'static tokio::runtime::Runtime> {
+    if let Some(rt) = BG_RUNTIME.get() {
+        return Some(rt);
+    }
+    if let Ok(rt) = tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        let _ = BG_RUNTIME.set(rt);
+        return BG_RUNTIME.get();
+    }
+    None
+}
+
+fn spawn_bg_or_tauri<F>(fut: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    if let Some(rt) = BG_RUNTIME.get() {
+        rt.spawn(fut);
+    } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(fut);
+    } else {
+        tauri::async_runtime::spawn(fut);
+    }
+}
 
 fn get_reconnect_notify() -> &'static Arc<Notify> {
     DAEMON_RECONNECT_NOTIFY.get_or_init(|| Arc::new(Notify::new()))
@@ -64,7 +88,43 @@ pub fn save_background_notifications_setting(root: &std::path::Path, enabled: bo
 }
 
 #[cfg(target_os = "android")]
-fn jni_is_background_daemon_enabled() -> Option<bool> {
+pub fn jni_is_pushless_build() -> bool {
+    static IS_PUSHLESS: OnceLock<bool> = OnceLock::new();
+    if let Some(&cached) = IS_PUSHLESS.get() {
+        return cached;
+    }
+    let Some(vm) = crate::notifications::GLOBAL_JVM.get() else {
+        return false;
+    };
+    let val = vm
+        .attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
+            let res = if let Some(global_cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
+                env.call_static_method(
+                    global_cls,
+                    jni_str!("isStandaloneBuild"),
+                    jni_sig!("()Z"),
+                    &[],
+                )?
+                .z()?
+            } else {
+                let main_class = env.find_class(jni_str!("me/junioraww/max/MainActivity"))?;
+                env.call_static_method(
+                    main_class,
+                    jni_str!("isStandaloneBuild"),
+                    jni_sig!("()Z"),
+                    &[],
+                )?
+                .z()?
+            };
+            Ok(res)
+        })
+        .unwrap_or(false);
+    let _ = IS_PUSHLESS.set(val);
+    val
+}
+
+#[cfg(target_os = "android")]
+pub fn jni_is_background_daemon_enabled() -> Option<bool> {
     let vm = crate::notifications::GLOBAL_JVM.get()?;
     vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
         let res = if let Some(global_cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
@@ -170,11 +230,26 @@ pub async fn set_background_notifications_enabled(
 
     #[cfg(target_os = "android")]
     {
-        jni_set_background_daemon_enabled(enabled);
         if !enabled {
+            crate::bg_ipc::disconnect_client().await;
+            jni_set_background_daemon_enabled(false);
             stop_daemon();
-            if !is_app_foreground() {
-                crate::session::manager().disconnect_all_clients().await;
+            let mgr = crate::session::manager();
+            if is_app_foreground() {
+                if let Ok(payload) = mgr.cmd_attach_ui_session(&root, None).await {
+                    mgr.emit_to_ui("session:online", payload);
+                }
+            } else {
+                mgr.disconnect_all_clients().await;
+            }
+        } else {
+            crate::session::manager().disconnect_all_clients().await;
+            jni_set_background_daemon_enabled(true);
+            if is_app_foreground() {
+                if let Ok(res) = crate::bg_ipc::ipc_call("attach_ui_session", serde_json::json!({})).await {
+                    let _ = crate::bg_ipc::ipc_call("set_app_foreground", serde_json::json!({ "inForeground": true })).await;
+                    crate::session::manager().emit_to_ui("session:online", res);
+                }
             }
         }
     }
@@ -185,6 +260,18 @@ pub async fn set_background_notifications_enabled(
 pub fn set_app_foreground(in_foreground: bool) {
     let prev = APP_IN_FOREGROUND.swap(in_foreground, Ordering::SeqCst);
     if prev == in_foreground {
+        return;
+    }
+
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::bg_ipc::ipc_call(
+                "set_app_foreground",
+                serde_json::json!({ "inForeground": in_foreground }),
+            )
+            .await;
+        });
         return;
     }
 
@@ -230,6 +317,7 @@ pub fn set_app_foreground(in_foreground: bool) {
                         if let Ok((reused, snapshot)) =
                             mgr.ensure_session_for_account(&root, Some(lid), true).await
                         {
+                            mgr.sync_background_accounts(&root).await;
                             mgr.emit_to_ui(
                                 "session:online",
                                 serde_json::json!({ "reused": reused, "snapshot": snapshot }),
@@ -246,13 +334,7 @@ pub fn set_app_foreground(in_foreground: bool) {
         }
     };
 
-    if let Some(handle) = DAEMON_RT_HANDLE.get() {
-        handle.spawn(spawn_update());
-    } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.spawn(spawn_update());
-    } else {
-        tauri::async_runtime::spawn(spawn_update());
-    }
+    spawn_bg_or_tauri(spawn_update());
 }
 
 pub fn trigger_daemon_reconnect() {
@@ -261,47 +343,42 @@ pub fn trigger_daemon_reconnect() {
 }
 
 #[cfg(target_os = "android")]
-fn notify_daemon_connected(connected: bool) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
-            let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-                let service_class = env.find_class(jni_str!("me/junioraww/max/MaxBackgroundService"))?;
-                let _ = env.call_static_method(
-                    &service_class,
-                    jni_str!("setDaemonConnected"),
-                    jni_sig!("(Z)V"),
-                    &[jni::objects::JValue::Bool(connected)],
-                );
-                Ok(())
-            });
-        }
-    }));
-}
-
-#[cfg(target_os = "android")]
 fn get_app_context<'a>(env: &mut Env<'a>) -> Result<JObject<'a>, jni::errors::Error> {
-    let main_class = env.find_class(jni_str!("me/junioraww/max/MainActivity"))?;
-    let ctx_obj = env.call_static_method(
-        main_class,
-        jni_str!("getApplicationContextStatic"),
-        jni_sig!("()Landroid/content/Context;"),
-        &[],
-    )?.l()?;
+    let ctx_obj = if let Some(main_class) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
+        env.call_static_method(
+            main_class,
+            jni_str!("getApplicationContextStatic"),
+            jni_sig!("()Landroid/content/Context;"),
+            &[],
+        )?
+        .l()?
+    } else {
+        let main_class = env.find_class(jni_str!("me/junioraww/max/MainActivity"))?;
+        env.call_static_method(
+            main_class,
+            jni_str!("getApplicationContextStatic"),
+            jni_sig!("()Landroid/content/Context;"),
+            &[],
+        )?
+        .l()?
+    };
     Ok(ctx_obj)
 }
 
 #[cfg(target_os = "android")]
 fn acquire_temp_wakelock(duration_ms: i64) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+        if let (Some(vm), Some(service_class)) = (
+            crate::notifications::GLOBAL_JVM.get(),
+            crate::notifications::GLOBAL_BG_SERVICE_CLASS.get(),
+        ) {
             let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
                 let app_ctx = get_app_context(env)?;
                 if app_ctx.is_null() {
                     return Ok(());
                 }
-                let service_class = env.find_class(jni_str!("me/junioraww/max/MaxBackgroundService"))?;
                 env.call_static_method(
-                    &service_class,
+                    service_class,
                     jni_str!("acquireTemporaryWakeLock"),
                     jni_sig!("(Landroid/content/Context;J)V"),
                     &[
@@ -326,10 +403,11 @@ fn dispatch_incoming_message_to_jni(
     chat_title: &str,
     is_group: bool,
 ) {
-    if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+    if let (Some(vm), Some(dispatcher_class)) = (
+        crate::notifications::GLOBAL_JVM.get(),
+        crate::notifications::GLOBAL_DISPATCHER_CLASS.get(),
+    ) {
         let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-            let dispatcher_class = env.find_class(jni_str!("me/junioraww/max/NotificationDispatcher"))?;
-
             let app_ctx = get_app_context(env)?;
             if app_ctx.is_null() {
                 return Ok(());
@@ -348,7 +426,7 @@ fn dispatch_incoming_message_to_jni(
             let j_chat_title_obj = JObject::from(j_chat_title);
 
             env.call_static_method(
-                &dispatcher_class,
+                dispatcher_class,
                 jni_str!("dispatchMessage"),
                 jni_sig!("(Landroid/content/Context;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Z)V"),
                 &[
@@ -378,10 +456,11 @@ fn dispatch_incoming_call_to_jni(
     is_video: bool,
     account: i64,
 ) {
-    if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+    if let (Some(vm), Some(dispatcher_class)) = (
+        crate::notifications::GLOBAL_JVM.get(),
+        crate::notifications::GLOBAL_DISPATCHER_CLASS.get(),
+    ) {
         let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-            let dispatcher_class = env.find_class(jni_str!("me/junioraww/max/NotificationDispatcher"))?;
-
             let app_ctx = get_app_context(env)?;
             if app_ctx.is_null() {
                 return Ok(());
@@ -416,10 +495,11 @@ fn dispatch_incoming_call_to_jni(
 
 #[cfg(target_os = "android")]
 fn dispatch_message_removed_to_jni(account: i64, chat_id: i64, mid: &str) {
-    if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+    if let (Some(vm), Some(dispatcher_class)) = (
+        crate::notifications::GLOBAL_JVM.get(),
+        crate::notifications::GLOBAL_DISPATCHER_CLASS.get(),
+    ) {
         let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-            let dispatcher_class = env.find_class(jni_str!("me/junioraww/max/NotificationDispatcher"))?;
-
             let app_ctx = get_app_context(env)?;
             if app_ctx.is_null() {
                 return Ok(());
@@ -446,10 +526,11 @@ fn dispatch_message_removed_to_jni(account: i64, chat_id: i64, mid: &str) {
 
 #[cfg(target_os = "android")]
 fn dispatch_message_edited_to_jni(account: i64, chat_id: i64, mid: &str, new_text: &str) {
-    if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+    if let (Some(vm), Some(dispatcher_class)) = (
+        crate::notifications::GLOBAL_JVM.get(),
+        crate::notifications::GLOBAL_DISPATCHER_CLASS.get(),
+    ) {
         let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-            let dispatcher_class = env.find_class(jni_str!("me/junioraww/max/NotificationDispatcher"))?;
-
             let app_ctx = get_app_context(env)?;
             if app_ctx.is_null() {
                 return Ok(());
@@ -597,8 +678,14 @@ pub(crate) fn format_message_preview(msg: &Value, sender_name: &str) -> String {
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub async fn handle_daemon_packet(val: &Value, account: i64, app_dir: &str, client: &rumax::MaxClient) {
-    if is_app_foreground() {
+pub async fn handle_daemon_packet(
+    val: &Value,
+    account: i64,
+    app_dir: &str,
+    client: &rumax::MaxClient,
+    is_active: bool,
+) {
+    if is_app_foreground() && is_active {
         return;
     }
 
@@ -650,14 +737,15 @@ pub async fn handle_daemon_packet(val: &Value, account: i64, app_dir: &str, clie
                 return;
             }
 
-            let sender_id = msg.get("sender").and_then(|v| v.as_i64()).unwrap_or(0);
-            if sender_id == account && account != 0 {
-                return;
-            }
-
             let root = crate::stores::resolve_app_root(app_dir);
             let creds = crate::stores::get_background_creds(app_dir, account as u64);
             let local_id = creds.as_ref().map(|c| c.0).unwrap_or(0);
+            let self_uid = creds.as_ref().map(|c| c.1 as i64).unwrap_or(account);
+
+            let sender_id = msg.get("sender").and_then(|v| v.as_i64()).unwrap_or(0);
+            if sender_id == self_uid && self_uid != 0 {
+                return;
+            }
             let is_encrypted = crate::stores::is_account_encrypted_disk(app_dir, local_id);
             let key = crate::stores::get_crypto_key(local_id);
 
@@ -676,79 +764,22 @@ pub async fn handle_daemon_packet(val: &Value, account: i64, app_dir: &str, clie
                 return;
             }
 
-            let data_dir = root.join("data").join(local_id.to_string());
-            let cache_dir = root.join("cache").join(local_id.to_string());
-            let storage = crate::stores::Storage::new(key);
-
-            let contact_path = data_dir.join("contacts").join(sender_id.to_string());
-            let mut sender_name = storage.load(&contact_path).as_ref().and_then(crate::notifications::extract_contact_name);
-            let mut sender_avatar_url = storage.load(&contact_path).as_ref().and_then(crate::notifications::extract_avatar_url);
-
-            let chat_path = data_dir.join("chats").join(chat_id.to_string()).join("info");
-            let mut chat_title = storage.load(&chat_path).as_ref().and_then(crate::notifications::extract_contact_name);
-            let mut chat_avatar_url = storage.load(&chat_path).as_ref().and_then(crate::notifications::extract_avatar_url);
-            #[cfg(target_os = "android")]
-            let mut is_group = storage.load(&chat_path).as_ref().map(|c| {
-                c.get("type").and_then(|t| t.as_str()) == Some("CHAT") || c.get("type").and_then(|t| t.as_str()) == Some("GROUP")
-            }).unwrap_or(false);
-
-            if sender_name.is_none() && sender_id > 0 {
-                if let Ok(resp) = client.fetch_contacts(vec![sender_id as u64]).await {
-                    if let Some(contacts) = resp.payload.get("contacts").and_then(|c| c.as_array()) {
-                        if let Some(c) = contacts.first() {
-                            let _ = std::fs::create_dir_all(data_dir.join("contacts"));
-                            let _ = storage.save(&contact_path, c);
-                            sender_name = crate::notifications::extract_contact_name(c);
-                            sender_avatar_url = crate::notifications::extract_avatar_url(c);
-                        }
-                    }
-                }
-            }
-
-            if chat_title.is_none() && chat_id != 0 {
-                if let Ok(resp) = client.get_chats(vec![chat_id]).await {
-                    if let Some(chats) = resp.payload.get("chats").and_then(|c| c.as_array()) {
-                        if let Some(c) = chats.first() {
-                            let chat_dir = data_dir.join("chats").join(chat_id.to_string());
-                            let _ = std::fs::create_dir_all(&chat_dir);
-                            let _ = storage.save(chat_dir.join("info"), c);
-                            chat_title = crate::notifications::extract_contact_name(c);
-                            chat_avatar_url = crate::notifications::extract_avatar_url(c);
-                            #[cfg(target_os = "android")]
-                            {
-                                is_group = c.get("type").and_then(|t| t.as_str()) == Some("CHAT") || c.get("type").and_then(|t| t.as_str()) == Some("GROUP");
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let Some(ref url) = sender_avatar_url {
-                let _ = crate::notifications::ensure_avatar_cached(url, &cache_dir, key).await;
-            }
-            if let Some(ref url) = chat_avatar_url {
-                let _ = crate::notifications::ensure_avatar_cached(url, &cache_dir, key).await;
-            }
+            let meta = crate::notifications::resolve_push_notification_meta(
+                &root,
+                local_id,
+                key,
+                true,
+                chat_id,
+                sender_id.max(0) as u64,
+                None,
+                client,
+                true,
+            )
+            .await;
 
             #[cfg(target_os = "android")]
             {
-                let effective_sender = sender_name.unwrap_or_else(|| {
-                    if sender_id > 0 {
-                        format!("Пользователь {}", sender_id)
-                    } else {
-                        "Собеседник".to_string()
-                    }
-                });
-
-                let effective_chat_title = chat_title.unwrap_or_else(|| {
-                    if is_group || chat_id < 0 {
-                        "Чат".to_string()
-                    } else {
-                        effective_sender.clone()
-                    }
-                });
-
-                let preview_text = format_message_preview(msg, &effective_sender);
+                let preview_text = format_message_preview(msg, &meta.sender_name);
 
                 dispatch_incoming_message_to_jni(
                     chat_id,
@@ -756,14 +787,14 @@ pub async fn handle_daemon_packet(val: &Value, account: i64, app_dir: &str, clie
                     &preview_text,
                     sender_id,
                     account,
-                    &effective_sender,
-                    &effective_chat_title,
-                    is_group,
+                    &meta.sender_name,
+                    &meta.chat_title,
+                    meta.is_group,
                 );
             }
             #[cfg(not(target_os = "android"))]
             {
-                let _ = (sender_name, chat_title);
+                let _ = meta;
             }
         }
         #[cfg(target_os = "android")]
@@ -795,107 +826,159 @@ pub async fn handle_daemon_packet(val: &Value, account: i64, app_dir: &str, clie
 pub fn start_daemon(app_dir: String, account_id: i64) {
     let root = crate::stores::resolve_app_root(&app_dir);
     if !load_background_notifications_setting(&root) {
+        #[cfg(target_os = "android")]
+        crate::notifications::android_log(4, "MaxPlusBG", "start_daemon skipped: background notifications disabled in settings");
         return;
     }
     #[cfg(target_os = "android")]
     if jni_is_background_daemon_enabled() == Some(false) {
+        crate::notifications::android_log(4, "MaxPlusBG", "start_daemon skipped: native daemon disabled");
         save_background_notifications_setting(&root, false);
         return;
     }
 
     if DAEMON_RUNNING.swap(true, Ordering::SeqCst) {
+        #[cfg(target_os = "android")]
+        crate::notifications::android_log(4, "MaxPlusBG", "start_daemon skipped: already running");
         return;
     }
 
-    std::thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-            Ok(r) => r,
-            Err(_) => {
+    rumax::ensure_tls_provider();
+    crate::ssl::init_ssl_certificates();
+    #[cfg(target_os = "android")]
+    crate::bg_ipc::mark_bg_process();
+
+    let Some(rt) = get_bg_runtime() else {
+        DAEMON_RUNNING.store(false, Ordering::SeqCst);
+        return;
+    };
+
+    rt.spawn(async move {
+        struct DaemonRunningGuard;
+        impl Drop for DaemonRunningGuard {
+            fn drop(&mut self) {
                 DAEMON_RUNNING.store(false, Ordering::SeqCst);
-                return;
             }
-        };
+        }
+        let _running_guard = DaemonRunningGuard;
 
-        let _ = DAEMON_RT_HANDLE.set(rt.handle().clone());
+        #[cfg(target_os = "android")]
+        {
+            let prev_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                crate::notifications::android_log(6, "MaxPlusBG", &format!("PANIC: {}", info));
+                prev_hook(info);
+            }));
+            crate::notifications::android_log(4, "MaxPlusBG", "start_daemon loop started");
+        }
+        let reconnect_notify = get_reconnect_notify();
+        let mgr = crate::session::manager();
+        mgr.set_app_dir(app_dir.clone());
+        let root = crate::stores::resolve_app_root(&app_dir);
+        crate::proxy_manager::load_initial_settings_at(&root);
 
-        rt.block_on(async move {
-            let reconnect_notify = get_reconnect_notify();
-            let mgr = crate::session::manager();
-            mgr.set_app_dir(app_dir.clone());
-            let root = crate::stores::resolve_app_root(&app_dir);
-            crate::proxy_manager::load_initial_settings_at(&root);
+        #[cfg(target_os = "android")]
+        {
+            let ipc_root = root.clone();
+            tokio::spawn(async move {
+                crate::bg_ipc::start_ipc_server(ipc_root).await;
+            });
+        }
+        #[cfg(target_os = "android")]
+        crate::notifications::android_log(4, "MaxPlusBG", "settings loaded, entering while loop");
 
-            while DAEMON_RUNNING.load(Ordering::SeqCst) {
-                if mgr.is_suppress_reconnect().await || mgr.is_token_invalid().await {
+        while DAEMON_RUNNING.load(Ordering::SeqCst) {
+            let suppress = mgr.is_suppress_reconnect().await;
+            let invalid = mgr.is_token_invalid().await;
+            if suppress || invalid {
+                #[cfg(target_os = "android")]
+                crate::notifications::android_log(
+                    5,
+                    "MaxPlusBG",
+                    &format!("paused in loop: suppress={} invalid={}", suppress, invalid),
+                );
+                tokio::select! {
+                    _ = reconnect_notify.notified() => {}
+                    _ = mgr.wait_for_reconnect_signal() => {}
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                }
+                continue;
+            }
+
+            let target_id = if account_id != 0 { Some(account_id as u64) } else { None };
+            let primary_ok = {
+                let c = mgr.active_client();
+                c.is_connected().await && c.is_synced().await
+            };
+            #[cfg(target_os = "android")]
+            crate::notifications::android_log(4, "MaxPlusBG", &format!("primary_ok={}", primary_ok));
+            if !primary_ok {
+                #[cfg(target_os = "android")]
+                crate::notifications::android_log(
+                    4,
+                    "MaxPlusBG",
+                    &format!("connecting primary account target_id={:?}", target_id),
+                );
+                if let Err(err) = mgr
+                    .ensure_session_for_account(&root, target_id, is_app_foreground())
+                    .await
+                {
                     #[cfg(target_os = "android")]
-                    notify_daemon_connected(false);
+                    crate::notifications::android_log(
+                        5,
+                        "MaxPlusBG",
+                        &format!("ensure_session_for_account failed: {}", err),
+                    );
+                    let err_msg = err.get("error").and_then(|v| v.as_str()).unwrap_or("");
+                    let wait_secs = if err_msg.contains("locked") || mgr.is_token_invalid().await {
+                        30
+                    } else {
+                        5
+                    };
                     tokio::select! {
                         _ = reconnect_notify.notified() => {}
                         _ = mgr.wait_for_reconnect_signal() => {}
-                        _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                        _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
                     }
                     continue;
                 }
-
-                let target_id = if account_id != 0 { Some(account_id as u64) } else { None };
-                let primary_ok = {
-                    let c = mgr.active_client();
-                    c.is_connected().await && c.is_synced().await
-                };
-                if !primary_ok {
-                    if let Err(err) = mgr
-                        .ensure_session_for_account(&root, target_id, is_app_foreground())
-                        .await
-                    {
-                        #[cfg(target_os = "android")]
-                        notify_daemon_connected(false);
-                        let err_msg = err.get("error").and_then(|v| v.as_str()).unwrap_or("");
-                        let wait_secs = if err_msg.contains("locked") || mgr.is_token_invalid().await {
-                            30
-                        } else {
-                            5
-                        };
-                        tokio::select! {
-                            _ = reconnect_notify.notified() => {}
-                            _ = mgr.wait_for_reconnect_signal() => {}
-                            _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
-                        }
-                        continue;
-                    }
-                }
-
-                mgr.sync_background_accounts(&root).await;
-
                 #[cfg(target_os = "android")]
-                notify_daemon_connected(true);
-
-                loop {
-                    if !DAEMON_RUNNING.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let client = mgr.active_client();
-                    if !client.is_connected().await || !client.is_synced().await {
-                        break;
-                    }
-
-                    tokio::select! {
-                        _ = reconnect_notify.notified() => {
-                            mgr.probe_and_repair_all(&root).await;
-                        }
-                        _ = mgr.wait_for_reconnect_signal() => {
-                            mgr.probe_and_repair_all(&root).await;
-                        }
-                        _ = tokio::time::sleep(Duration::from_secs(45)) => {
-                            mgr.probe_and_repair_all(&root).await;
-                        }
-                    }
-                }
-
-                #[cfg(target_os = "android")]
-                notify_daemon_connected(false);
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                crate::notifications::android_log(4, "MaxPlusBG", "primary account connected & synced");
             }
-        });
+
+            mgr.sync_background_accounts(&root).await;
+            #[cfg(target_os = "android")]
+            crate::notifications::android_log(4, "MaxPlusBG", "sync_background_accounts done");
+
+            #[cfg(target_os = "android")]
+            crate::notifications::android_log(4, "MaxPlusBG", "daemon connected & synced");
+
+            loop {
+                if !DAEMON_RUNNING.load(Ordering::SeqCst) {
+                    break;
+                }
+                let client = mgr.active_client();
+                if !client.is_connected().await || !client.is_synced().await {
+                    #[cfg(target_os = "android")]
+                    crate::notifications::android_log(5, "MaxPlusBG", "active_client lost connection/sync, reconnecting");
+                    break;
+                }
+
+                tokio::select! {
+                    _ = reconnect_notify.notified() => {
+                        mgr.probe_and_repair_all(&root).await;
+                    }
+                    _ = mgr.wait_for_reconnect_signal() => {
+                        mgr.probe_and_repair_all(&root).await;
+                    }
+                    _ = tokio::time::sleep(Duration::from_secs(45)) => {
+                        mgr.probe_and_repair_all(&root).await;
+                    }
+                }
+            }
+
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
     });
 }
 
@@ -935,6 +1018,9 @@ pub extern "system" fn Java_me_junioraww_max_MaxBackgroundService_stopDaemonNati
     _this: JObject<'local>,
 ) {
     stop_daemon();
+    spawn_bg_or_tauri(async move {
+        crate::session::manager().disconnect_all_clients().await;
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -973,6 +1059,7 @@ pub extern "system" fn Java_me_junioraww_max_DaemonControlReceiver_onDaemonDisab
 
         let root = crate::stores::resolve_app_root(&rust_app_dir);
         save_background_notifications_setting(&root, false);
+        let _ = std::fs::remove_file(crate::bg_ipc::socket_path(&root));
         stop_daemon();
 
         let mgr = crate::session::manager();
@@ -982,16 +1069,9 @@ pub extern "system" fn Java_me_junioraww_max_DaemonControlReceiver_onDaemonDisab
         );
 
         if !is_app_foreground() {
-            let disconnect_fut = async move {
+            spawn_bg_or_tauri(async move {
                 crate::session::manager().disconnect_all_clients().await;
-            };
-            if let Some(handle) = DAEMON_RT_HANDLE.get() {
-                handle.spawn(disconnect_fut);
-            } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(disconnect_fut);
-            } else {
-                tauri::async_runtime::spawn(disconnect_fut);
-            }
+            });
         }
     }));
 }

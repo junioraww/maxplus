@@ -80,7 +80,8 @@ class NotificationHelper(private val ctx: Context) {
     var customContext: Context? = null
 
     @JvmStatic
-    fun showNotificationDirect(chatId: Long, title: String, text: String, senderId: String, account: Long, senderName: String, isGroup: Boolean) {
+    @JvmOverloads
+    fun showNotificationDirect(chatId: Long, title: String, text: String, senderId: String, account: Long, senderName: String, isGroup: Boolean, mid: String = "") {
       val ctx = customContext ?: MainActivity.appContext ?: MainActivity.instance?.applicationContext
       if (ctx == null) {
         Log.e("MaxPlus", "showNotificationDirect: no Context available")
@@ -94,7 +95,8 @@ class NotificationHelper(private val ctx: Context) {
         "suid" to senderId,
         "c" to account.toString(),
         "account_id" to account.toString(),
-        "isGroup" to isGroup.toString()
+        "isGroup" to isGroup.toString(),
+        "msgid" to mid
       )
       if (senderName.isNotEmpty()) {
         data["userName"] = senderName

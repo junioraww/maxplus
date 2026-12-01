@@ -309,6 +309,11 @@ pub fn generate_device(is_mobile: Option<bool>) -> Identity {
 
 #[tauri::command]
 pub async fn set_presence(state: State<'_, AppState>, online: bool) -> Result<(), ()> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        let _ = crate::bg_ipc::ipc_call("set_presence", json!({ "online": online })).await;
+        return Ok(());
+    }
     state.client().set_presence(online).await;
     Ok(())
 }
@@ -318,33 +323,33 @@ pub async fn attach_ui_session(
     app: AppHandle,
     account_id: Option<u64>,
 ) -> Result<Value, Value> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::set_ui_app_handle(app);
+        return crate::bg_ipc::ipc_call(
+            "attach_ui_session",
+            json!({ "accountId": account_id }),
+        )
+        .await;
+    }
     let mgr = crate::session::manager();
     mgr.set_app_handle(app.clone());
-    mgr.set_ui_attached(true);
-    mgr.set_suppress_reconnect(false).await;
-    mgr.clear_token_invalid().await;
-
     let root = app
         .path()
         .app_data_dir()
         .map_err(|e| json!({ "error": e.to_string() }))?;
-    let (reused, snapshot) = mgr
-        .ensure_session_for_account(&root, account_id, true)
-        .await?;
-
-    let bg_root = root.clone();
-    tauri::async_runtime::spawn(async move {
-        crate::session::manager().sync_background_accounts(&bg_root).await;
-    });
-
-    Ok(json!({
-        "reused": reused,
-        "snapshot": snapshot,
-    }))
+    mgr.cmd_attach_ui_session(&root, account_id).await
 }
 
 #[tauri::command]
 pub async fn refresh_background_sessions(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call("refresh_background_sessions", json!({}))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     crate::session::manager().sync_background_accounts(&root).await;
     Ok(())
@@ -352,12 +357,26 @@ pub async fn refresh_background_sessions(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn detach_ui_session() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call("detach_ui_session", json!({}))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     crate::session::manager().set_ui_attached(false);
     Ok(())
 }
 
 #[tauri::command]
 pub async fn register_plugin_opcode_hooks(opcodes: Vec<u16>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call("register_plugin_opcode_hooks", json!({ "opcodes": opcodes }))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     crate::session::manager().set_hooked_opcodes(opcodes);
     Ok(())
 }
@@ -368,6 +387,16 @@ pub async fn resolve_opcode_hook(
     action: String,
     payload: Option<Value>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call(
+            "resolve_opcode_hook",
+            json!({ "hookId": hook_id, "action": action, "payload": payload }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     crate::session::manager().resolve_hook(hook_id, action, payload);
     Ok(())
 }
@@ -387,76 +416,58 @@ pub async fn call_opcode(
 }
 
 #[tauri::command]
-pub async fn logout(state: State<'_, AppState>) -> Result<Value, Value> {
-    let _session_guard = crate::state::shared_session_lock().lock().await;
-    let mgr = crate::session::manager();
-    let res = state.client().logout().await.map_err(|e| e.to_json())?;
-    mgr.reset_session_state().await;
-    Ok(res.payload)
+pub async fn logout(_state: State<'_, AppState>) -> Result<Value, Value> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        return crate::bg_ipc::ipc_call("logout", json!({})).await;
+    }
+    crate::session::manager().cmd_logout().await
 }
 
 #[tauri::command]
 pub async fn init(
     app: AppHandle,
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     identity: Identity,
     user_id: Option<u64>,
     token: Option<String>,
 ) -> Result<Value, Value> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::set_ui_app_handle(app);
+        return crate::bg_ipc::ipc_call(
+            "init",
+            json!({ "identity": identity, "userId": user_id, "token": token }),
+        )
+        .await;
+    }
     let mgr = crate::session::manager();
     mgr.set_app_handle(app);
-    mgr.set_ui_attached(true);
-    mgr.set_suppress_reconnect(false).await;
-    let _session_guard = crate::state::shared_session_lock().lock().await;
-
-    if user_id.is_some()
-        && token.is_some()
-        && state.client().get_user_id().await == user_id
-        && state.client().get_token().await == token
-        && state.client().probe_liveness().await
-    {
-        return Ok(json!({
-            "reused": true,
-            "alreadySynced": state.client().is_synced().await,
-        }));
-    }
-
-    state.client().disconnect().await;
-
-    if let Some(uid) = user_id {
-        state.client().set_user_id(uid).await;
-    }
-
-    if let Some(t) = token {
-        state.client().set_token(t).await;
-    }
-
-    if let Ok(settings) = crate::proxy_manager::fetch_proxy_config().await {
-        if settings.vpn_bypass_enabled {
-            let _ = crate::vpn_bypass::apply_physical_network_route();
-        }
-    }
-
-    let r = state
-        .client()
-        .connect(identity, true)
-        .await
-        .map_err(|e| e.to_json())?;
-
-    Ok(r.payload)
+    mgr.cmd_init(identity, user_id, token).await
 }
 
 #[tauri::command]
 pub async fn disconnect(_state: State<'_, AppState>) -> Result<(), String> {
-    let _session_guard = crate::state::shared_session_lock().lock().await;
-    let mgr = crate::session::manager();
-    mgr.set_suppress_reconnect(true).await;
-    mgr.reset_session_state().await;
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call("disconnect", json!({}))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    crate::session::manager().cmd_disconnect().await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn set_chats_for_telemetry(state: State<'_, AppState>, chats: Vec<TelemetryChat>) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call("set_chats_for_telemetry", json!({ "chats": chats }))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok("Set".into());
+    }
     state.client().set_telemetry_chats(chats).await;
     Ok("Set".into())
 }
@@ -512,6 +523,13 @@ pub async fn remove_from_blacklist(
 
 #[tauri::command]
 pub async fn set_token(state: State<'_, AppState>, token: String) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call("set_token", json!({ "token": token }))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok("Set".into());
+    }
     state.client().set_token(token).await;
     Ok("Set".into())
 }

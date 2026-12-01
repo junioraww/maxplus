@@ -284,6 +284,148 @@ pub async fn ensure_avatar_cached(
     None
 }
 
+pub struct PushNotificationMeta {
+    pub sender_name: String,
+    pub chat_title: String,
+    pub is_group: bool,
+    pub avatar_url: Option<String>,
+    pub avatar_path: Option<String>,
+}
+
+pub async fn resolve_push_notification_meta(
+    root: &std::path::Path,
+    local_id: u64,
+    key: Option<[u8; 32]>,
+    can_persist: bool,
+    chat_id: i64,
+    sender_id: u64,
+    fallback_user_name: Option<&str>,
+    client: &rumax::MaxClient,
+    cache_plain_avatar: bool,
+) -> PushNotificationMeta {
+    let data_dir = root.join("data").join(local_id.to_string());
+    let cache_dir = root.join("cache").join(local_id.to_string());
+    let storage = crate::stores::Storage::new(key);
+
+    let contact_path = data_dir.join("contacts").join(sender_id.to_string());
+    let contact_val = if sender_id > 0 {
+        storage.load(&contact_path)
+    } else {
+        None
+    };
+    let mut sender_name = contact_val.as_ref().and_then(extract_contact_name);
+    let mut sender_avatar_url = contact_val.as_ref().and_then(extract_avatar_url);
+
+    let chat_dir = data_dir.join("chats").join(chat_id.to_string());
+    let chat_path = chat_dir.join("info");
+    let chat_val = if chat_id != 0 {
+        storage.load(&chat_path)
+    } else {
+        None
+    };
+    let mut chat_title = chat_val.as_ref().and_then(extract_contact_name);
+    let mut chat_avatar_url = chat_val.as_ref().and_then(extract_avatar_url);
+    let mut is_group = chat_val
+        .as_ref()
+        .and_then(|c| c.get("type").and_then(|t| t.as_str()))
+        .is_some_and(|t| t == "CHAT" || t == "GROUP");
+
+    if sender_name.is_none() && sender_id > 0 {
+        if let Ok(resp) = client.fetch_contacts(vec![sender_id]).await {
+            if let Some(c) = resp
+                .payload
+                .get("contacts")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+            {
+                if can_persist {
+                    let _ = std::fs::create_dir_all(data_dir.join("contacts"));
+                    let _ = storage.save(&contact_path, c);
+                }
+                sender_name = extract_contact_name(c);
+                sender_avatar_url = extract_avatar_url(c);
+            }
+        }
+    }
+
+    if chat_title.is_none() && chat_id != 0 {
+        if let Ok(resp) = client.get_chats(vec![chat_id]).await {
+            if let Some(c) = resp
+                .payload
+                .get("chats")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+            {
+                if can_persist {
+                    let _ = std::fs::create_dir_all(&chat_dir);
+                    let _ = storage.save(&chat_path, c);
+                }
+                chat_title = extract_contact_name(c);
+                chat_avatar_url = extract_avatar_url(c);
+                is_group = c
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .is_some_and(|t| t == "CHAT" || t == "GROUP");
+            }
+        }
+    }
+
+    if cache_plain_avatar {
+        if let Some(ref url) = sender_avatar_url {
+            let _ = ensure_avatar_cached(url, &cache_dir, key).await;
+        }
+        if let Some(ref url) = chat_avatar_url {
+            let _ = ensure_avatar_cached(url, &cache_dir, key).await;
+        }
+    }
+
+    let chosen_url = if is_group {
+        chat_avatar_url.clone().or(sender_avatar_url.clone())
+    } else {
+        sender_avatar_url.clone().or(chat_avatar_url.clone())
+    };
+
+    let avatar_path = if !cache_plain_avatar && can_persist && key.is_none() {
+        if let Some(ref url) = chosen_url {
+            ensure_avatar_cached(url, &cache_dir, None).await
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let effective_sender = sender_name
+        .or_else(|| {
+            fallback_user_name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| {
+            if sender_id > 0 {
+                format!("Пользователь {}", sender_id)
+            } else {
+                "Собеседник".to_string()
+            }
+        });
+
+    let effective_title = chat_title.unwrap_or_else(|| {
+        if is_group || chat_id < 0 {
+            "Чат".to_string()
+        } else {
+            effective_sender.clone()
+        }
+    });
+
+    PushNotificationMeta {
+        sender_name: effective_sender,
+        chat_title: effective_title,
+        is_group,
+        avatar_url: chosen_url,
+        avatar_path,
+    }
+}
+
 #[cfg(target_os = "android")]
 pub fn resolve_contact_info_internal(
     account: i64,
@@ -1102,6 +1244,10 @@ static GLOBAL_NOTIFICATION_CLASS: std::sync::OnceLock<jni::refs::Global<jni::obj
 pub static GLOBAL_MAIN_ACTIVITY_CLASS: std::sync::OnceLock<jni::refs::Global<jni::objects::JClass<'static>>> = std::sync::OnceLock::new();
 #[cfg(target_os = "android")]
 static GLOBAL_CALL_MGR_CLASS: std::sync::OnceLock<jni::refs::Global<jni::objects::JClass<'static>>> = std::sync::OnceLock::new();
+#[cfg(target_os = "android")]
+pub static GLOBAL_BG_SERVICE_CLASS: std::sync::OnceLock<jni::refs::Global<jni::objects::JClass<'static>>> = std::sync::OnceLock::new();
+#[cfg(target_os = "android")]
+pub static GLOBAL_DISPATCHER_CLASS: std::sync::OnceLock<jni::refs::Global<jni::objects::JClass<'static>>> = std::sync::OnceLock::new();
 
 #[cfg(target_os = "android")]
 pub fn init_jni_globals(env: &mut jni::Env<'_>) -> Result<(), jni::errors::Error> {
@@ -1127,6 +1273,20 @@ pub fn init_jni_globals(env: &mut jni::Env<'_>) -> Result<(), jni::errors::Error
         if let Ok(call_mgr_class) = env.find_class(jni_str!("me/junioraww/max/CallNotificationManager")) {
             if let Ok(global_call_mgr) = env.new_global_ref(call_mgr_class) {
                 let _ = GLOBAL_CALL_MGR_CLASS.set(global_call_mgr);
+            }
+        }
+    }
+    if GLOBAL_BG_SERVICE_CLASS.get().is_none() {
+        if let Ok(bg_class) = env.find_class(jni_str!("me/junioraww/max/MaxBackgroundService")) {
+            if let Ok(global_bg) = env.new_global_ref(bg_class) {
+                let _ = GLOBAL_BG_SERVICE_CLASS.set(global_bg);
+            }
+        }
+    }
+    if GLOBAL_DISPATCHER_CLASS.get().is_none() {
+        if let Ok(disp_class) = env.find_class(jni_str!("me/junioraww/max/NotificationDispatcher")) {
+            if let Ok(global_disp) = env.new_global_ref(disp_class) {
+                let _ = GLOBAL_DISPATCHER_CLASS.set(global_disp);
             }
         }
     }

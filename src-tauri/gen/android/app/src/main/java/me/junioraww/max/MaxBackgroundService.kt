@@ -27,23 +27,38 @@ class MaxBackgroundService : Service() {
         const val SERVICE_NOTIFICATION_ID = 500000
         const val CHANNEL_ID = "me.junioraww.max.DAEMON_CHANNEL"
         const val ACTION_STOP_DAEMON = "me.junioraww.max.ACTION_STOP_DAEMON"
+        const val ACTION_INCREMENT_COUNT = "me.junioraww.max.ACTION_INCREMENT_COUNT"
         private const val PREFS = "me_junioraww_max_daemon"
         private const val KEY_ENABLED = "daemon_enabled"
+        private const val KEY_DELIVERED_COUNT = "delivered_count"
 
         @Volatile
         var isServiceRunning = false
 
-        @JvmStatic
-        @Volatile
-        var isDaemonConnected = false
-
         private val receivedNotificationCount = AtomicInteger(0)
+
+        private fun restoreNotificationCount(context: Context) {
+            val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getInt(KEY_DELIVERED_COUNT, 0)
+            receivedNotificationCount.set(saved.coerceAtLeast(0))
+        }
 
         @JvmStatic
         fun incrementNotificationCount(context: Context) {
-            receivedNotificationCount.incrementAndGet()
             if (isServiceRunning) {
+                val next = receivedNotificationCount.incrementAndGet()
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_DELIVERED_COUNT, next)
+                    .apply()
                 refreshNotification(context)
+            } else if (isEnabled(context)) {
+                val intent = Intent(context, MaxBackgroundService::class.java).apply {
+                    action = ACTION_INCREMENT_COUNT
+                }
+                try {
+                    context.startService(intent)
+                } catch (_: Throwable) {}
             }
         }
 
@@ -103,10 +118,14 @@ class MaxBackgroundService : Service() {
         }
 
         fun setEnabled(context: Context, enabled: Boolean) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_ENABLED, enabled)
-                .apply()
+            if (!enabled) {
+                receivedNotificationCount.set(0)
+                editor.putInt(KEY_DELIVERED_COUNT, 0)
+            }
+            editor.apply()
         }
 
         fun start(context: Context) {
@@ -149,7 +168,6 @@ class MaxBackgroundService : Service() {
 
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var serviceWakeLock: PowerManager.WakeLock? = null
 
     private external fun startDaemonNative(appDir: String, account: Long)
     private external fun stopDaemonNative()
@@ -173,20 +191,12 @@ class MaxBackgroundService : Service() {
 
         ensureNotificationChannel()
         registerNetworkCallback()
-        try {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            serviceWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MaxPlus:BackgroundServiceLock").apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-        } catch (e: Throwable) {
-            Log.e("MaxPlus", "serviceWakeLock acquire error", e)
-        }
         isServiceRunning = true
-        receivedNotificationCount.set(0)
+        restoreNotificationCount(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.d("MaxPlusBG", "onStartCommand: action=${intent?.action}")
         if (!isEnabled(this)) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -195,11 +205,16 @@ class MaxBackgroundService : Service() {
 
         startForegroundServiceNotification()
 
+        if (intent?.action == ACTION_INCREMENT_COUNT) {
+            incrementNotificationCount(this)
+            return START_STICKY
+        }
+
         val appDir = applicationInfo.dataDir
         try {
             startDaemonNative(appDir, 0L)
         } catch (e: Throwable) {
-            Log.e("MaxPlus", "startDaemonNative error", e)
+            Log.e("MaxPlusBG", "startDaemonNative error", e)
         }
 
         return START_STICKY
@@ -207,12 +222,6 @@ class MaxBackgroundService : Service() {
 
     override fun onDestroy() {
         isServiceRunning = false
-        isDaemonConnected = false
-        receivedNotificationCount.set(0)
-        try {
-            if (serviceWakeLock?.isHeld == true) serviceWakeLock?.release()
-        } catch (_: Throwable) {}
-        serviceWakeLock = null
         unregisterNetworkCallback()
         try {
             stopDaemonNative()
@@ -221,6 +230,16 @@ class MaxBackgroundService : Service() {
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (isEnabled(this)) {
+            try {
+                onNetworkChangedNative()
+            } catch (_: Throwable) {}
+            refreshNotification(this)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun ensureNotificationChannel() {
@@ -262,8 +281,13 @@ class MaxBackgroundService : Service() {
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
 
+            var hasSeenInitialAvailable = false
             networkCallback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    if (!hasSeenInitialAvailable) {
+                        hasSeenInitialAvailable = true
+                        return
+                    }
                     onNetworkChangedNative()
                 }
 
