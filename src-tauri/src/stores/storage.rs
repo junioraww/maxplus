@@ -197,9 +197,30 @@ impl Storage {
 static CRYPTO_KEY_POOL: LazyLock<RwLock<HashMap<u64, [u8; 32]>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-pub fn insert_crypto_key(account: u64, key: [u8; 32]) {
+pub fn insert_crypto_key_local_only(account: u64, key: [u8; 32]) {
     if let Ok(mut pool) = CRYPTO_KEY_POOL.write() {
         pool.insert(account, key);
+    }
+}
+
+pub fn remove_crypto_key_local_only(account: u64) {
+    if let Ok(mut pool) = CRYPTO_KEY_POOL.write() {
+        pool.remove(&account);
+    }
+}
+
+pub fn insert_crypto_key(account: u64, key: [u8; 32]) {
+    insert_crypto_key_local_only(account, key);
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        let hex_key = hex::encode(key);
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::bg_ipc::ipc_call(
+                "__sync_crypto_key",
+                serde_json::json!({ "account": account, "key": hex_key }),
+            )
+            .await;
+        });
     }
 }
 
@@ -208,8 +229,16 @@ pub fn get_crypto_key(account: u64) -> Option<[u8; 32]> {
 }
 
 pub fn remove_crypto_key(account: u64) {
-    if let Ok(mut pool) = CRYPTO_KEY_POOL.write() {
-        pool.remove(&account);
+    remove_crypto_key_local_only(account);
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::bg_ipc::ipc_call(
+                "__remove_crypto_key",
+                serde_json::json!({ "account": account }),
+            )
+            .await;
+        });
     }
 }
 

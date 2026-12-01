@@ -236,6 +236,11 @@ impl SessionManager {
         if !self.is_ui_attached() {
             return;
         }
+        #[cfg(target_os = "android")]
+        if crate::bg_ipc::is_bg_process() {
+            crate::bg_ipc::emit_event_from_bg(event, &payload);
+            return;
+        }
         if let Some(app) = self.app_handle.read().ok().and_then(|g| g.clone()) {
             let _ = app.emit(event, payload);
         }
@@ -477,20 +482,33 @@ impl SessionManager {
         if !is_hooked {
             return Some(payload);
         }
-        let app = self.app_handle.read().ok().and_then(|g| g.clone())?;
         let hook_id = self.next_hook_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending_hooks
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(hook_id, tx);
-        if app
-            .emit(
-                "max:opcode-hook",
-                json!({ "hookId": hook_id, "opcode": opcode, "payload": payload }),
-            )
-            .is_err()
-        {
+        let hook_payload = json!({ "hookId": hook_id, "opcode": opcode, "payload": payload });
+        #[cfg(target_os = "android")]
+        let emitted = if crate::bg_ipc::is_bg_process() {
+            crate::bg_ipc::emit_event_from_bg("max:opcode-hook", &hook_payload);
+            true
+        } else {
+            self.app_handle
+                .read()
+                .ok()
+                .and_then(|g| g.clone())
+                .is_some_and(|app| app.emit("max:opcode-hook", hook_payload).is_ok())
+        };
+        #[cfg(not(target_os = "android"))]
+        let emitted = self
+            .app_handle
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .is_some_and(|app| app.emit("max:opcode-hook", hook_payload).is_ok());
+
+        if !emitted {
             self.pending_hooks
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -551,6 +569,23 @@ impl SessionManager {
                     .unwrap_or(true);
 
             #[cfg(target_os = "android")]
+            if opcode == 128 || opcode == 137 {
+                crate::notifications::android_log(
+                    4,
+                    "MaxPlusBG",
+                    &format!(
+                        "rx opcode={} local_id={} is_active={} fg={} should_notify={} allow_bg={}",
+                        opcode,
+                        local_id,
+                        is_active,
+                        crate::daemon::is_app_foreground(),
+                        should_notify,
+                        allow_bg_notify
+                    ),
+                );
+            }
+
+            #[cfg(target_os = "android")]
             if should_notify && allow_bg_notify && (!crate::daemon::is_app_foreground() || !is_active) {
                 let dir_opt = self
                     .app_dir_override
@@ -559,7 +594,7 @@ impl SessionManager {
                     .and_then(|g| g.clone())
                     .or_else(|| root_opt.as_ref().map(|p| p.to_string_lossy().to_string()));
                 if let Some(dir) = dir_opt {
-                    crate::daemon::handle_daemon_packet(&val, local_id as i64, &dir, client).await;
+                    crate::daemon::handle_daemon_packet(&val, local_id as i64, &dir, client, is_active).await;
                 }
             }
 
@@ -577,7 +612,11 @@ impl SessionManager {
                     let can_persist = !is_encrypted || key.is_some();
                     let paths = Paths::from_root(root, local_id);
                     let chat_id = as_i64(filtered_payload.get("chatId")).unwrap_or(0);
-                    let sender = as_u64(filtered_payload.pointer("/message/sender"));
+                    let sender = if opcode == 137 {
+                        as_u64(filtered_payload.get("callerId"))
+                    } else {
+                        as_u64(filtered_payload.pointer("/message/sender"))
+                    };
                     let sender_id = sender.unwrap_or(0);
                     let is_self = sender.is_some() && sender == server_uid;
                     if !is_self && (opcode == 137 || !is_chat_muted_at(&paths, key, chat_id)) {
@@ -585,104 +624,29 @@ impl SessionManager {
                         let root = root.clone();
                         let filtered_payload = filtered_payload.clone();
                         tokio::spawn(async move {
-                            let storage = Storage::new(key);
-                            let contact_val = if sender_id > 0 {
-                                storage.load(paths.contact(sender_id))
+                            let fallback_user_name = if opcode == 137 {
+                                filtered_payload.get("userName").and_then(|v| v.as_str())
                             } else {
                                 None
                             };
-                            let mut sender_name = contact_val
-                                .as_ref()
-                                .and_then(crate::notifications::extract_contact_name);
-                            let mut sender_avatar_url = contact_val
-                                .as_ref()
-                                .and_then(crate::notifications::extract_avatar_url);
-
-                            let chat_val = storage.load(paths.info(chat_id));
-                            let mut chat_title = chat_val
-                                .as_ref()
-                                .and_then(crate::notifications::extract_contact_name);
-                            let mut chat_avatar_url = chat_val
-                                .as_ref()
-                                .and_then(crate::notifications::extract_avatar_url);
-                            let mut is_group = chat_val
-                                .as_ref()
-                                .and_then(|c| c.get("type").and_then(|t| t.as_str()))
-                                .is_some_and(|t| t == "CHAT" || t == "GROUP");
-
-                            if sender_name.is_none() && sender_id > 0 {
-                                if let Ok(resp) = client.fetch_contacts(vec![sender_id]).await {
-                                    if let Some(c) = resp
-                                        .payload
-                                        .get("contacts")
-                                        .and_then(|v| v.as_array())
-                                        .and_then(|a| a.first())
-                                    {
-                                        if can_persist {
-                                            let _ = storage.save(paths.contact(sender_id), c);
-                                        }
-                                        sender_name = crate::notifications::extract_contact_name(c);
-                                        sender_avatar_url = crate::notifications::extract_avatar_url(c);
-                                    }
-                                }
-                            }
-
-                            if chat_title.is_none() && chat_id != 0 {
-                                if let Ok(resp) = client.get_chats(vec![chat_id]).await {
-                                    if let Some(c) = resp
-                                        .payload
-                                        .get("chats")
-                                        .and_then(|v| v.as_array())
-                                        .and_then(|a| a.first())
-                                    {
-                                        if can_persist {
-                                            let _ = storage.save(paths.info(chat_id), c);
-                                        }
-                                        chat_title = crate::notifications::extract_contact_name(c);
-                                        chat_avatar_url = crate::notifications::extract_avatar_url(c);
-                                        is_group = c
-                                            .get("type")
-                                            .and_then(|t| t.as_str())
-                                            .is_some_and(|t| t == "CHAT" || t == "GROUP");
-                                    }
-                                }
-                            }
-
-                            let chosen_url = if is_group {
-                                chat_avatar_url.as_deref().or(sender_avatar_url.as_deref())
-                            } else {
-                                sender_avatar_url.as_deref().or(chat_avatar_url.as_deref())
-                            };
-                            let avatar_path = if key.is_none() && !is_encrypted {
-                                if let Some(url) = chosen_url {
-                                    let cache_dir = root.join("cache").join(local_id.to_string());
-                                    crate::notifications::ensure_avatar_cached(url, &cache_dir, None).await
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            };
-
-                            let effective_sender = sender_name.unwrap_or_else(|| {
-                                if sender_id > 0 {
-                                    format!("Пользователь {}", sender_id)
-                                } else {
-                                    "Собеседник".to_string()
-                                }
-                            });
-                            let effective_title = chat_title.unwrap_or_else(|| {
-                                if is_group || chat_id < 0 {
-                                    "Чат".to_string()
-                                } else {
-                                    effective_sender.clone()
-                                }
-                            });
-                            let is_actually_group = is_group && effective_title != effective_sender;
+                            let meta = crate::notifications::resolve_push_notification_meta(
+                                &root,
+                                local_id,
+                                key,
+                                can_persist,
+                                chat_id,
+                                sender_id,
+                                fallback_user_name,
+                                &client,
+                                false,
+                            )
+                            .await;
+                            let is_actually_group =
+                                meta.is_group && meta.chat_title != meta.sender_name;
                             let preview_text = if opcode == 137 {
                                 "Входящий вызов".to_string()
                             } else if let Some(msg) = filtered_payload.get("message") {
-                                crate::daemon::format_message_preview(msg, &effective_sender)
+                                crate::daemon::format_message_preview(msg, &meta.sender_name)
                             } else {
                                 "Новое сообщение".to_string()
                             };
@@ -694,11 +658,11 @@ impl SessionManager {
                                     "opcode": opcode,
                                     "chatId": chat_id,
                                     "senderId": sender_id,
-                                    "title": effective_title,
-                                    "senderName": effective_sender,
+                                    "title": meta.chat_title,
+                                    "senderName": meta.sender_name,
                                     "previewText": preview_text,
-                                    "avatarPath": avatar_path,
-                                    "avatarUrl": chosen_url,
+                                    "avatarPath": meta.avatar_path,
+                                    "avatarUrl": meta.avatar_url,
                                     "isEncrypted": is_encrypted,
                                     "isGroup": is_actually_group,
                                     "payload": filtered_payload,
@@ -908,7 +872,8 @@ impl SessionManager {
                         }
                     }
                 });
-                return !is_edited && !is_comment_push && !already_cached;
+                let is_self = as_u64(msg.get("sender")).is_some_and(|s| Some(s) == server_user_id);
+                return !is_self && !is_edited && !is_comment_push && !already_cached;
             }
             130 => {
                 if let (Some(chat_id), Some(uid), Some(mark)) = (
@@ -1160,6 +1125,11 @@ impl SessionManager {
                 if prev_id != local_id {
                     if let Some(prev_client) = self.client_for(prev_id) {
                         prev_client.set_presence(false).await;
+                        spawn_bg(async move {
+                            let _ = prev_client
+                                .call(1, json!({ "interactive": false }))
+                                .await;
+                        });
                     }
                 }
             }
@@ -1197,7 +1167,19 @@ impl SessionManager {
                     let _ = crate::vpn_bypass::apply_physical_network_route();
                 }
             }
+            #[cfg(target_os = "android")]
+            crate::notifications::android_log(
+                4,
+                "MaxPlusBG",
+                &format!("calling client.connect for local_id={}", local_id),
+            );
             client.connect(identity, true).await.map_err(|e| e.to_json())?;
+            #[cfg(target_os = "android")]
+            crate::notifications::android_log(
+                4,
+                "MaxPlusBG",
+                &format!("client.connect ok for local_id={}", local_id),
+            );
         }
 
         match self.sync_and_persist(root, local_id, &meta, &client, interactive).await {
@@ -1239,6 +1221,14 @@ impl SessionManager {
                     None => false,
                 };
                 if !already_ok {
+                    let delay_ms = {
+                        use rand::Rng;
+                        rand::thread_rng().gen_range(1000u64..=3000u64)
+                    };
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    if self.is_suppress_reconnect().await {
+                        return;
+                    }
                     let _ = self.ensure_session_for_account(root, Some(lid), false).await;
                 }
             } else if self.client_for(lid).is_some() {
@@ -1259,7 +1249,8 @@ impl SessionManager {
                 continue;
             }
             if !client.is_connected().await || !client.is_synced().await || !client.probe_liveness().await {
-                let _ = self.ensure_session_for_account(root, Some(lid), false).await;
+                let interactive = is_active && crate::daemon::is_app_foreground();
+                let _ = self.ensure_session_for_account(root, Some(lid), interactive).await;
             }
         }
         self.sync_background_accounts(root).await;
@@ -1267,6 +1258,82 @@ impl SessionManager {
 
     pub async fn wait_for_reconnect_signal(&self) {
         self.reconnect_notify.notified().await;
+    }
+
+    pub async fn cmd_attach_ui_session(
+        &self,
+        root: &PathBuf,
+        account_id: Option<u64>,
+    ) -> Result<Value, Value> {
+        self.set_ui_attached(true);
+        self.set_suppress_reconnect(false).await;
+        self.clear_token_invalid().await;
+
+        let (reused, snapshot) = self
+            .ensure_session_for_account(root, account_id, true)
+            .await?;
+
+        let bg_root = root.clone();
+        spawn_bg(async move {
+            manager().sync_background_accounts(&bg_root).await;
+        });
+
+        Ok(json!({
+            "reused": reused,
+            "snapshot": snapshot,
+        }))
+    }
+
+    pub async fn cmd_init(
+        &self,
+        identity: rumax::models::Identity,
+        user_id: Option<u64>,
+        token: Option<String>,
+    ) -> Result<Value, Value> {
+        self.set_ui_attached(true);
+        self.set_suppress_reconnect(false).await;
+        let _session_guard = crate::state::shared_session_lock().lock().await;
+        let client = self.active_client();
+
+        if user_id.is_some()
+            && token.is_some()
+            && client.get_user_id().await == user_id
+            && client.get_token().await == token
+            && client.probe_liveness().await
+        {
+            return Ok(json!({
+                "reused": true,
+                "alreadySynced": client.is_synced().await,
+            }));
+        }
+
+        client.disconnect().await;
+        if let Some(uid) = user_id {
+            client.set_user_id(uid).await;
+        }
+        if let Some(t) = token {
+            client.set_token(t).await;
+        }
+        if let Ok(settings) = crate::proxy_manager::fetch_proxy_config().await {
+            if settings.vpn_bypass_enabled {
+                let _ = crate::vpn_bypass::apply_physical_network_route();
+            }
+        }
+        let r = client.connect(identity, true).await.map_err(|e| e.to_json())?;
+        Ok(r.payload)
+    }
+
+    pub async fn cmd_logout(&self) -> Result<Value, Value> {
+        let _session_guard = crate::state::shared_session_lock().lock().await;
+        let res = self.active_client().logout().await.map_err(|e| e.to_json())?;
+        self.reset_session_state().await;
+        Ok(res.payload)
+    }
+
+    pub async fn cmd_disconnect(&self) {
+        let _session_guard = crate::state::shared_session_lock().lock().await;
+        self.set_suppress_reconnect(true).await;
+        self.reset_session_state().await;
     }
 
     pub async fn build_ui_snapshot(&self, root: &PathBuf, local_id: u64) -> Value {

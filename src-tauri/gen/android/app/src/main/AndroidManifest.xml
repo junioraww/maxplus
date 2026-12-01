@@ -667,6 +667,7 @@
             android:name=".MaxBackgroundService"
             android:enabled="true"
             android:exported="false"
+            android:process=":bg"
             android:stopWithTask="false"
             android:foregroundServiceType="remoteMessaging" />
 
@@ -684,6 +685,7 @@
 
         <receiver
             android:name=".DaemonControlReceiver"
+            android:process=":bg"
             android:exported="false">
             <intent-filter>
                 <action android:name="${applicationId}.ACTION_STOP_DAEMON" />

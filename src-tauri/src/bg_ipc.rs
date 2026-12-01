@@ -1,0 +1,494 @@
+#[cfg(target_os = "android")]
+mod imp {
+    use rumax::{models::Response, Error as RumaxError, MaxClient, RemoteCallHook};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
+    use tauri::{AppHandle, Emitter, Manager};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{UnixListener, UnixStream};
+    use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
+
+    static IS_BG_PROCESS: AtomicBool = AtomicBool::new(false);
+    static IPC_CLIENT_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
+
+    static BG_EVENT_TX: OnceLock<Mutex<Option<mpsc::UnboundedSender<String>>>> = OnceLock::new();
+    static UI_APP_HANDLE: OnceLock<Mutex<Option<AppHandle>>> = OnceLock::new();
+    static PROXY_CLIENT: OnceLock<MaxClient> = OnceLock::new();
+
+    struct IpcClientState {
+        writer_tx: mpsc::UnboundedSender<String>,
+        pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Value>>>>>,
+    }
+
+    static IPC_CLIENT: OnceLock<TokioMutex<Option<IpcClientState>>> = OnceLock::new();
+
+    fn bg_event_tx_lock() -> &'static Mutex<Option<mpsc::UnboundedSender<String>>> {
+        BG_EVENT_TX.get_or_init(|| Mutex::new(None))
+    }
+
+    fn ui_app_handle_lock() -> &'static Mutex<Option<AppHandle>> {
+        UI_APP_HANDLE.get_or_init(|| Mutex::new(None))
+    }
+
+    fn ipc_client_lock() -> &'static TokioMutex<Option<IpcClientState>> {
+        IPC_CLIENT.get_or_init(|| TokioMutex::new(None))
+    }
+
+    pub fn mark_bg_process() {
+        IS_BG_PROCESS.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_bg_process() -> bool {
+        IS_BG_PROCESS.load(Ordering::SeqCst)
+    }
+
+    pub fn set_ui_app_handle(app: AppHandle) {
+        if let Ok(mut g) = ui_app_handle_lock().lock() {
+            *g = Some(app);
+        }
+    }
+
+    pub fn is_ipc_client_active() -> bool {
+        if is_bg_process() || !crate::daemon::is_background_notifications_enabled() {
+            return false;
+        }
+        IPC_CLIENT_ACTIVE.load(Ordering::SeqCst) || crate::daemon::jni_is_pushless_build()
+    }
+
+    pub fn ipc_proxy_client() -> MaxClient {
+        PROXY_CLIENT
+            .get_or_init(|| {
+                let hook: RemoteCallHook = Arc::new(|opcode, payload, cmd| {
+                    Box::pin(async move {
+                        let res = ipc_call(
+                            "raw_call",
+                            json!({ "opcode": opcode, "payload": payload, "cmd": cmd }),
+                        )
+                        .await
+                        .map_err(|err_val| {
+                            let msg = err_val
+                                .get("message")
+                                .or_else(|| err_val.get("error"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| err_val.to_string());
+                            RumaxError::Other(msg)
+                        })?;
+                        Ok(Response {
+                            ver: res.get("ver").and_then(|v| v.as_u64()).unwrap_or(11) as u8,
+                            cmd: res.get("cmd").and_then(|v| v.as_u64()).unwrap_or(cmd as u64) as u8,
+                            seq: res.get("seq").and_then(|v| v.as_u64()).unwrap_or(0),
+                            opcode: res.get("opcode").and_then(|v| v.as_u64()).unwrap_or(opcode as u64) as u16,
+                            payload: res.get("payload").cloned().unwrap_or(Value::Null),
+                        })
+                    })
+                });
+                MaxClient::with_remote_call_hook(hook)
+            })
+            .clone()
+    }
+
+    pub fn socket_path(root: &std::path::Path) -> PathBuf {
+        root.join("bg_ipc.sock")
+    }
+
+    pub fn emit_event_from_bg(event: &str, payload: &Value) {
+        if !is_bg_process() {
+            return;
+        }
+        let tx_opt = bg_event_tx_lock().lock().ok().and_then(|g| g.clone());
+        if let Some(tx) = tx_opt {
+            let line = json!({ "event": event, "payload": payload }).to_string();
+            let _ = tx.send(line);
+        }
+    }
+
+    pub async fn start_ipc_server(root: PathBuf) {
+        mark_bg_process();
+        let sock = socket_path(&root);
+        let _ = std::fs::remove_file(&sock);
+
+        let listener = match UnixListener::bind(&sock) {
+            Ok(l) => {
+                crate::notifications::android_log(
+                    4,
+                    "MaxPlusBG",
+                    &format!("IPC server listening at {}", sock.display()),
+                );
+                l
+            }
+            Err(e) => {
+                crate::notifications::android_log(6, "MaxPlusBG", &format!("IPC bind failed: {}", e));
+                return;
+            }
+        };
+
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    let root_clone = root.clone();
+                    tokio::spawn(async move {
+                        handle_ui_connection(stream, root_clone).await;
+                    });
+                }
+                Err(e) => {
+                    crate::notifications::android_log(5, "MaxPlusBG", &format!("IPC accept error: {}", e));
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+        }
+    }
+
+    async fn handle_ui_connection(stream: UnixStream, root: PathBuf) {
+        crate::notifications::android_log(4, "MaxPlusBG", "IPC UI client connected");
+        let (read_half, mut write_half) = stream.into_split();
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+
+        if let Ok(mut g) = bg_event_tx_lock().lock() {
+            *g = Some(tx.clone());
+        }
+
+        let writer_task = tokio::spawn(async move {
+            while let Some(mut line) = rx.recv().await {
+                line.push('\n');
+                if write_half.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let mut lines = BufReader::new(read_half).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+                continue;
+            };
+            let id = req.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+            let cmd = req.get("cmd").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let args = req.get("args").cloned().unwrap_or(Value::Null);
+            let tx_reply = tx.clone();
+            let root_req = root.clone();
+
+            tokio::spawn(async move {
+                let res = dispatch_bg_command(&root_req, &cmd, args).await;
+                let msg = match res {
+                    Ok(val) => json!({ "id": id, "ok": val }),
+                    Err(err) => json!({ "id": id, "err": err }),
+                };
+                let _ = tx_reply.send(msg.to_string());
+            });
+        }
+
+        crate::notifications::android_log(4, "MaxPlusBG", "IPC UI client disconnected");
+        if let Ok(mut g) = bg_event_tx_lock().lock() {
+            *g = None;
+        }
+        drop(tx);
+        let _ = writer_task.await;
+
+        crate::session::manager().set_ui_attached(false);
+        crate::daemon::set_app_foreground(false);
+    }
+
+    async fn dispatch_bg_command(root: &PathBuf, cmd: &str, args: Value) -> Result<Value, Value> {
+        let mgr = crate::session::manager();
+
+        match cmd {
+            "raw_call" => {
+                let opcode = args.get("opcode").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+                let cmd_byte = args.get("cmd").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+                let payload = args.get("payload").cloned().unwrap_or(Value::Null);
+                let r = mgr
+                    .active_client()
+                    .send_and_wait(opcode, payload, cmd_byte)
+                    .await
+                    .map_err(|e| e.to_json())?;
+                Ok(json!({
+                    "ver": r.ver,
+                    "cmd": r.cmd,
+                    "seq": r.seq,
+                    "opcode": r.opcode,
+                    "payload": r.payload,
+                }))
+            }
+            "attach_ui_session" => {
+                let account_id = args.get("accountId").and_then(|v| v.as_u64());
+                mgr.cmd_attach_ui_session(root, account_id).await
+            }
+            "detach_ui_session" => {
+                mgr.set_ui_attached(false);
+                Ok(Value::Null)
+            }
+            "refresh_background_sessions" => {
+                mgr.sync_background_accounts(root).await;
+                Ok(Value::Null)
+            }
+            "register_plugin_opcode_hooks" => {
+                let opcodes: Vec<u16> = serde_json::from_value(
+                    args.get("opcodes").cloned().unwrap_or(json!([])),
+                )
+                .unwrap_or_default();
+                mgr.set_hooked_opcodes(opcodes);
+                Ok(Value::Null)
+            }
+            "resolve_opcode_hook" => {
+                let hook_id = args.get("hookId").and_then(|v| v.as_u64()).unwrap_or(0);
+                let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("pass").to_string();
+                mgr.resolve_hook(hook_id, action, args.get("payload").cloned());
+                Ok(Value::Null)
+            }
+            "set_presence" => {
+                let online = args.get("online").and_then(|v| v.as_bool()).unwrap_or(false);
+                mgr.active_client().set_presence(online).await;
+                Ok(Value::Null)
+            }
+            "set_app_foreground" => {
+                let fg = args.get("inForeground").and_then(|v| v.as_bool()).unwrap_or(false);
+                crate::daemon::set_app_foreground(fg);
+                Ok(Value::Null)
+            }
+            "set_chats_for_telemetry" => {
+                let chats: Vec<rumax::TelemetryChat> = serde_json::from_value(
+                    args.get("chats").cloned().unwrap_or(json!([])),
+                )
+                .unwrap_or_default();
+                mgr.active_client().set_telemetry_chats(chats).await;
+                Ok(json!("Set"))
+            }
+            "set_token" => {
+                let token = args.get("token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                mgr.active_client().set_token(token).await;
+                Ok(json!("Set"))
+            }
+            "logout" => mgr.cmd_logout().await,
+            "init" => {
+                let identity: rumax::models::Identity = serde_json::from_value(
+                    args.get("identity").cloned().unwrap_or(Value::Null),
+                )
+                .map_err(|e| json!({ "error": format!("Invalid identity: {e}") }))?;
+                let user_id = args.get("userId").and_then(|v| v.as_u64());
+                let token = args.get("token").and_then(|v| v.as_str()).map(|s| s.to_string());
+                mgr.cmd_init(identity, user_id, token).await
+            }
+            "disconnect" => {
+                mgr.cmd_disconnect().await;
+                Ok(Value::Null)
+            }
+            "__sync_crypto_key" => {
+                if let (Some(account), Some(hex_key)) = (
+                    args.get("account").and_then(|v| v.as_u64()),
+                    args.get("key").and_then(|v| v.as_str()),
+                ) {
+                    if let Ok(bytes) = hex::decode(hex_key) {
+                        if bytes.len() == 32 {
+                            let mut arr = [0u8; 32];
+                            arr.copy_from_slice(&bytes);
+                            crate::stores::storage::insert_crypto_key_local_only(account, arr);
+                        }
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "__remove_crypto_key" => {
+                if let Some(account) = args.get("account").and_then(|v| v.as_u64()) {
+                    crate::stores::storage::remove_crypto_key_local_only(account);
+                }
+                Ok(Value::Null)
+            }
+            _ => Err(json!({ "error": format!("Unknown IPC command: {cmd}") })),
+        }
+    }
+
+    fn resolve_ui_root() -> Option<PathBuf> {
+        if let Ok(g) = ui_app_handle_lock().lock() {
+            if let Some(ref app) = *g {
+                if let Ok(dir) = app.path().app_data_dir() {
+                    return Some(dir);
+                }
+            }
+        }
+        crate::session::manager().resolve_root()
+    }
+
+    async fn connect_ipc_client_locked(guard: &mut Option<IpcClientState>) -> Result<(), Value> {
+        if guard.is_some() {
+            return Ok(());
+        }
+        let root = resolve_ui_root().ok_or_else(|| json!({ "error": "App root unresolved" }))?;
+        let sock = socket_path(&root);
+
+        let mut stream_opt = None;
+        for delay_ms in [0u64, 30, 60, 120, 200, 300, 500, 700, 1000] {
+            if delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
+            if let Ok(s) = UnixStream::connect(&sock).await {
+                stream_opt = Some(s);
+                break;
+            }
+        }
+        let stream = stream_opt
+            .ok_or_else(|| json!({ "error": "Failed to connect to :bg IPC socket" }))?;
+
+        let (read_half, mut write_half) = stream.into_split();
+        let (writer_tx, mut writer_rx) = mpsc::unbounded_channel::<String>();
+        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Value>>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+
+        tokio::spawn(async move {
+            while let Some(mut line) = writer_rx.recv().await {
+                line.push('\n');
+                if write_half.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let pending_reader = pending.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(read_half).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
+                    continue;
+                };
+                if let Some(event) = msg.get("event").and_then(|v| v.as_str()) {
+                    let payload = msg.get("payload").cloned().unwrap_or(Value::Null);
+                    if let Ok(g) = ui_app_handle_lock().lock() {
+                        if let Some(ref app) = *g {
+                            let _ = app.emit(event, payload);
+                        }
+                    }
+                    continue;
+                }
+                if let Some(id) = msg.get("id").and_then(|v| v.as_u64()) {
+                    let tx_opt = pending_reader
+                        .lock()
+                        .ok()
+                        .and_then(|mut map| map.remove(&id));
+                    if let Some(tx) = tx_opt {
+                        if let Some(ok_val) = msg.get("ok").cloned() {
+                            let _ = tx.send(Ok(ok_val));
+                        } else {
+                            let err_val = msg
+                                .get("err")
+                                .cloned()
+                                .unwrap_or_else(|| json!({ "error": "IPC error" }));
+                            let _ = tx.send(Err(err_val));
+                        }
+                    }
+                }
+            }
+            if let Ok(mut map) = pending_reader.lock() {
+                for (_, tx) in map.drain() {
+                    let _ = tx.send(Err(json!({ "error": "IPC connection closed" })));
+                }
+            }
+            IPC_CLIENT_ACTIVE.store(false, Ordering::SeqCst);
+            let mut guard = ipc_client_lock().lock().await;
+            *guard = None;
+            drop(guard);
+
+            if crate::daemon::is_background_notifications_enabled()
+                && crate::daemon::jni_is_background_daemon_enabled() == Some(false)
+            {
+                if let Some(root) = resolve_ui_root() {
+                    crate::daemon::save_background_notifications_setting(&root, false);
+                    let mgr = crate::session::manager();
+                    mgr.emit_to_ui(
+                        "client-settings:changed",
+                        json!({ "androidBackgroundNotifications": false }),
+                    );
+                    if crate::daemon::is_app_foreground() {
+                        if let Ok(payload) = mgr.cmd_attach_ui_session(&root, None).await {
+                            mgr.emit_to_ui("session:online", payload);
+                        }
+                    }
+                }
+            }
+        });
+
+        IPC_CLIENT_ACTIVE.store(true, Ordering::SeqCst);
+        *guard = Some(IpcClientState { writer_tx, pending });
+        Ok(())
+    }
+
+    pub async fn disconnect_client() {
+        IPC_CLIENT_ACTIVE.store(false, Ordering::SeqCst);
+        let mut guard = ipc_client_lock().lock().await;
+        if let Some(state) = guard.take() {
+            if let Ok(mut map) = state.pending.lock() {
+                for (_, tx) in map.drain() {
+                    let _ = tx.send(Err(json!({ "error": "IPC client disconnected" })));
+                }
+            }
+        }
+    }
+
+    pub async fn ipc_call(cmd: &str, args: Value) -> Result<Value, Value> {
+        for attempt in 0..2 {
+            let (tx, rx) = oneshot::channel();
+            let id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
+            {
+                let mut guard = ipc_client_lock().lock().await;
+                if guard.is_none() {
+                    connect_ipc_client_locked(&mut guard).await?;
+                }
+                let state = guard.as_ref().unwrap();
+                state.pending.lock().unwrap().insert(id, tx);
+                let line = json!({ "id": id, "cmd": cmd, "args": args }).to_string();
+                if state.writer_tx.send(line).is_err() {
+                    state.pending.lock().unwrap().remove(&id);
+                    *guard = None;
+                    if attempt == 0 {
+                        continue;
+                    }
+                    return Err(json!({ "error": "IPC send failed" }));
+                }
+            }
+            match tokio::time::timeout(Duration::from_secs(45), rx).await {
+                Ok(Ok(res)) => return res,
+                Ok(Err(_)) if attempt == 0 => {
+                    disconnect_client().await;
+                    continue;
+                }
+                Ok(Err(_)) => return Err(json!({ "error": "IPC channel closed" })),
+                Err(_) => return Err(json!({ "error": "IPC call timeout" })),
+            }
+        }
+        Err(json!({ "error": "IPC failed" }))
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use imp::*;
+
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
+mod stub {
+    use serde_json::Value;
+
+    pub fn is_bg_process() -> bool {
+        false
+    }
+    pub fn is_ipc_client_active() -> bool {
+        false
+    }
+    pub fn emit_event_from_bg(_event: &str, _payload: &Value) {}
+    pub fn set_ui_app_handle(_app: tauri::AppHandle) {}
+    pub async fn disconnect_client() {}
+    pub async fn ipc_call(_cmd: &str, _args: Value) -> Result<Value, Value> {
+        Err(serde_json::json!({ "error": "Not Android" }))
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+#[allow(unused_imports)]
+pub use stub::*;

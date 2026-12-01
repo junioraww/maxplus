@@ -20,6 +20,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn client(&self) -> MaxClient {
+        #[cfg(target_os = "android")]
+        if crate::bg_ipc::is_ipc_client_active() {
+            return crate::bg_ipc::ipc_proxy_client();
+        }
         crate::session::manager().active_client()
     }
 }
