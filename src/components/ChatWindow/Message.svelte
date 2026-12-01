@@ -263,6 +263,11 @@
     const t = x._type || x.type;
     return t === "PHOTO" || (t === "VIDEO" && x.videoType !== 1 && !x.isNote);
   });
+  $: hasMediaTop = !isSystem && !isStickerOnly && !isVideoNoteOnly && !isPollOnly && !isMediaOnly && !msg.deleted && !decoded?.is_handshake_request && !decoded?.is_handshake_accept && effectiveAttaches?.length > 0 && effectiveAttaches.every((x) => {
+    const t = x._type || x.type;
+    return t === "PHOTO" || (t === "VIDEO" && x.videoType !== 1 && !x.isNote);
+  });
+  $: isInlineCaption = hasMediaTop && Boolean(effectiveText?.trim()) && lines.length <= 1 && effectiveText.length <= 24 && !msg.reactionInfo?.totalCount && !isChannel;
 
   let pressTimer = null;
   let isLongPress = false;
@@ -487,7 +492,7 @@
         </div>
       {:else}
         <div class="bubble-and-share" class:is-channel={isChannel}>
-        <div class="message-bubble" class:is-row={isInlineRow} class:is-poll={isPollOnly} class:is-media-only={isMediaOnly} class:is-first-group={isFirstInGroup} class:is-last-group={isLastInGroup}>
+        <div class="message-bubble" class:is-row={isInlineRow} class:is-poll={isPollOnly} class:is-media-only={isMediaOnly} class:has-media-top={hasMediaTop} class:is-inline-caption={isInlineCaption} class:is-first-group={isFirstInGroup} class:is-last-group={isLastInGroup}>
           <div class="bubble-content">
             {#if showGroupHeader}
               <div class="author-header">
@@ -570,6 +575,19 @@
               </div>
             {/if}
 
+            {#if hasMediaTop && effectiveAttaches?.length}
+              <Attachments
+                {getFile}
+                attaches={effectiveAttaches}
+                {handleMediaClick}
+                chatId={msg?.chatId ?? chat?.id}
+                messageId={msg?.id}
+                {isMe}
+                mediaOnly={true}
+                hasText={Boolean(effectiveText && effectiveText.trim())}
+              />
+            {/if}
+
             {#if matchedMessageCard}
               <PluginMessageCard
                 handler={matchedMessageCard.handler}
@@ -579,23 +597,29 @@
                 {isMe}
               />
             {:else if decoded?.error || effectiveText.includes('<b style="color:#f66">')}
-              {#each lines as line}
-                <p class="line crypto-error">{@html line}</p>
-              {/each}
+              <div class:media-caption-text={hasMediaTop}>
+                {#each lines as line}
+                  <p class="line crypto-error">{@html line}</p>
+                {/each}
+              </div>
             {:else if isE2eDisable || decoded?.is_handshake_request || decoded?.is_handshake_accept || (typeof effectiveText === "string" && /<\/?(b|i|u|s|span|div|p|a|code|strong|em)(\s+[^>]*)?>/i.test(effectiveText))}
-              {#each lines as line}
-                <p class="line">{@html line}</p>
-              {/each}
+              <div class:media-caption-text={hasMediaTop}>
+                {#each lines as line}
+                  <p class="line">{@html line}</p>
+                {/each}
+              </div>
             {:else if effectiveText}
-              <FormattedText
-                text={effectiveText}
-                elements={msg.elements || []}
-                deleted={msg.deleted}
-                {isSystem}
-              />
+              <div class:media-caption-text={hasMediaTop}>
+                <FormattedText
+                  text={effectiveText}
+                  elements={msg.elements || []}
+                  deleted={msg.deleted}
+                  {isSystem}
+                />
+              </div>
             {/if}
 
-            {#if effectiveAttaches?.length && !decoded?.is_handshake_request && !decoded?.is_handshake_accept}
+            {#if !hasMediaTop && effectiveAttaches?.length && !decoded?.is_handshake_request && !decoded?.is_handshake_accept}
               <Attachments
                 {getFile}
                 attaches={effectiveAttaches}
@@ -1230,9 +1254,49 @@
     line-height: 1;
   }
 
-  .message-bubble.is-media-only {
+  .message-bubble.is-media-only,
+  .message-bubble.has-media-top {
     padding: 2px;
     overflow: hidden;
+  }
+
+  .message-bubble.has-media-top .author-header,
+  .message-bubble.has-media-top .reply-block,
+  .message-bubble.has-media-top .forward-header {
+    margin-left: 8px;
+    margin-right: 8px;
+    margin-top: 4px;
+  }
+
+  .message-bubble.has-media-top :global(.media-grid.media-only) {
+    border-radius: 14px 14px 4px 4px;
+  }
+
+  .message-bubble.has-media-top .media-caption-text {
+    padding: 4px 8px 2px;
+  }
+
+  .message-bubble.has-media-top .media-caption-text :global(p) {
+    margin: 0;
+  }
+
+  .message-bubble.has-media-top .message-footer {
+    padding: 0 8px 5px;
+    box-sizing: border-box;
+  }
+
+  .message-bubble.is-inline-caption .media-caption-text {
+    padding: 5px 8px 6px;
+  }
+
+  .message-bubble.is-inline-caption .message-footer {
+    margin-top: -21px;
+    padding: 0 8px 6px;
+    pointer-events: none;
+  }
+
+  .message-bubble.is-inline-caption .message-footer .message-status {
+    pointer-events: auto;
   }
 
   .message-footer.is-floating-pill {

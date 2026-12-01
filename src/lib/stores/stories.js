@@ -26,7 +26,8 @@ export function openStoryComposer(options = null) {
     isOpen: true,
     file: options?.file || null,
     attach: options?.attach || null,
-    onSave: options?.onSave || null
+    onSave: options?.onSave || null,
+    initialDrawer: options?.initialDrawer || "none"
   });
 }
 
@@ -35,7 +36,8 @@ export function closeStoryComposer() {
     isOpen: false,
     file: null,
     attach: null,
-    onSave: null
+    onSave: null,
+    initialDrawer: "none"
   });
 }
 

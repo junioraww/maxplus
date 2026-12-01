@@ -43,7 +43,7 @@
   import PollCreateScreen from "$components/ChatWindow/PollCreateScreen.svelte";
   import LocationPickerScreen from "$components/ChatWindow/LocationPickerScreen.svelte";
   import ContactPickerScreen from "$components/ChatWindow/ContactPickerScreen.svelte";
-  import { openScreen } from "$lib/services/layerManager";
+  import { openScreen, openSheet, dismissLayer } from "$lib/services/layerManager";
   import VoiceReviewPanel from "$components/ChatWindow/input/VoiceReviewPanel.svelte";
   import VideoNoteReviewPanel from "$components/ChatWindow/input/VideoNoteReviewPanel.svelte";
   import VideoRecorderPreview from "$components/ChatWindow/input/VideoRecorderPreview.svelte";
@@ -991,15 +991,40 @@
     }
   });
 
-  function toggleAttachesDropout() {
-    attachesDropout = attachesDropout ? null : { active: true };
-    if (attachesDropout) {
-      showStickerPanel = false;
-      showCommandsMenu = false;
-      if (isMobile && textareaEl) {
-        textareaEl.blur();
-      }
+  let attachesSheetId = null;
+
+  function closeAttachesSheet() {
+    if (attachesSheetId) {
+      const id = attachesSheetId;
+      attachesSheetId = null;
+      dismissLayer(id);
     }
+    attachesDropout = null;
+  }
+
+  $: if (!attachesDropout && attachesSheetId) {
+    closeAttachesSheet();
+  }
+
+  function toggleAttachesDropout() {
+    if (attachesDropout || attachesSheetId) {
+      closeAttachesSheet();
+      return;
+    }
+    attachesDropout = { active: true };
+    showStickerPanel = false;
+    showCommandsMenu = false;
+    if (isMobile && textareaEl) {
+      textareaEl.blur();
+    }
+    attachesSheetId = openSheet(AttachesMenu, {
+      chatId: chat?.id ?? null,
+      onSelect: (detail) => handleAttachesSelect(detail),
+      onClose: () => {
+        attachesSheetId = null;
+        attachesDropout = null;
+      },
+    });
   }
 
   let isTransitioningToKeyboard = false;
@@ -1287,9 +1312,39 @@
     }
   }
 
-  function handleAttachesSelect(detail) {
-    attachesDropout = null;
+  let isPickingNativeFile = false;
+
+  async function handleAttachesSelect(detail) {
+    let sendImmediately = false;
+    if (detail && !Array.isArray(detail) && Array.isArray(detail.items)) {
+      sendImmediately = Boolean(detail.sendImmediately);
+      if (detail.caption) {
+        newMessage = newMessage ? `${newMessage}\n${detail.caption}` : detail.caption;
+      }
+      detail = detail.items;
+    }
+    if (Array.isArray(detail)) {
+      closeAttachesSheet();
+      const next = detail
+        .filter((d) => d?.path)
+        .map((d) => ({
+          path: d.path,
+          type: d.type || (d.is_video ? "VIDEO" : "PHOTO"),
+          mime: d.mime || (d.is_video ? "video/mp4" : "image/jpeg"),
+          name: d.name,
+          size: d.size,
+        }));
+      if (next.length > 0) {
+        attaches = [...attaches, ...next];
+        if (sendImmediately) {
+          await tick();
+          await onSend();
+        }
+      }
+      return;
+    }
     if (detail?.path) {
+      closeAttachesSheet();
       attaches = [
         ...attaches,
         {
@@ -1306,7 +1361,9 @@
   }
 
   async function selectFile(type) {
-    attachesDropout = null;
+    if (type === "POLL" || type === "LOCATION" || type === "CONTACT") {
+      attachesDropout = null;
+    }
 
     if (type === "POLL") {
       openScreen(PollCreateScreen, {
@@ -1356,17 +1413,28 @@
     }
 
     if (type === "VOICE_NOTE") {
+      attachesDropout = null;
       await importVoiceFromFile();
       return;
     }
     if (type === "VIDEO_NOTE") {
+      attachesDropout = null;
       await importVideoNoteFromFile();
       return;
     }
 
-    const response = await invoke("pick", type !== "FILE" ? { type } : null).catch(() => null);
+    if (isPickingNativeFile) return;
+    isPickingNativeFile = true;
+    const unregisterPickBack = registerBackHandler(() => false);
+    const response = await invoke("pick", type !== "FILE" ? { type } : null)
+      .catch(() => null)
+      .finally(() => {
+        isPickingNativeFile = false;
+        unregisterPickBack();
+      });
 
     if (!response || response === "CANCEL") return;
+    attachesDropout = null;
     const { uri, mime_type: mime, name } = response;
     const path = decodeURIComponent(uri);
 
@@ -2113,10 +2181,6 @@
         >
           <span class="mask-icon" style="-webkit-mask-image: url('/icons/attachment.svg'); mask-image: url('/icons/attachment.svg'); width: 22px; height: 22px;"></span>
         </button>
-
-        {#if attachesDropout}
-          <AttachesMenu chatId={chat?.id ?? null} on:select={(e) => handleAttachesSelect(e.detail)} on:close={() => (attachesDropout = null)} />
-        {/if}
 
         {#each $pluginInputRight as item (item.id)}
           <div class="plugin-mount-inline plugin-input-right" data-plugin-mount={item.pluginId || item.id}>

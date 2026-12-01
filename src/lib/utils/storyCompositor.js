@@ -49,19 +49,51 @@ export function applyFilterToImageData(imageData, filterId) {
   }
 }
 
-export async function renderStoryLayersToCanvas(ctx, layers, canvasWidth, canvasHeight, previewWidth = 360, doodleCanvas = null) {
+export async function renderStoryLayersToCanvas(
+  ctx,
+  layers,
+  canvasWidth,
+  canvasHeight,
+  previewWidth = 360,
+  doodleCanvas = null,
+  cropRect = null,
+) {
+  const hasCrop =
+    cropRect &&
+    (cropRect.w < 0.999 || cropRect.h < 0.999 || cropRect.x > 0.001 || cropRect.y > 0.001);
+  const cx = hasCrop ? cropRect.x : 0;
+  const cy = hasCrop ? cropRect.y : 0;
+  const cw = hasCrop ? Math.max(0.01, cropRect.w) : 1;
+  const ch = hasCrop ? Math.max(0.01, cropRect.h) : 1;
+
   if (doodleCanvas && typeof doodleCanvas.hasContent === "function" && doodleCanvas.hasContent()) {
     const doodleEl = doodleCanvas.getCanvas();
     if (doodleEl) {
-      ctx.drawImage(doodleEl, 0, 0, canvasWidth, canvasHeight);
+      if (hasCrop) {
+        ctx.drawImage(
+          doodleEl,
+          cx * doodleEl.width,
+          cy * doodleEl.height,
+          cw * doodleEl.width,
+          ch * doodleEl.height,
+          0,
+          0,
+          canvasWidth,
+          canvasHeight,
+        );
+      } else {
+        ctx.drawImage(doodleEl, 0, 0, canvasWidth, canvasHeight);
+      }
     }
   }
 
   if (!Array.isArray(layers) || layers.length === 0) return;
 
+  const exportScale = canvasWidth / ((previewWidth || 360) * cw);
+
   for (const layer of layers) {
-    const lx = layer.x * canvasWidth;
-    const ly = layer.y * canvasHeight;
+    const lx = ((layer.x - cx) / cw) * canvasWidth;
+    const ly = ((layer.y - cy) / ch) * canvasHeight;
     const lScale = layer.scale || 1;
     const lRot = ((layer.rotation || 0) * Math.PI) / 180;
 
@@ -71,9 +103,9 @@ export async function renderStoryLayersToCanvas(ctx, layers, canvasWidth, canvas
     ctx.scale(lScale, lScale);
 
     if (layer.type === "text") {
-      ctx.font = `600 48px ${layer.fontFamily || "sans-serif"}`;
-      const scaleFactor = 1080 / (previewWidth || 360);
-      const targetBoxW = layer.boxWidth ? layer.boxWidth * scaleFactor : 580;
+      const fontPx = Math.max(12, Math.round(19 * exportScale));
+      ctx.font = `600 ${fontPx}px ${layer.fontFamily || "sans-serif"}`;
+      const targetBoxW = layer.boxWidth ? layer.boxWidth * exportScale : Math.round(240 * exportScale);
       const words = (layer.text || "").split(" ");
       const lines = [];
       let currentLine = "";
@@ -81,7 +113,7 @@ export async function renderStoryLayersToCanvas(ctx, layers, canvasWidth, canvas
       for (const word of words) {
         const testLine = currentLine ? `${currentLine} ${word}` : word;
         const testWidth = ctx.measureText(testLine).width;
-        if (testWidth > targetBoxW - 64 && currentLine) {
+        if (testWidth > targetBoxW - Math.round(28 * exportScale) && currentLine) {
           lines.push(currentLine);
           currentLine = word;
         } else {
@@ -90,9 +122,9 @@ export async function renderStoryLayersToCanvas(ctx, layers, canvasWidth, canvas
       }
       if (currentLine) lines.push(currentLine);
 
-      const lineHeight = 60;
-      const paddingX = 40;
-      const paddingY = 24;
+      const lineHeight = Math.round(fontPx * 1.3);
+      const paddingX = Math.round(14 * exportScale);
+      const paddingY = Math.round(8 * exportScale);
       let maxLineWidth = 0;
       for (const l of lines) {
         maxLineWidth = Math.max(maxLineWidth, ctx.measureText(l).width);
@@ -103,15 +135,16 @@ export async function renderStoryLayersToCanvas(ctx, layers, canvasWidth, canvas
       if (layer.bg && layer.bg !== "transparent") {
         ctx.fillStyle = layer.bg;
         ctx.beginPath();
+        const radius = Math.round(10 * exportScale);
         if (typeof ctx.roundRect === "function") {
-          ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, 24);
+          ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
         } else {
           ctx.rect(-boxW / 2, -boxH / 2, boxW, boxH);
         }
         ctx.fill();
       } else {
         ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = Math.round(4 * exportScale);
       }
 
       ctx.fillStyle = layer.color || "#ffffff";
@@ -134,18 +167,18 @@ export async function renderStoryLayersToCanvas(ctx, layers, canvasWidth, canvas
           sImg.onerror = resolve;
         });
         if (sImg.width && sImg.height) {
-          const sw = 260;
-          const sh = 260 * (sImg.height / sImg.width);
+          const sw = Math.round(120 * exportScale);
+          const sh = sw * (sImg.height / sImg.width);
           ctx.drawImage(sImg, -sw / 2, -sh / 2, sw, sh);
         }
       } else if (layer.sticker?.emoji) {
-        ctx.font = "160px sans-serif";
+        ctx.font = `${Math.round(80 * exportScale)}px sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(layer.sticker.emoji, 0, 0);
       }
     } else if (layer.type === "emoji") {
-      ctx.font = "160px sans-serif";
+      ctx.font = `${Math.round(64 * exportScale)}px sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(layer.emoji, 0, 0);

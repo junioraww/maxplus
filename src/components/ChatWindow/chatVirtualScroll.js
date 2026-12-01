@@ -32,20 +32,21 @@ export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false)
   });
   if (mediaItems.length > 0) {
     const n = mediaItems.length;
+    const mediaPad = (msg.text || "").trim() ? 2 : 14;
     if (n === 1) {
       const item = mediaItems[0];
       const w = item.width || 1;
       const h = item.height || 1;
       const maxWidth = 320;
       const maxHeight = 450;
-      attachHeight += Math.min(maxWidth / (w / h), maxHeight) + 14;
+      attachHeight += Math.min(maxWidth / (w / h), maxHeight) + mediaPad;
     } else if (n === 2) {
-      attachHeight += 200 + 14;
+      attachHeight += 200 + mediaPad;
     } else if (n === 3 || n === 4) {
-      attachHeight += 302 + 14;
+      attachHeight += 302 + mediaPad;
     } else {
       const rows = Math.ceil(n / 3);
-      attachHeight += rows * 150 + (rows - 1) * 2 + 14;
+      attachHeight += rows * 150 + (rows - 1) * 2 + mediaPad;
     }
   }
 
@@ -113,7 +114,8 @@ export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false)
       totalLines += Math.max(1, Math.ceil(l.length / charsPerLine));
     }
     if (totalLines === 1) {
-      textHeight = 48.6;
+      textHeight =
+        mediaItems.length > 0 && text.length <= 24 && !msg.reactionInfo?.totalCount ? 30 : 48.6;
     } else {
       textHeight = totalLines * 20.1 + 38;
     }

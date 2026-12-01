@@ -1267,6 +1267,8 @@ pub async fn download_to_path(
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct RecentMediaItem {
     pub path: String,
+    #[serde(default)]
+    pub thumb_path: Option<String>,
     pub name: String,
     pub size: u64,
     pub modified: u64,
@@ -1472,6 +1474,7 @@ pub async fn get_recent_media(
 
                 results.push(RecentMediaItem {
                     path: path_str,
+                    thumb_path: None,
                     name: file_name,
                     size: metadata.len(),
                     modified: modified_time,
