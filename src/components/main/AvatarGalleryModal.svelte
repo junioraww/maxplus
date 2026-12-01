@@ -2,7 +2,6 @@
   import { fade } from "svelte/transition";
   import { createEventDispatcher, onMount, onDestroy, tick } from "svelte";
   import { invoke as tauriInvoke, Channel } from "@tauri-apps/api/core";
-  import { save } from "@tauri-apps/plugin-dialog";
   import { registerBackHandler } from "$lib/utils/backButton";
   import MediaCanvas from "$components/main/MediaCanvas.svelte";
   import API, { currentUserDetails, currentUser } from "$lib/stores/api";
@@ -667,19 +666,15 @@
     if (!currentUrl || isDownloading) return;
     isDownloading = true;
     try {
-      const defaultName = `avatar_${userId || "chat"}_${Date.now()}.jpg`;
-      const filePath = await save({
-        defaultPath: defaultName,
+      const { downloadRemoteFile } = await import("$lib/utils/fileTransfer");
+      const res = await downloadRemoteFile({
+        url: currentUrl,
+        defaultName: `avatar_${userId || "chat"}_${Date.now()}.jpg`,
         filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
       });
-      if (filePath) {
-        await tauriInvoke("download_to_path", {
-          url: currentUrl,
-          path: filePath,
-          onProgress: new Channel(),
-        });
-        if (typeof onDownloaded === "function") onDownloaded(filePath);
-        dispatch("downloaded", { path: filePath });
+      if (res.saved && res.path) {
+        if (typeof onDownloaded === "function") onDownloaded(res.path);
+        dispatch("downloaded", { path: res.path });
       }
     } catch (e) {
       if (typeof onError === "function") onError("Не удалось сохранить фото");

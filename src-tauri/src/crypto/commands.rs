@@ -1230,10 +1230,14 @@ pub async fn decrypt_media_file(
     .await
     .map_err(|e| e.to_string())??;
 
-    if let Some(parent) = Path::new(&effective_out).parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    if effective_out.starts_with("content://") {
+        crate::files::write_bytes_to_target(&app, effective_out.clone(), decrypted).await?;
+    } else {
+        if let Some(parent) = Path::new(&effective_out).parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&effective_out, decrypted).map_err(|e| e.to_string())?;
     }
-    fs::write(&effective_out, decrypted).map_err(|e| e.to_string())?;
 
     if file_path.ends_with(".enc") {
         let _ = fs::remove_file(&file_path);

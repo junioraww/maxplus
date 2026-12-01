@@ -118,6 +118,8 @@ pub async fn download(
 
     use std::io::Write;
     file.write_all(&bytes).map_err(|e| e.to_string())?;
+    file.flush().map_err(|e| e.to_string())?;
+    let _ = file.sync_all();
 
     api.public_storage()
         .set_pending(&uri, false)
@@ -466,7 +468,13 @@ pub async fn pick(
         .await
         .map_err(|e| e.to_string())?;
 
-        // cache/local/<uuid>
+        let orig_name = api
+        .get_name(&file)
+        .await
+        .ok()
+        .filter(|n| !n.trim().is_empty());
+
+        // cache/local/<uuid>[.<ext>]
         let cache_dir = app
         .path()
         .app_cache_dir()
@@ -478,7 +486,16 @@ pub async fn pick(
         .map_err(|e| e.to_string())?;
 
         let id = uuid::Uuid::new_v4().to_string();
-        let dst = cache_dir.join(&id);
+        let ext = orig_name
+        .as_deref()
+        .and_then(|n| std::path::Path::new(n).extension())
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.len() <= 16);
+        let file_id_name = match ext {
+            Some(e) => format!("{id}.{e}"),
+            None => id,
+        };
+        let dst = cache_dir.join(&file_id_name);
 
         let mut reader = api
         .open_file_readable(&file)
@@ -498,7 +515,8 @@ pub async fn pick(
 
         Ok(json!({
             "uri": dst.to_string_lossy(),
-            "mime_type": mime_type
+            "mime_type": mime_type,
+            "name": orig_name
         }))
     }
 
@@ -538,9 +556,15 @@ pub async fn pick(
         .first_or_octet_stream()
         .to_string();
 
+        let orig_name = std::path::Path::new(&path_str)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string());
+
         Ok(json!({
             "uri": path_str,
-            "mime_type": mime_type
+            "mime_type": mime_type,
+            "name": orig_name
         }))
     }
 }
@@ -567,7 +591,7 @@ pub async fn read_file(app: tauri::AppHandle, path: String) -> Result<Vec<u8>, S
         .map_err(|e| e.to_string())
 }
 
-async fn write_bytes_to_target(
+pub(crate) async fn write_bytes_to_target(
     app: &tauri::AppHandle,
     path: String,
     bytes: Vec<u8>,
@@ -1221,6 +1245,8 @@ pub async fn download_to_path(
             downloaded += chunk.len();
             let _ = on_progress.send(DownloadProgress { progress: downloaded, total });
         }
+        file.flush().map_err(|e| e.to_string())?;
+        let _ = file.sync_all();
         return Ok(());
     }
 

@@ -542,6 +542,7 @@
                       {handleMediaClick}
                       chatId={linkedMsg.chatId || chat?.id}
                       messageId={linkedMsg.id}
+                      hasText={Boolean(linkedMsg.text && linkedMsg.text.trim())}
                     />
                   {/if}
                 </div>
@@ -603,6 +604,7 @@
                 messageId={msg?.id}
                 {isMe}
                 mediaOnly={isMediaOnly}
+                hasText={Boolean(effectiveText && effectiveText.trim())}
               />
             {/if}
           </div>

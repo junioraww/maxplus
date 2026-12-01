@@ -337,21 +337,16 @@
       csv += `${r.aid},"${r.text.replace(/"/g, '""')}",${r.count},${r.percent}%,${r.chosen ? "Да" : "Нет"}\n`;
     }
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const { invoke } = await import("@tauri-apps/api/core");
-      const path = await save({ defaultPath: `poll_${pollId || "results"}.csv`, filters: [{ name: "CSV", extensions: ["csv"] }] });
-      if (!path) return;
-      await invoke("write_file_string", { path, content: csv });
-      showAlert("Файл успешно сохранен");
+      const { saveTextFile } = await import("$lib/utils/fileTransfer");
+      const res = await saveTextFile({
+        defaultPath: `poll_${pollId || "results"}.csv`,
+        filters: [{ name: "CSV", extensions: ["csv"] }],
+        content: csv,
+        mimeType: "text/csv;charset=utf-8;",
+      });
+      if (res.saved) showAlert("Файл успешно сохранен");
     } catch (_) {
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `poll_${pollId || "results"}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      showAlert("CSV-файл сохранен");
+      showAlert("Не удалось сохранить CSV-файл");
     }
     showExportMenu = false;
   }

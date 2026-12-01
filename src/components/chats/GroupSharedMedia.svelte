@@ -2,7 +2,6 @@
   import { get } from "svelte/store";
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { save } from "@tauri-apps/plugin-dialog";
   import API from "$lib/stores/api";
   import { formatMs } from "$lib/utils/time";
   import { getAssetUrl, getProxiedMediaUrl } from "$lib/utils/images";
@@ -12,6 +11,7 @@
   import { batchDecrypt } from "$lib/crypto/messages";
   import { autoDownloadEncryptedMedia } from "$lib/stores/e2eSettings";
   import MediaViewer from "$components/ChatWindow/MediaViewer.svelte";
+  import FileTypeIcon from "$components/common/FileTypeIcon.svelte";
 
   export let chat;
 
@@ -643,13 +643,12 @@
       }
       if (downloadUrl) {
         if (downloadUrl.startsWith("http")) {
-          const filePath = await save({ defaultPath: item.name }).catch(() => null);
-          if (filePath) {
-            await invoke("download_to_path", { url: downloadUrl, path: filePath }).catch(() => {
-              openUrl(downloadUrl).catch(() => window.open(downloadUrl, "_blank"));
-            });
-            return;
-          }
+          const { downloadRemoteFile } = await import("$lib/utils/fileTransfer");
+          const res = await downloadRemoteFile({
+            url: downloadUrl,
+            defaultName: item.name || "file",
+          }).catch(() => null);
+          if (res?.saved || res?.cancelled) return;
         }
         openUrl(downloadUrl).catch(() => window.open(downloadUrl, "_blank"));
       }
@@ -777,23 +776,22 @@
         <div class="media-list">
           {#each group.items as item (item.id)}
             <div class="media-list-row" on:click={() => openItem(item)}>
-              <div class="icon-bubble">
-                {#if activeTab === "files"}
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/>
-                    <polyline points="13 2 13 9 20 9"/>
-                  </svg>
-                {:else if activeTab === "audio"}
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polygon points="5 3 19 12 5 21 5 3" fill="currentColor"/>
-                  </svg>
-                {:else}
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-                  </svg>
-                {/if}
-              </div>
+              {#if activeTab === "files"}
+                <FileTypeIcon name={item.name || "Файл"} size={38} state="ready" />
+              {:else}
+                <div class="icon-bubble">
+                  {#if activeTab === "audio"}
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polygon points="5 3 19 12 5 21 5 3" fill="currentColor"/>
+                    </svg>
+                  {:else}
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                    </svg>
+                  {/if}
+                </div>
+              {/if}
               <div class="row-info">
                 <span class="row-title">{item.name || item.link}</span>
                 <span class="row-meta">

@@ -1,7 +1,6 @@
 import { writable, get } from "svelte/store";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
 
 export const webappLogs = writable([]);
 export const filterRules = writable([]);
@@ -123,38 +122,15 @@ export async function toggleFilterRule(id) {
 
 async function saveJsonFile(defaultName, payload) {
   const jsonStr = JSON.stringify(payload, null, 2);
-
-  try {
-    const path = await save({
-      defaultPath: defaultName,
-      filters: [
-        {
-          name: "JSON (*.json)",
-          extensions: ["json"],
-        },
-      ],
-    });
-
-    if (path) {
-      await invoke("write_file_string", { path, content: jsonStr });
-      return { success: true, path };
-    }
-  } catch {}
-
-  try {
-    const blob = new Blob([jsonStr], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = defaultName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    return { success: true, path: defaultName };
-  } catch (err) {
-    throw new Error("Не удалось сохранить файл");
-  }
+  const { saveTextFile } = await import("$lib/utils/fileTransfer");
+  const res = await saveTextFile({
+    defaultPath: defaultName,
+    filters: [{ name: "JSON (*.json)", extensions: ["json"] }],
+    content: jsonStr,
+    mimeType: "application/json",
+  });
+  if (!res.saved) return { success: false, cancelled: true };
+  return { success: true, path: res.path };
 }
 
 export async function exportServerLogs(logsList) {

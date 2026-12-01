@@ -1,6 +1,5 @@
 <script>
   import { invoke } from '@tauri-apps/api/core';
-  import { save } from '@tauri-apps/plugin-dialog';
   import { showAlert } from '$lib/utils/alert';
   import { getProxiedMediaUrl } from '$lib/utils/images';
   import { parseWaveform } from '$lib/utils/waveform';
@@ -134,25 +133,17 @@
       return;
     }
     try {
-      const defaultName = `voice_${mId}_${Date.now()}.ogg`;
-      const savePath = await save({
-        defaultPath: defaultName,
+      const { downloadRemoteFile } = await import('$lib/utils/fileTransfer');
+      const res = await downloadRemoteFile({
+        url,
+        defaultName: `voice_${mId}_${Date.now()}.ogg`,
         filters: [{ name: 'Audio', extensions: ['ogg', 'mp3', 'm4a', 'wav'] }],
+        fallbackDirectDownload: true,
       });
-      if (savePath) {
-        await invoke('download_to_path', { url, path: savePath });
-        showAlert('Голосовое сообщение сохранено');
-      } else {
-        await invoke('download', { url, name: defaultName });
-        showAlert('Загрузка в папку загрузок начата');
-      }
-    } catch (err) {
-      try {
-        await invoke('download', { url, name: `voice_${mId}.ogg` });
-        showAlert('Загрузка в папку загрузок начата');
-      } catch (e) {
-        showAlert('Не удалось скачать файл');
-      }
+      if (res.fallback) showAlert('Загрузка в папку загрузок начата');
+      else if (res.saved) showAlert('Голосовое сообщение сохранено');
+    } catch (e) {
+      showAlert('Не удалось скачать файл');
     }
   }
 </script>

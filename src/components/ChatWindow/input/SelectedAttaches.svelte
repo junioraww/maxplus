@@ -2,6 +2,7 @@
   import { createEventDispatcher } from "svelte";
   import { getProxiedMediaUrl } from "$lib/utils/images";
   import VideoPreview from "$components/ChatWindow/VideoPreview.svelte";
+  import FileTypeIcon from "$components/common/FileTypeIcon.svelte";
   import { openStoryComposer } from "$lib/stores/stories";
   import { getAttachType } from "$lib/utils/mediaUtils";
 
@@ -140,15 +141,16 @@
             <div class="file-name">{attach.name || "Контакт"}</div>
           </div>
         {:else}
+          {@const fileName = attach.name || (attach.path ? attach.path.split(/[\\/]/).pop() : "Файл")}
           <div class="file-preview">
-            <div class="file-icon">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-              </svg>
-            </div>
-            <div class="file-name">
-              {attach.name || (attach.path ? attach.path.split("/").pop() : "Файл")}
+            <FileTypeIcon
+              name={fileName}
+              mime={attach.mime || ""}
+              size={34}
+              state="ready"
+            />
+            <div class="file-name" title={fileName}>
+              {fileName}
             </div>
           </div>
         {/if}
