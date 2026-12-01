@@ -177,14 +177,52 @@
   let isCropModified = false;
   let dismissedOverlayOnPointerDown = false;
 
+  let workspaceWidth = 0;
+  let workspaceHeight = 0;
+
+  function observeWorkspaceSize(node) {
+    const update = () => {
+      workspaceWidth = node.clientWidth || 0;
+      workspaceHeight = node.clientHeight || 0;
+    };
+    update();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          workspaceWidth = entry.contentRect.width || node.clientWidth || 0;
+          workspaceHeight = entry.contentRect.height || node.clientHeight || 0;
+        }
+      });
+      ro.observe(node);
+      return {
+        destroy() {
+          ro.disconnect();
+        },
+      };
+    }
+    return {};
+  }
+
   $: composerState = $storyComposerState;
   $: isAttachmentMode = !!composerState?.onSave;
   $: mediaAspect = mediaNaturalWidth && mediaNaturalHeight ? mediaNaturalWidth / mediaNaturalHeight : 9 / 16;
-  $: targetAspect = !isAttachmentMode
-    ? 9 / 16
-    : (cropRect.w && cropRect.h && (cropRect.w < 0.999 || cropRect.h < 0.999)
-      ? (mediaAspect * (cropRect.w / cropRect.h))
-      : mediaAspect);
+  $: targetAspect = !isAttachmentMode ? 9 / 16 : mediaAspect;
+  $: fittedPreviewStyle = (() => {
+    if (!isAttachmentMode) {
+      return `aspect-ratio: ${targetAspect}; max-width: min(calc(100vh * ${targetAspect} - 120px), 100%);`;
+    }
+    const aspect = targetAspect || 1;
+    if (workspaceWidth > 0 && workspaceHeight > 0) {
+      let w = workspaceWidth;
+      let h = w / aspect;
+      if (h > workspaceHeight) {
+        h = workspaceHeight;
+        w = h * aspect;
+      }
+      return `width: ${Math.max(1, Math.floor(w))}px; height: ${Math.max(1, Math.floor(h))}px;`;
+    }
+    return `aspect-ratio: ${aspect}; max-width: 100%; max-height: 100%;`;
+  })();
   $: isNon916 = !isAttachmentMode && Math.abs(mediaAspect - 9 / 16) > 0.03;
 
   $: isCropApplied = (cropRect.w < 0.999 || cropRect.h < 0.999 || cropRect.x > 0.001 || cropRect.y > 0.001);
@@ -271,6 +309,9 @@
 
   $: if (isOpen && composerState?.isOpen && (composerState.file || composerState.attach)) {
     loadExternalMedia(composerState.file, composerState.attach);
+    if (composerState.initialDrawer && composerState.initialDrawer !== "none") {
+      activeDrawer = composerState.initialDrawer;
+    }
   }
 
   $: if (isOpen && mode === "camera") {
@@ -1460,7 +1501,15 @@
       }
     }
 
-    await renderStoryLayersToCanvas(ctx, layers, canvas.width, canvas.height, previewWidth, doodleCanvas);
+    await renderStoryLayersToCanvas(
+      ctx,
+      layers,
+      canvas.width,
+      canvas.height,
+      previewWidth,
+      doodleCanvas,
+      isAttachmentMode ? cropRect : null,
+    );
 
     return await new Promise((resolve) => {
       canvas.toBlob(resolve, isAttachmentMode && mediaUrl.endsWith(".png") ? "image/png" : "image/jpeg", 0.96);
@@ -1710,6 +1759,7 @@
     <div
       class="composer-middle-workspace"
       class:has-trimmer={hasTrimmer}
+      use:observeWorkspaceSize
       on:pointerdown={handleMediaPointerDown}
       on:mousedown={handleMediaPointerDown}
       role="presentation"
@@ -1819,7 +1869,8 @@
       {:else}
         <div
           class="story-preview-wrapper"
-          style="aspect-ratio: {targetAspect}; max-width: min(calc(100vh * {targetAspect} - 120px), 100%);"
+          class:attachment-fitted={isAttachmentMode}
+          style={fittedPreviewStyle}
           use:observeCanvasSize
           on:pointerdown={handleMediaPointerDown}
           on:mousedown={handleMediaPointerDown}
@@ -1964,8 +2015,8 @@
     </div>
 
     {#if mode === "edit"}
-      <div class="composer-dedicated-footer">
-        {#if activeDrawer !== "none"}
+      {#if activeDrawer !== "none" && activeDrawer !== "stickers" && activeDrawer !== "link"}
+        <div class="composer-drawer-dock" transition:fly={{ y: 24, duration: 150 }}>
           <StoryDrawer
             {activeDrawer}
             {hasTrimmer}
@@ -2007,81 +2058,83 @@
               activeDrawer = "none";
             }}
           />
-        {:else}
-          <div class="footer-control-row">
-            {#if mediaType === "photo"}
-              <div class="sliding-switch-container">
-                <div
-                  class="sliding-switch-pill"
-                  style="transform: translateX({isPhotoToVideo ? '100%' : '0%'});"
-                ></div>
-                <button
-                  type="button"
-                  class="switch-tab-btn"
-                  class:active={!isPhotoToVideo}
-                  on:click={() => (isPhotoToVideo = false)}
-                >
-                  Фото
-                </button>
-                <button
-                  type="button"
-                  class="switch-tab-btn"
-                  class:active={isPhotoToVideo}
-                  on:click={() => {
-                    isPhotoToVideo = true;
-                    if (!videoDuration || videoDuration <= 0) {
-                      videoDuration = photoVideoDuration || 5;
-                      trimStart = 0;
-                      trimEnd = videoDuration;
-                    }
-                  }}
-                >
-                  Видео
-                </button>
-              </div>
-            {/if}
+        </div>
+      {/if}
 
-            {#if !composerState?.onSave}
-              <div class="sliding-switch-container">
-                <div
-                  class="sliding-switch-pill"
-                  style="transform: translateX({audience === 2 ? '100%' : '0%'});"
-                ></div>
-                <button
-                  type="button"
-                  class="switch-tab-btn"
-                  class:active={audience === 1}
-                  on:click={() => (audience = 1)}
-                >
-                  Все
-                </button>
-                <button
-                  type="button"
-                  class="switch-tab-btn"
-                  class:active={audience === 2}
-                  on:click={() => (audience = 2)}
-                >
-                  Контакты
-                </button>
-              </div>
-            {/if}
-          </div>
+      <div class="composer-dedicated-footer">
+        <div class="footer-control-row">
+          {#if mediaType === "photo"}
+            <div class="sliding-switch-container">
+              <div
+                class="sliding-switch-pill"
+                style="transform: translateX({isPhotoToVideo ? '100%' : '0%'});"
+              ></div>
+              <button
+                type="button"
+                class="switch-tab-btn"
+                class:active={!isPhotoToVideo}
+                on:click={() => (isPhotoToVideo = false)}
+              >
+                Фото
+              </button>
+              <button
+                type="button"
+                class="switch-tab-btn"
+                class:active={isPhotoToVideo}
+                on:click={() => {
+                  isPhotoToVideo = true;
+                  if (!videoDuration || videoDuration <= 0) {
+                    videoDuration = photoVideoDuration || 5;
+                    trimStart = 0;
+                    trimEnd = videoDuration;
+                  }
+                }}
+              >
+                Видео
+              </button>
+            </div>
+          {/if}
 
-          <button
-            type="button"
-            class="composer-send-btn"
-            disabled={isPublishing}
-            on:click={handlePublish}
-          >
-            {#if isPublishing}
-              <div class="btn-spinner"></div>
-              <span>{composerState?.onSave ? "Сохранить" : "Залить"}</span>
-            {:else}
-              <span>{composerState?.onSave ? "Сохранить" : "Залить"}</span>
-              <img src="/icons/send.svg" alt="" width="18" height="18" />
-            {/if}
-          </button>
-        {/if}
+          {#if !composerState?.onSave}
+            <div class="sliding-switch-container">
+              <div
+                class="sliding-switch-pill"
+                style="transform: translateX({audience === 2 ? '100%' : '0%'});"
+              ></div>
+              <button
+                type="button"
+                class="switch-tab-btn"
+                class:active={audience === 1}
+                on:click={() => (audience = 1)}
+              >
+                Все
+              </button>
+              <button
+                type="button"
+                class="switch-tab-btn"
+                class:active={audience === 2}
+                on:click={() => (audience = 2)}
+              >
+                Контакты
+              </button>
+            </div>
+          {/if}
+        </div>
+
+        <button
+          type="button"
+          class="composer-send-btn"
+          disabled={isPublishing}
+          on:click={handlePublish}
+        >
+          {#if isPublishing}
+            <div class="btn-spinner"></div>
+            <span>{composerState?.onSave ? "Сохранить" : "Залить"}</span>
+          {:else}
+            <span>{composerState?.onSave ? "Сохранить" : "Залить"}</span>
+            <img src="/icons/send.svg" alt="" width="18" height="18" />
+          {/if}
+        </button>
       </div>
     {/if}
 
@@ -2406,8 +2459,13 @@
     touch-action: none;
   }
 
+  .story-preview-wrapper.attachment-fitted {
+    max-width: 100%;
+    max-height: 100%;
+  }
+
   @media (max-width: 768px) {
-    .story-preview-wrapper {
+    .story-preview-wrapper:not(.attachment-fitted) {
       width: 100%;
       height: 100%;
       max-width: 100%;
@@ -2549,18 +2607,31 @@
     color: #ef4444;
   }
 
+  .composer-drawer-dock {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    min-height: calc(58px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
+    background: #0d0e12;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 8px 12px calc(10px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
+    z-index: var(--z-modal, 12);
+    box-sizing: border-box;
+  }
+
   .composer-dedicated-footer {
-    min-height: 48px;
-    height: auto;
+    height: calc(58px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
     background: #000000;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 10px calc(6px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px)))) 10px;
+    padding: 6px 12px calc(6px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px)))) 12px;
     z-index: var(--z-header, 4);
     flex-shrink: 0;
-    gap: 6px;
+    gap: 8px;
+    box-sizing: border-box;
   }
 
   .footer-control-row {

@@ -195,11 +195,11 @@
   }
 
   .header-icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.16);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     color: #ffffff;
     display: flex;
     align-items: center;
@@ -208,6 +208,7 @@
     transition: background 0.18s, transform 0.18s;
     flex-shrink: 0;
     pointer-events: auto;
+    box-sizing: border-box;
   }
   .header-icon-btn:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.22);
@@ -218,8 +219,9 @@
     cursor: default;
   }
   .header-icon-btn.active {
-    background: #3b82f6;
-    color: #ffffff;
+    background: var(--accent-primary, #3b82f6);
+    border-color: var(--accent-primary, #3b82f6);
+    color: var(--accent-contrast, #ffffff);
   }
 
   .header-action-group {

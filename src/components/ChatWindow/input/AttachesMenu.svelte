@@ -5,6 +5,11 @@
   import { invoke, convertFileSrc } from "@tauri-apps/api/core";
   import { getProxiedMediaUrl } from "$lib/utils/images";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import { openSheet, openScreen } from "$lib/services/layerManager";
+  import { showAlert } from "$lib/utils/alert";
+  import FileSendChoiceSheet from "$components/ChatWindow/input/FileSendChoiceSheet.svelte";
+  import CameraCaptureModal from "$components/ChatWindow/input/CameraCaptureModal.svelte";
+  import ChatMediaEditorScreen from "$components/ChatWindow/input/ChatMediaEditorScreen.svelte";
 
   const pluginAttachActions = getMountStore("attach:action");
 
@@ -57,6 +62,10 @@
   let startTime = 0;
   let isClosing = false;
   let isExpanded = false;
+  let hasEntered = false;
+  let visibleCount = 20;
+  let gridTouchStartY = 0;
+  let gridPullingDown = false;
 
   function onHandlePointerDown(e) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -86,19 +95,69 @@
     if (currentDy < -32 || (velocity < -0.35 && currentDy < -15)) {
       isExpanded = true;
       currentDy = 0;
+    } else if (isExpanded && (currentDy > 200 || (velocity > 0.7 && currentDy > 100))) {
+      triggerDismiss();
     } else if (isExpanded && (currentDy > 45 || (velocity > 0.35 && currentDy > 20))) {
       isExpanded = false;
       currentDy = 0;
     } else if (!isExpanded && (currentDy > 85 || (velocity > 0.35 && currentDy > 25))) {
       triggerDismiss();
+    } else if (Math.abs(currentDy) < 5 && dt < 250 && activeTab === "gallery") {
+      isExpanded = !isExpanded;
+      currentDy = 0;
     } else {
       currentDy = 0;
     }
   }
 
   function onGalleryScroll(e) {
-    if (!isExpanded && e.currentTarget.scrollTop > 16) {
+    const el = e.currentTarget;
+    if (!isExpanded && el.scrollTop > 16) {
       isExpanded = true;
+    } else if (isExpanded && el.scrollTop <= 0) {
+      isExpanded = false;
+    }
+    if (
+      visibleCount < recentMedia.length &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 160
+    ) {
+      visibleCount = Math.min(recentMedia.length, visibleCount + 20);
+    }
+  }
+
+  function onGridTouchStart(e) {
+    const el = e.currentTarget;
+    if (el.scrollTop <= 0 && e.touches?.[0]) {
+      gridTouchStartY = e.touches[0].clientY;
+      gridPullingDown = true;
+    } else {
+      gridPullingDown = false;
+    }
+  }
+
+  function onGridTouchMove(e) {
+    if (!gridPullingDown || !e.touches?.[0]) return;
+    const dy = e.touches[0].clientY - gridTouchStartY;
+    if (dy > 10 && e.currentTarget.scrollTop <= 0) {
+      currentDy = Math.max(0, dy - 10);
+      isDragging = true;
+    }
+  }
+
+  function onGridTouchEnd() {
+    if (!gridPullingDown) return;
+    gridPullingDown = false;
+    if (!isDragging) return;
+    isDragging = false;
+    if (isExpanded && currentDy > 200) {
+      triggerDismiss();
+    } else if (isExpanded && currentDy > 36) {
+      isExpanded = false;
+      currentDy = 0;
+    } else if (!isExpanded && currentDy > 80) {
+      triggerDismiss();
+    } else {
+      currentDy = 0;
     }
   }
 
@@ -208,19 +267,106 @@
     dispatch("select", { type });
   }
 
-  function handleSelectRecent(item) {
-    const detail = {
+  let selectedItems = [];
+
+  function setSendAsFiles(nextVal) {
+    if (sendAsFiles === nextVal) return;
+    sendAsFiles = nextVal;
+    showAlert(
+      sendAsFiles ? "Отправится отдельными файлами" : "Отправится коллажем",
+      undefined,
+      undefined,
+      2500,
+    );
+  }
+
+  function getSelectionIndex(item, selList = selectedItems) {
+    const idx = selList.findIndex((s) => s.path === item.path);
+    return idx >= 0 ? idx + 1 : 0;
+  }
+
+  function toggleSelectItem(item) {
+    const exists = selectedItems.some((s) => s.path === item.path);
+    if (exists) {
+      selectedItems = selectedItems.filter((s) => s.path !== item.path);
+    } else {
+      selectedItems = [...selectedItems, item];
+    }
+  }
+
+  function sendSelectedItems() {
+    if (selectedItems.length === 0) return;
+    const mapped = selectedItems.map((item) => ({
       type: sendAsFiles ? "FILE" : (item.is_video ? "VIDEO" : "PHOTO"),
       path: item.path,
       name: item.name,
       size: item.size,
       mime: item.mime_type,
       is_video: item.is_video,
-    };
-    if (typeof onSelect === "function") {
-      onSelect(detail);
-    }
-    dispatch("select", detail);
+    }));
+    const payload = { items: mapped, sendImmediately: true };
+    selectedItems = [];
+    if (typeof close === "function") close();
+    if (typeof onSelect === "function") onSelect(payload);
+    dispatch("select", payload);
+  }
+
+  function openEditorForItem(item) {
+    const initialIndex = Math.max(
+      0,
+      recentMedia.findIndex((m) => m.path === item.path),
+    );
+    openScreen(ChatMediaEditorScreen, {
+      items: recentMedia,
+      initialIndex,
+      selectedItems,
+      sendAsFiles,
+      getMediaUrl,
+      onToggleSendAsFiles: (nextVal) => setSendAsFiles(nextVal),
+      onSelectionChange: (nextSel) => {
+        selectedItems = nextSel;
+      },
+      onItemEdited: (origPath, editedItem) => {
+        recentMedia = recentMedia.map((m) => (m.path === origPath ? editedItem : m));
+      },
+      onSend: ({ items: toSend, caption, sendAsFiles: asFiles, sendImmediately }) => {
+        const mapped = toSend.map((it) => ({
+          type: asFiles ? "FILE" : (it.is_video ? "VIDEO" : "PHOTO"),
+          path: it.path,
+          name: it.name,
+          size: it.size,
+          mime: it.mime_type,
+          is_video: it.is_video,
+        }));
+        const payload = {
+          items: mapped,
+          ...(caption ? { caption } : {}),
+          sendImmediately: Boolean(sendImmediately),
+        };
+        selectedItems = [];
+        if (typeof close === "function") close();
+        if (typeof onSelect === "function") onSelect(payload);
+        dispatch("select", payload);
+      },
+    });
+  }
+
+  function openCameraCapture() {
+    openScreen(CameraCaptureModal, {
+      onCapture: (captured) => {
+        if (!captured?.path) return;
+        const detail = {
+          type: sendAsFiles ? "FILE" : (captured.is_video ? "VIDEO" : "PHOTO"),
+          path: captured.path,
+          name: captured.name,
+          size: captured.size,
+          mime: captured.mime,
+          is_video: captured.is_video,
+        };
+        if (typeof onSelect === "function") onSelect(detail);
+        dispatch("select", detail);
+      },
+    });
   }
 
   function handleTabClick(tab) {
@@ -236,10 +382,19 @@
       handleSelect("CONTACT");
       return;
     }
+    if (tab === "file") {
+      openSheet(FileSendChoiceSheet, {
+        onFromGallery: () => {
+          setSendAsFiles(true);
+          activeTab = "gallery";
+        },
+        onFromFileManager: () => handleSelect("FILE"),
+      });
+      return;
+    }
 
     if (activeTab === tab) {
-      if (tab === "gallery") handleSelect("PHOTO");
-      if (tab === "file") handleSelect("FILE");
+      if (tab === "gallery") handleSelect(sendAsFiles ? "FILE" : "PHOTO");
     } else {
       activeTab = tab;
     }
@@ -247,116 +402,83 @@
 </script>
 
 <div
-  class="attaches-sheet-backdrop portal-sheet-backdrop attaches-dropout"
-  on:click|self={handleClose}
-  transition:fade={{ duration: 150 }}
+  class="attaches-bottom-sheet attaches-dropout"
+  class:is-closing={isClosing}
+  class:is-expanded={isExpanded}
+  class:is-entered={hasEntered}
+  style={currentDy !== 0 ? `transform: translate3d(0, ${currentDy > 0 ? currentDy : currentDy * 0.35}px, 0); transition: ${isDragging ? 'none' : 'transform 200ms cubic-bezier(0.1, 0.9, 0.2, 1)'};` : ''}
+  on:animationend={() => (hasEntered = true)}
+  on:click|stopPropagation
+  on:pointerdown|stopPropagation
 >
   <div
-    class="attaches-bottom-sheet attaches-dropout"
-    class:is-closing={isClosing}
-    class:is-expanded={isExpanded}
-    style={currentDy !== 0 ? `transform: translate3d(0, ${currentDy > 0 ? currentDy : currentDy * 0.35}px, 0); transition: ${isDragging ? 'none' : 'transform 200ms cubic-bezier(0.1, 0.9, 0.2, 1)'};` : ''}
-    on:click|stopPropagation
-    on:pointerdown|stopPropagation
+    class="sheet-handle-area"
+    on:pointerdown={onHandlePointerDown}
+    on:pointermove={onHandlePointerMove}
+    on:pointerup={onHandlePointerUp}
+    on:pointercancel={onHandlePointerUp}
   >
     <div
-      class="sheet-handle-area"
-      on:pointerdown={onHandlePointerDown}
-      on:pointermove={onHandlePointerMove}
-      on:pointerup={onHandlePointerUp}
-      on:pointercancel={onHandlePointerUp}
-    >
-      <div
-        class="sheet-handle bottom-sheet-handle sheet-drag-handle drag-pill"
-        title="Потяните вниз, чтобы закрыть"
-      ></div>
+      class="sheet-handle bottom-sheet-handle sheet-drag-handle drag-pill"
+      title="Потяните вниз, чтобы закрыть"
+    ></div>
+  </div>
+
+  {#if activeTab === "gallery" && isMobile && !hasMediaPermission}
+    <button type="button" class="camera-banner" on:click={openCameraCapture}>
+      <div class="camera-banner-inner">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <span>Снять фото или видео</span>
+      </div>
+    </button>
+  {/if}
+
+  {#if isMobile && !hasMediaPermission}
+    <div class="media-permission-section">
+      <div class="permission-title">Нет доступа к файлам и медиа</div>
+      <div class="permission-subtitle">
+        Разрешите доступ, чтобы отправлять фотографии и видео с этого устройства
+      </div>
+      <button type="button" class="permission-action-btn" on:click={handleRequestMediaPermission}>
+        Разрешить доступ
+      </button>
     </div>
-
-    {#if activeTab === "file"}
-      <div class="desktop-media-section" transition:fade={{ duration: 120 }}>
-        <div class="desktop-media-header">
-          <div class="desktop-media-icon-wrap">
-            <span class="mask-icon" style="-webkit-mask-image: url('/icons/file.svg'); mask-image: url('/icons/file.svg'); width: 30px; height: 30px; background-color: #38bdf8;"></span>
-          </div>
-          <div class="desktop-media-texts">
-            <div class="desktop-media-title">Отправка файлов</div>
-            <div class="desktop-media-subtitle">
-              Документы, архивы, аудио и другие файлы любого формата без сжатия
-            </div>
-          </div>
+  {:else if activeTab === "gallery"}
+    <div class="desktop-gallery-wrap" transition:fade={{ duration: 120 }}>
+      <div class="gallery-top-bar">
+        <div class="gallery-top-info">
+          <span class="gallery-top-title">{sendAsFiles ? "Отправка как файл" : "Все медиа"}</span>
         </div>
 
-        <div class="desktop-actions-grid">
+        <div class="gallery-top-actions">
           <button
             type="button"
-            class="desktop-main-action-btn primary"
-            on:click={() => handleSelect("FILE")}
+            class="toolbar-icon-btn"
+            class:is-file-mode={sendAsFiles}
+            on:click={() => setSendAsFiles(!sendAsFiles)}
+            title={sendAsFiles ? "Отправится коллажем" : "Отправится отдельными файлами"}
+            aria-label={sendAsFiles ? "Отправится коллажем" : "Отправится отдельными файлами"}
           >
-            <span class="mask-icon action-btn-icon" style="-webkit-mask-image: url('/icons/file.svg'); mask-image: url('/icons/file.svg'); width: 20px; height: 20px; background-color: #ffffff;"></span>
-            <span>Открыть файловый менеджер</span>
+            <span
+              class="mask-icon"
+              style="-webkit-mask-image: url('/icons/{sendAsFiles ? 'file' : 'gallery'}.svg'); mask-image: url('/icons/{sendAsFiles ? 'file' : 'gallery'}.svg'); width: 18px; height: 18px;"
+            ></span>
           </button>
 
           <button
             type="button"
-            class="desktop-secondary-btn"
-            on:click={() => {
-              sendAsFiles = true;
-              activeTab = "gallery";
-            }}
+            class="toolbar-icon-btn"
+            on:click={() => handleSelect(sendAsFiles ? "FILE" : "PHOTO")}
+            title="Открыть системный выбор файлов"
+            aria-label="Открыть системный выбор файлов"
           >
-            <span class="mask-icon" style="-webkit-mask-image: url('/icons/gallery.svg'); mask-image: url('/icons/gallery.svg'); width: 16px; height: 16px; background-color: currentColor;"></span>
-            <span>Выбрать из галереи (как файл)</span>
+            <span class="mask-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg'); width: 18px; height: 18px;"></span>
           </button>
         </div>
       </div>
-    {:else if isMobile && !hasMediaPermission}
-      <div class="media-permission-section">
-        <div class="permission-title">Нет доступа к файлам и медиа</div>
-        <div class="permission-subtitle">
-          Разрешите доступ, чтобы видеть список фотографий и видео с устройства
-        </div>
-        <button type="button" class="permission-action-btn" on:click={handleRequestMediaPermission}>
-          Разрешить доступ
-        </button>
-        <button type="button" class="desktop-secondary-btn" on:click={() => handleSelect("PHOTO")}>
-          <span class="mask-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg'); width: 15px; height: 15px; background-color: #8a8d9b;"></span>
-          <span>Выбрать через проводник</span>
-        </button>
-      </div>
-    {:else}
-      {#if activeTab === "gallery"}
-        <div class="desktop-gallery-wrap" transition:fade={{ duration: 120 }}>
-          <div class="gallery-top-bar">
-            <div class="gallery-top-info">
-              <span class="gallery-top-title">{sendAsFiles ? "Отправка как файл" : "Недавние медиа"}</span>
-              {#if recentMedia.length > 0}
-                <span class="gallery-count-badge">{recentMedia.length}</span>
-              {/if}
-            </div>
-
-            <div class="gallery-top-actions">
-              <button
-                type="button"
-                class="pick-all-btn"
-                class:is-file-mode={sendAsFiles}
-                on:click={() => (sendAsFiles = !sendAsFiles)}
-                title={sendAsFiles ? "Переключить в режим сжатого медиа" : "Отправлять выбранное без сжатия как файл"}
-              >
-                <span class="mask-icon" style="-webkit-mask-image: url('/icons/file.svg'); mask-image: url('/icons/file.svg'); width: 15px; height: 15px;"></span>
-                <span>{sendAsFiles ? "Как файл" : "Медиа"}</span>
-              </button>
-
-              <button
-                type="button"
-                class="pick-all-btn"
-                on:click={() => handleSelect(sendAsFiles ? "FILE" : "PHOTO")}
-                title="Открыть системный диалог выбора файлов"
-              >
-                <span class="mask-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg'); width: 16px; height: 16px;"></span>
-                <span>Все файлы</span>
-              </button>
-            </div>
-          </div>
 
           {#if loadingRecent}
             <div class="recent-skeleton-grid">
@@ -365,23 +487,76 @@
               {/each}
             </div>
           {:else if recentMedia.length > 0}
-            <div class="recent-media-grid" class:expanded={isExpanded} on:scroll={onGalleryScroll}>
-              {#each recentMedia as item (item.path)}
-                <button
-                  type="button"
+            <div
+              class="recent-media-grid"
+              class:expanded={isExpanded}
+              on:scroll={onGalleryScroll}
+              on:touchstart={onGridTouchStart}
+              on:touchmove={onGridTouchMove}
+              on:touchend={onGridTouchEnd}
+            >
+              <button
+                type="button"
+                class="recent-media-cell camera-grid-tile"
+                on:click={openCameraCapture}
+                title="Снять фото или видео"
+                aria-label="Снять фото или видео"
+              >
+                <div class="camera-grid-tile-inner">
+                  <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                    <circle cx="12" cy="13" r="4"/>
+                  </svg>
+                </div>
+              </button>
+              {#each recentMedia.slice(0, visibleCount) as item (item.path)}
+                {@const selNum = getSelectionIndex(item, selectedItems)}
+                <div
                   class="recent-media-cell"
-                  on:click={() => handleSelectRecent(item)}
+                  class:is-selected={selNum > 0}
+                  role="button"
+                  tabindex="0"
+                  on:click={() => openEditorForItem(item)}
+                  on:keydown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openEditorForItem(item);
+                    }
+                  }}
                   title="{item.name} ({formatBytes(item.size)})"
                 >
+                  <button
+                    type="button"
+                    class="media-select-badge"
+                    class:is-selected={selNum > 0}
+                    on:click|stopPropagation={() => toggleSelectItem(item)}
+                    aria-label={selNum > 0 ? `Снять выбор (${selNum})` : "Выбрать"}
+                  >
+                    {#if selNum > 0}
+                      <span>{selNum}</span>
+                    {/if}
+                  </button>
                   {#if item.is_video}
                     <div class="video-thumb-container">
-                      <video
-                        src={getMediaUrl(item.path)}
-                        class="recent-thumb-video"
-                        preload="metadata"
-                        muted
-                        playsinline
-                      ></video>
+                      {#if item.thumb_path}
+                        <img
+                          src={getMediaUrl(item.thumb_path)}
+                          alt={item.name}
+                          class="recent-thumb-img"
+                          loading="lazy"
+                          decoding="async"
+                          on:error={(e) => handleImageError(e, item)}
+                        />
+                      {:else}
+                        <video
+                          src={getMediaUrl(item.path)}
+                          class="recent-thumb-video"
+                          poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"
+                          preload="metadata"
+                          muted
+                          playsinline
+                        ></video>
+                      {/if}
                       <div class="video-indicator">
                         <svg viewBox="0 0 24 24" class="video-indicator-svg">
                           <path fill="currentColor" d="M8 5v14l11-7z"/>
@@ -390,10 +565,11 @@
                     </div>
                   {:else}
                     <img
-                      src={getMediaUrl(item.path)}
+                      src={getMediaUrl(item.thumb_path || item.path)}
                       alt={item.name}
                       class="recent-thumb-img"
                       loading="lazy"
+                      decoding="async"
                       on:error={(e) => handleImageError(e, item)}
                     />
                   {/if}
@@ -404,7 +580,7 @@
                       <span class="media-cell-size">{formatBytes(item.size)}</span>
                     {/if}
                   </div>
-                </button>
+                </div>
               {/each}
             </div>
           {:else}
@@ -437,11 +613,19 @@
               <span>Отправить без сжатия (как файл)</span>
             </button>
           </div>
-        </div>
-      {/if}
-    {/if}
+    </div>
+  {/if}
 
-    <div class="sheet-tabs-bar" on:wheel|nonpassive={onTabsWheel}>
+  {#if selectedItems.length > 0}
+    <div class="selected-send-bar">
+      <button type="button" class="selected-send-btn" on:click={sendSelectedItems}>
+        <span>{sendAsFiles ? "Отправить файлами" : "Отправить"}</span>
+        <span class="selected-send-count">{selectedItems.length}</span>
+      </button>
+    </div>
+  {/if}
+
+  <div class="sheet-tabs-bar" on:wheel|nonpassive={onTabsWheel}>
       <button
         type="button"
         class="sheet-tab-btn"
@@ -511,37 +695,89 @@
         </button>
       {/each}
     </div>
-  </div>
 </div>
 
 <style>
-  .attaches-sheet-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-sheet-backdrop);
-    background: rgba(0, 0, 0, 0.6);
+  .camera-banner {
+    width: 100%;
+    height: 112px;
+    border-radius: 16px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface-secondary);
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 12px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+    flex-shrink: 0;
+  }
+
+  .camera-banner:hover,
+  .camera-banner:active {
+    background: var(--bg-hover);
+  }
+
+  .camera-banner-inner {
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
     align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
   }
 
   .attaches-bottom-sheet {
+    position: relative;
     width: 100%;
     max-width: 540px;
-    background: var(--bg-surface, #1e2029);
+    max-height: calc(100vh - 24px - var(--safe-top, 0px));
+    max-height: calc(100dvh - 24px - var(--safe-top, 0px));
+    margin: 0 auto;
+    background: var(--bg-sheet);
     border-top-left-radius: 20px;
     border-top-right-radius: 20px;
     padding: 0 calc(16px + var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px));
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    z-index: var(--z-sheet);
     user-select: none;
     animation: sheetSlideUp 220ms cubic-bezier(0.1, 0.9, 0.2, 1) forwards;
-    border: 1px solid var(--dropout-border, rgba(255, 255, 255, 0.08));
+    border: 1px solid var(--border-subtle);
     border-bottom: none;
     touch-action: pan-y;
+    will-change: transform;
+    transition: height 220ms cubic-bezier(0.2, 0.9, 0.2, 1), max-height 220ms cubic-bezier(0.2, 0.9, 0.2, 1), border-radius 220ms ease;
+  }
+
+  .attaches-bottom-sheet.is-expanded {
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    max-width: 100%;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-left: none;
+    border-right: none;
+    padding-top: var(--safe-top, 0px);
+  }
+
+  .attaches-bottom-sheet::after {
+    content: "";
+    position: absolute;
+    left: -1px;
+    right: -1px;
+    top: 100%;
+    height: 120px;
+    background: inherit;
+    pointer-events: none;
+  }
+
+  .attaches-bottom-sheet.is-entered {
+    animation: none;
   }
 
   @keyframes sheetSlideUp {
@@ -570,14 +806,14 @@
   .sheet-handle {
     width: 40px;
     height: 4px;
-    background: rgba(255, 255, 255, 0.28);
+    background: var(--text-subtle);
     border-radius: 2px;
     flex-shrink: 0;
     transition: background 0.15s ease, width 0.15s ease;
   }
 
   .sheet-handle-area:hover .sheet-handle {
-    background: rgba(255, 255, 255, 0.45);
+    background: var(--text-muted);
     width: 44px;
   }
 
@@ -586,32 +822,32 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
-    padding: 0 12px 20px;
+    padding: 8px 12px 22px;
   }
 
   .permission-title {
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 600;
-    color: #ffffff;
+    color: var(--text-primary);
     margin-bottom: 6px;
   }
 
   .permission-subtitle {
     font-size: 13.5px;
-    color: #8a8d9b;
+    color: var(--text-muted);
     line-height: 1.4;
-    margin-bottom: 16px;
+    margin-bottom: 18px;
     max-width: 320px;
   }
 
   .permission-action-btn {
-    background: var(--primary, #38bdf8);
-    color: #ffffff;
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
     border: none;
-    border-radius: 12px;
-    padding: 10px 24px;
-    font-size: 14.5px;
-    font-weight: 500;
+    border-radius: 999px;
+    padding: 11px 28px;
+    font-size: 15px;
+    font-weight: 600;
     cursor: pointer;
     transition: opacity 0.15s ease;
   }
@@ -624,6 +860,9 @@
     display: flex;
     flex-direction: column;
     width: 100%;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
     margin-bottom: 8px;
   }
 
@@ -631,64 +870,130 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     margin-bottom: 10px;
+    min-width: 0;
+    flex-shrink: 0;
   }
 
   .gallery-top-info {
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+    flex: 1;
   }
 
   .gallery-top-title {
     font-size: 14px;
     font-weight: 600;
-    color: #ffffff;
+    color: var(--text-primary);
     letter-spacing: 0.2px;
-  }
-
-  .gallery-count-badge {
-    background: rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.85);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 1px 7px;
-    border-radius: 10px;
-    line-height: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .gallery-top-actions {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    flex-shrink: 0;
   }
 
-  .pick-all-btn.is-file-mode {
-    background: var(--primary, #38bdf8);
-    color: #ffffff;
-  }
-
-  .pick-all-btn {
+  .toolbar-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: none;
+    background: var(--bg-surface-secondary);
+    color: var(--text-primary);
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    background: rgba(56, 189, 248, 0.12);
-    color: var(--primary, #38bdf8);
-    border: none;
-    padding: 5px 12px;
-    border-radius: 8px;
-    font-size: 12.5px;
-    font-weight: 500;
+    justify-content: center;
+    flex-shrink: 0;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease;
   }
 
-  .pick-all-btn:hover {
-    background: rgba(56, 189, 248, 0.22);
+  .toolbar-icon-btn:hover {
+    background: var(--bg-hover);
   }
 
-  .pick-all-btn .mask-icon {
+  .toolbar-icon-btn.is-file-mode {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .toolbar-icon-btn .mask-icon {
     background-color: currentColor;
+  }
+
+  .media-select-badge {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--accent-contrast);
+    background: var(--bg-overlay);
+    color: var(--accent-contrast);
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+    z-index: 3;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .media-select-badge.is-selected {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+  }
+
+  .recent-media-cell.is-selected {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+  }
+
+  .selected-send-bar {
+    padding: 8px 0 4px;
+    display: flex;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .selected-send-btn {
+    width: 100%;
+    padding: 11px 18px;
+    border-radius: 12px;
+    border: none;
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+    font-size: 14.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+
+  .selected-send-btn:hover {
+    opacity: 0.92;
+  }
+
+  .selected-send-count {
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 12px;
+    font-weight: 700;
   }
 
   .recent-media-grid {
@@ -697,23 +1002,58 @@
     grid-auto-rows: max-content;
     align-content: start;
     gap: 6px;
-    max-height: 250px;
+    max-height: 220px;
     overflow-y: auto;
     overflow-x: hidden;
     padding: 2px;
     box-sizing: border-box;
     width: 100%;
-    transition: max-height 0.24s cubic-bezier(0.2, 0, 0, 1);
+    overscroll-behavior: contain;
   }
 
   .recent-media-grid.expanded {
-    max-height: 62vh;
+    flex: 1;
+    min-height: 0;
+    max-height: none;
   }
 
-  @media (max-width: 440px) {
-    .recent-media-grid {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+  @media (max-width: 520px) {
+    .gallery-top-bar {
+      gap: 8px;
     }
+
+    .gallery-top-info {
+      gap: 6px;
+    }
+
+    .gallery-top-title {
+      font-size: 13px;
+    }
+
+    .recent-media-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 2px;
+      padding: 0;
+    }
+
+    .recent-media-cell {
+      border-radius: 2px;
+    }
+  }
+
+  .camera-grid-tile {
+    background: var(--bg-surface-secondary) !important;
+    border-color: var(--border-subtle) !important;
+    color: var(--text-primary);
+  }
+
+  .camera-grid-tile-inner {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-primary);
   }
 
   .recent-media-cell {
@@ -864,7 +1204,7 @@
     width: 54px;
     height: 54px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg-surface-secondary);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -872,7 +1212,7 @@
 
   .empty-gallery-text {
     font-size: 13.5px;
-    color: #8a8d9b;
+    color: var(--text-muted);
     max-width: 280px;
     line-height: 1.4;
   }
@@ -889,7 +1229,7 @@
     gap: 8px;
     background: transparent;
     border: none;
-    color: #8a8d9b;
+    color: var(--text-muted);
     font-size: 13px;
     cursor: pointer;
     padding: 6px 4px;
@@ -898,54 +1238,11 @@
   }
 
   .desktop-secondary-btn:hover {
-    color: #ffffff;
+    color: var(--text-primary);
   }
 
   .desktop-secondary-btn:hover .mask-icon {
-    background-color: #ffffff !important;
-  }
-
-  .desktop-media-section {
-    display: flex;
-    flex-direction: column;
-    padding: 8px 0 16px;
-  }
-
-  .desktop-media-header {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    margin-bottom: 20px;
-  }
-
-  .desktop-media-icon-wrap {
-    width: 48px;
-    height: 48px;
-    border-radius: 14px;
-    background: rgba(56, 189, 248, 0.12);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .desktop-media-title {
-    font-size: 15px;
-    font-weight: 600;
-    color: #ffffff;
-    margin-bottom: 4px;
-  }
-
-  .desktop-media-subtitle {
-    font-size: 13px;
-    color: #8a8d9b;
-    line-height: 1.35;
-  }
-
-  .desktop-actions-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    background-color: var(--text-primary) !important;
   }
 
   .desktop-main-action-btn {
@@ -963,8 +1260,8 @@
   }
 
   .desktop-main-action-btn.primary {
-    background: var(--primary, #38bdf8);
-    color: #ffffff;
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
   }
 
   .desktop-main-action-btn.primary:hover {
@@ -980,9 +1277,11 @@
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid var(--border-subtle);
     padding: 10px 4px 0;
     margin-top: 4px;
+    min-height: 58px;
+    flex-shrink: 0;
   }
 
   .sheet-tabs-bar::-webkit-scrollbar {
@@ -1005,11 +1304,11 @@
   }
 
   .sheet-tab-btn:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg-hover);
   }
 
   .sheet-tab-btn .tab-icon {
-    background-color: #8a8d9b;
+    background-color: var(--text-muted);
     transition: background-color 0.15s ease;
   }
 
@@ -1020,22 +1319,22 @@
     width: 22px;
     height: 22px;
     background: transparent;
-    color: #8a8d9b;
+    color: var(--text-muted);
     transition: color 0.15s ease;
   }
 
   .sheet-tab-btn .tab-label {
     font-size: 12px;
-    color: #8a8d9b;
+    color: var(--text-muted);
     transition: color 0.15s ease;
   }
 
   .sheet-tab-btn.active .tab-icon {
-    background-color: var(--primary, #38bdf8);
+    background-color: var(--accent-primary);
   }
 
   .sheet-tab-btn.active .tab-label {
-    color: var(--primary, #38bdf8);
+    color: var(--accent-primary);
     font-weight: 500;
   }
 </style>
