@@ -10,35 +10,32 @@ const FALLBACK_REACTIONS = [
   "🙈", "🙉", "🙊", "🐱", "🐶", "✊", "🤞", "✌️",
   "🤝", "👏", "🙏", "💪", "🖕", "👀", "✨", "⚡️"
 ];
-const STORAGE_KEY = "maxplus_reaction_emojis";
+const STORE_KEY = "reaction_emojis";
 const EXPIRATION_MS = 24 * 60 * 60 * 1000;
 
-function readStoredEmojis() {
-  try {
-    const serialized = localStorage.getItem(STORAGE_KEY);
-    if (!serialized) return FALLBACK_REACTIONS;
-    const parsed = JSON.parse(serialized);
-    if (
-      Array.isArray(parsed?.emojis) &&
-      parsed.emojis.length > 0 &&
-      Date.now() - (parsed.timestamp || 0) < EXPIRATION_MS
-    ) {
-      return collectUniqueIds(parsed.emojis);
-    }
-  } catch {}
-  return FALLBACK_REACTIONS;
-}
-
 function persistEmojis(emojis) {
-  try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ emojis, timestamp: Date.now() })
-    );
-  } catch {}
+  if (typeof window === "undefined") return;
+  invoke("common_store_save", {
+    store: STORE_KEY,
+    data: { emojis, timestamp: Date.now() },
+  }).catch(() => {});
 }
 
-export const reactionEmojis = writable(readStoredEmojis());
+export const reactionEmojis = writable(FALLBACK_REACTIONS);
+
+if (typeof window !== "undefined") {
+  invoke("common_store_load", { store: STORE_KEY })
+    .then((parsed) => {
+      if (
+        Array.isArray(parsed?.emojis) &&
+        parsed.emojis.length > 0 &&
+        Date.now() - (parsed.timestamp || 0) < EXPIRATION_MS
+      ) {
+        reactionEmojis.set(collectUniqueIds(parsed.emojis));
+      }
+    })
+    .catch(() => {});
+}
 
 let ongoingFetch = null;
 

@@ -4,7 +4,7 @@
   import { currentPresence, currentUser, currentUserDetails } from "$lib/stores/api";
   import { safeAvatarMapStore, safeAvatarDebugStore, inspectAvatarStego } from "$lib/services/AvatarSyncManager";
   import { getSafeAvatarMediaUrl, getSafeAvatarPreviewUrl } from "$lib/services/uplink";
-  import { disableMaxPlusAvatars } from "$lib/stores/avatarSettings";
+  import { disableMaxPlusAvatars } from "$lib/stores/clientSettings";
   import MediaCanvas from "$components/main/MediaCanvas.svelte";
   import { getStoryPreviewForUser, openStoriesViewer } from "$lib/stores/stories";
 

@@ -13,7 +13,7 @@
   import API, { currentUser, currentUserDetails } from "$lib/stores/api";
   import { safeAvatarMapStore } from "$lib/services/AvatarSyncManager";
   import { getSafeAvatarMediaUrl } from "$lib/services/uplink";
-  import { disableMaxPlusAvatars } from "$lib/stores/avatarSettings";
+  import { disableMaxPlusAvatars } from "$lib/stores/clientSettings";
   import { privacyConfig, loadPrivacySettings } from "$lib/stores/privacySettings";
 
   let firstName = "";

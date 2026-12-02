@@ -4,45 +4,58 @@ import { showAlert } from '$lib/utils/alert';
 import { patchCallState } from '$lib/stores/calls';
 import { CallCanvasCompositor } from '$lib/services/callCanvasCompositor';
 
-const memStorage = new Map();
+const CALL_RECORDER_STORE = 'call_recorder';
 
-function getStorage(key, fallback = null) {
+const callRecorderPrefs = {
+  always: false,
+  saveVideo: true,
+  alwaysSaveVideo: false,
+};
+
+let prefsLoaded = false;
+
+export async function initCallRecorderSettings() {
+  if (prefsLoaded || typeof window === 'undefined') return;
+  prefsLoaded = true;
   try {
-    if (typeof localStorage !== 'undefined') {
-      const v = localStorage.getItem(key);
-      return v !== null ? v : fallback;
+    const saved = await invoke('common_store_load', { store: CALL_RECORDER_STORE });
+    if (saved && typeof saved === 'object') {
+      if (typeof saved.always === 'boolean') callRecorderPrefs.always = saved.always;
+      if (typeof saved.saveVideo === 'boolean') callRecorderPrefs.saveVideo = saved.saveVideo;
+      if (typeof saved.alwaysSaveVideo === 'boolean') callRecorderPrefs.alwaysSaveVideo = saved.alwaysSaveVideo;
     }
   } catch {}
-  return memStorage.has(key) ? memStorage.get(key) : fallback;
 }
 
-function setStorage(key, val) {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(key, val);
-    }
-  } catch {}
-  memStorage.set(key, val);
+function persistCallRecorderPrefs() {
+  if (typeof window === 'undefined') return;
+  invoke('common_store_save', {
+    store: CALL_RECORDER_STORE,
+    data: { ...callRecorderPrefs },
+  }).catch(() => {});
 }
 
 export const callRecordSettings = {
   get always() {
-    return getStorage('maxplus_always_record_calls', 'false') === 'true';
+    return callRecorderPrefs.always;
   },
   set always(val) {
-    setStorage('maxplus_always_record_calls', val ? 'true' : 'false');
+    callRecorderPrefs.always = Boolean(val);
+    persistCallRecorderPrefs();
   },
   get saveVideo() {
-    return getStorage('maxplus_record_video_calls', 'true') !== 'false';
+    return callRecorderPrefs.saveVideo;
   },
   set saveVideo(val) {
-    setStorage('maxplus_record_video_calls', val ? 'true' : 'false');
+    callRecorderPrefs.saveVideo = Boolean(val);
+    persistCallRecorderPrefs();
   },
   get alwaysSaveVideo() {
-    return getStorage('maxplus_always_save_video_calls', 'false') === 'true';
+    return callRecorderPrefs.alwaysSaveVideo;
   },
   set alwaysSaveVideo(val) {
-    setStorage('maxplus_always_save_video_calls', val ? 'true' : 'false');
+    callRecorderPrefs.alwaysSaveVideo = Boolean(val);
+    persistCallRecorderPrefs();
   },
 };
 

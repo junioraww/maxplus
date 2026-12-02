@@ -4,7 +4,7 @@
   import { dict } from '$lib/crypto/text-codec';
   import API from "$lib/stores/api";
   import { isChatMuted } from "$lib/utils/notifications";
-  import { autoDownloadEncryptedMedia } from "$lib/stores/e2eSettings";
+  import { autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
   import { openSettingsPage } from "$lib/stores/session";
   import Switch from "$components/common/Switch.svelte";
 

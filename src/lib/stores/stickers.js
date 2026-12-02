@@ -9,28 +9,29 @@ export const stickersById = writable(new Map());
 export const recentStickerIds = writable([]);
 export const stickersLoading = writable(false);
 
-const RECENT_STORAGE_KEY = "maxplus_recent_stickers";
+const RECENT_STORAGE_STORE = "recent_stickers";
 const MAX_RECENTS = 24;
 
 let loadPromise = null;
 let favPromise = null;
 
 function loadLocalRecents() {
-  try {
-    const raw = localStorage.getItem(RECENT_STORAGE_KEY);
-    if (raw) {
-      const ids = JSON.parse(raw);
+  if (typeof window === "undefined") return;
+  invoke("common_store_load", { store: RECENT_STORAGE_STORE })
+    .then((ids) => {
       if (Array.isArray(ids)) {
         recentStickerIds.set(ids.filter(x => typeof x === "number"));
       }
-    }
-  } catch {}
+    })
+    .catch(() => {});
 }
 
 function saveLocalRecents(ids) {
-  try {
-    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(ids.slice(0, MAX_RECENTS)));
-  } catch {}
+  if (typeof window === "undefined") return;
+  invoke("common_store_save", {
+    store: RECENT_STORAGE_STORE,
+    data: ids.slice(0, MAX_RECENTS),
+  }).catch(() => {});
 }
 
 loadLocalRecents();

@@ -9,7 +9,7 @@
   import { getChat, getChatSettings } from "$lib/stores/messages";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { batchDecrypt } from "$lib/crypto/messages";
-  import { autoDownloadEncryptedMedia } from "$lib/stores/e2eSettings";
+  import { autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
   import MediaViewer from "$components/ChatWindow/MediaViewer.svelte";
   import FileTypeIcon from "$components/common/FileTypeIcon.svelte";
 

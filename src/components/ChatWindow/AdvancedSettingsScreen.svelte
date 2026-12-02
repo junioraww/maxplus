@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Switch from "$components/common/Switch.svelte";
   import { getChat, getChatSettings } from "$lib/stores/messages";
-  import { autoDownloadEncryptedMedia } from "$lib/stores/e2eSettings";
+  import { autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
   import API, { currentUser } from "$lib/stores/api";
   import { registerBackHandler } from "$lib/utils/backButton";
   import { switchEnc } from "$components/ChatWindow/e2e";

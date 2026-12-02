@@ -22,6 +22,8 @@ export async function initDrafts() {
         }
       }
       chatDrafts.set(map);
+    } else {
+      chatDrafts.set(new Map());
     }
     isInitialized = true;
   } catch (e) {

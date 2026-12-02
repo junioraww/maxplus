@@ -231,6 +231,12 @@ mod imp {
                 mgr.sync_background_accounts(root).await;
                 Ok(Value::Null)
             }
+            "reload_proxy_config" => {
+                let account_id = args.get("accountId").and_then(|v| v.as_u64());
+                let force_all = args.get("forceAll").and_then(|v| v.as_bool()).unwrap_or(false);
+                mgr.reload_proxy_and_reconnect(root, account_id, force_all).await;
+                Ok(Value::Null)
+            }
             "register_plugin_opcode_hooks" => {
                 let opcodes: Vec<u16> = serde_json::from_value(
                     args.get("opcodes").cloned().unwrap_or(json!([])),
@@ -326,17 +332,37 @@ mod imp {
         let sock = socket_path(&root);
 
         let mut stream_opt = None;
+        let mut ensured_bg_start = false;
+        let mut last_err = None;
         for delay_ms in [0u64, 30, 60, 120, 200, 300, 500, 700, 1000] {
             if delay_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;
             }
-            if let Ok(s) = UnixStream::connect(&sock).await {
-                stream_opt = Some(s);
-                break;
+            match UnixStream::connect(&sock).await {
+                Ok(s) => {
+                    stream_opt = Some(s);
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                }
+            }
+            if !ensured_bg_start
+                && crate::daemon::is_background_notifications_enabled()
+                && crate::daemon::jni_is_background_daemon_enabled() == Some(true)
+            {
+                ensured_bg_start = true;
+                crate::daemon::jni_set_background_daemon_enabled(true);
             }
         }
-        let stream = stream_opt
-            .ok_or_else(|| json!({ "error": "Failed to connect to :bg IPC socket" }))?;
+        let Some(stream) = stream_opt else {
+            crate::notifications::android_log(
+                5,
+                "MaxPlus",
+                &format!("IPC connect failed at {}: {:?}", sock.display(), last_err),
+            );
+            return Err(json!({ "error": "Failed to connect to :bg IPC socket" }));
+        };
 
         let (read_half, mut write_half) = stream.into_split();
         let (writer_tx, mut writer_rx) = mpsc::unbounded_channel::<String>();

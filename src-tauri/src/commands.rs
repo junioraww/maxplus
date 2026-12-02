@@ -323,6 +323,7 @@ pub async fn attach_ui_session(
     app: AppHandle,
     account_id: Option<u64>,
 ) -> Result<Value, Value> {
+    crate::proxy_manager::refresh_active_http_proxy_for_app(&app, account_id);
     #[cfg(target_os = "android")]
     if crate::bg_ipc::is_ipc_client_active() {
         crate::bg_ipc::set_ui_app_handle(app);
@@ -560,7 +561,7 @@ pub async fn get_system_trace_info(app: AppHandle) -> Result<Value, String> {
         .map(|a| a.ip().to_string())
         .unwrap_or_else(|_| "127.0.0.1".to_string());
 
-    let public_ip = match rumax::shared_http_client().get("https://api.ipify.org?format=json").send().await {
+    let public_ip = match crate::proxy_manager::active_http_client().get("https://api.ipify.org?format=json").send().await {
         Ok(resp) => resp
             .json::<Value>()
             .await
@@ -616,7 +617,7 @@ pub async fn ext_api_request(
         format!("{}/{}", base_url, path)
     };
 
-    let client = rumax::shared_http_client();
+    let client = crate::proxy_manager::active_http_client();
     let req_method = match method.to_uppercase().as_str() {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
@@ -674,7 +675,7 @@ pub async fn proxy_http_request(
     headers: Option<HashMap<String, String>>,
     body: Option<Vec<u8>>,
 ) -> Result<ProxyHttpResponse, String> {
-    let client = rumax::shared_http_client();
+    let client = crate::proxy_manager::active_http_client();
     let method_str = method.unwrap_or_else(|| "GET".to_string()).to_uppercase();
     let req_method = match method_str.as_str() {
         "GET" => reqwest::Method::GET,

@@ -19,13 +19,12 @@
   import { getContactDisplayName } from "$lib/stores/contacts";
   import { safeAvatarMapStore } from "$lib/services/AvatarSyncManager";
   import { getSafeAvatarMediaUrl } from "$lib/services/uplink";
-  import { disableMaxPlusAvatars } from "$lib/stores/avatarSettings";
+  import { disableMaxPlusAvatars, autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
   import { formatMs } from "$lib/utils/time";
   import { dict } from "$lib/crypto/text-codec";
   import { isChatMuted } from "$lib/utils/notifications";
   import { CallService } from "$lib/services/CallService";
   import { getStoryPreviewForUser, openStoriesViewer } from "$lib/stores/stories";
-  import { autoDownloadEncryptedMedia } from "$lib/stores/e2eSettings";
   import Switch from "$components/common/Switch.svelte";
   import { switchEnc } from "$components/ChatWindow/e2e";
   import { getChatSettings, getChat } from "$lib/stores/messages";

@@ -169,6 +169,18 @@ pub fn run() {
             });
 
             let handle = app.handle().clone();
+            #[cfg(target_os = "android")]
+            if let (Ok(data_dir), Ok(app_dir)) = (handle.path().data_dir(), handle.path().app_data_dir()) {
+                notifications::android_log(
+                    4,
+                    "MaxPlus",
+                    &format!("UI data_dir={} app_data_dir={}", data_dir.display(), app_dir.display()),
+                );
+                let _ = std::fs::write(
+                    data_dir.join(".maxplus_root"),
+                    app_dir.to_string_lossy().as_bytes(),
+                );
+            }
             bg_ipc::set_ui_app_handle(handle.clone());
             session::manager().set_app_handle(handle.clone());
             notifications::set_app_handle(handle.clone());
@@ -505,11 +517,6 @@ pub fn run() {
             proxy_manager::ping_proxy_endpoint,
             proxy_manager::query_vpn_condition,
             proxy_manager::switch_vpn_bypass,
-            proxy_manager::get_proxy_settings,
-            proxy_manager::set_proxy_settings,
-            proxy_manager::test_proxy_connection,
-            proxy_manager::check_vpn_status,
-            proxy_manager::set_vpn_bypass,
             daemon::get_background_notifications_enabled,
             daemon::set_background_notifications_enabled,
             commands::exit_app,

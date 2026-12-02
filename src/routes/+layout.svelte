@@ -12,7 +12,8 @@
   import { type } from "@tauri-apps/plugin-os";
 
   import { initTheme, activeThemeId } from '$lib/stores/theme';
-  import { initClientSettings } from '$lib/stores/clientSettings';
+  import { initClientSettings, reloadClientSettings } from '$lib/stores/clientSettings';
+  import { initCallRecorderSettings } from '$lib/services/callRecorder';
   import { initDrafts } from '$lib/stores/drafts';
   import API from '$lib/stores/api';
   import { add as addLog } from '$lib/stores/logs';
@@ -38,7 +39,8 @@
   import { initProxyConfig } from "$lib/utils/proxyConfig";
   import { handleBackButton, registerBackHandler } from "$lib/utils/backButton";
   import { getMountStore } from "$lib/plugins/mount-registry";
-  import { initAutoLockWatcher } from "$lib/stores/autoLock";
+  import { initAutoLockWatcher, loadAccountAutoLockTimer } from "$lib/stores/autoLock";
+  import { getCurrentAccount } from "$lib/stores/accounts";
   import { initKeyboardTracker } from "$lib/stores/keyboard";
   import { lockScreenState, closeLockScreen } from "$lib/stores/lockScreen";
   import LockScreen from "$components/main/auth/LockScreen.svelte";
@@ -89,6 +91,7 @@
   let unlistenBackButton = null;
   let unlistenCallAction = null;
   let unlistenBgNotify = null;
+  let unlistenAccountSwitched = null;
   let handleKeydown = null;
   let handleSafeAreaChanged = null;
 
@@ -102,6 +105,7 @@
     initKeyboardTracker();
     initTheme();
     initClientSettings();
+    initCallRecorderSettings();
     initDrafts();
     cleanupAutoLock = initAutoLockWatcher();
     await initProxyConfig();
@@ -110,6 +114,15 @@
     listen("max", async (event) => {
       addLog(event.payload);
     });
+
+    unlistenAccountSwitched = await listen("account:switched", async () => {
+      reloadClientSettings().catch(() => {});
+      loadProxyConfig().catch(() => {});
+      initDrafts().catch(() => {});
+      getCurrentAccount()
+        .then((acc) => loadAccountAutoLockTimer(acc))
+        .catch(() => {});
+    }).catch(() => null);
 
     handleKeydown = (e) => {
       if (e.key === "Escape") {
@@ -277,6 +290,7 @@
     if (unlistenBackButton) unlistenBackButton();
     if (unlistenCallAction) unlistenCallAction();
     if (unlistenBgNotify) unlistenBgNotify();
+    if (unlistenAccountSwitched) unlistenAccountSwitched();
     if (cleanupDeepLink) cleanupDeepLink();
     $API.unlisten();
   });

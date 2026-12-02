@@ -5,17 +5,15 @@ import { invoke } from "@tauri-apps/api/core";
 export const webappLogs = writable([]);
 export const filterRules = writable([]);
 
-const STORAGE_RULES_KEY = "max_webapp_filter_rules";
+const FILTER_RULES_STORE = "webapp_filter_rules";
 const MAX_RAM_LOGS = 1000;
 
 let isInitialized = false;
 
-function loadStoredRules() {
-  if (typeof localStorage === "undefined") return [];
+async function loadStoredRules() {
+  if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(STORAGE_RULES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed = await invoke("common_store_load", { store: FILTER_RULES_STORE });
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -23,18 +21,15 @@ function loadStoredRules() {
 }
 
 function saveStoredRules(rules) {
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(rules));
-    } catch {}
-  }
+  if (typeof window === "undefined") return;
+  invoke("common_store_save", { store: FILTER_RULES_STORE, data: rules }).catch(() => {});
 }
 
 export async function initWebAppLogs() {
   if (isInitialized) return;
   isInitialized = true;
 
-  const initialRules = loadStoredRules();
+  const initialRules = await loadStoredRules();
   filterRules.set(initialRules);
 
   try {

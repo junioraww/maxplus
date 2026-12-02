@@ -21,6 +21,9 @@
 
   $: from = $page.url.searchParams.get("from") || "/?card=settings";
 
+  let activeScope = "account";
+  let accountId = null;
+  let proxyMode = "inherit";
   let proxyType = "none";
   let host = "";
   let port = 1080;
@@ -32,6 +35,23 @@
 
   let testRunning = false;
   let testResult = null;
+
+  function applyLoadedConfig(cfg) {
+    activeScope = cfg.scope || (cfg.account_id ? "account" : "global");
+    accountId = cfg.account_id ?? null;
+    proxyMode = cfg.mode || "inherit";
+    proxyType =
+      proxyMode === "custom"
+        ? (cfg.proxy_type && cfg.proxy_type !== "none" ? cfg.proxy_type : "socks5")
+        : "none";
+    host = cfg.host || "";
+    port = cfg.port || 1080;
+    username = cfg.username || "";
+    password = cfg.password || "";
+    bypassHosts = cfg.bypass_hosts?.length ? [...cfg.bypass_hosts] : [...DEFAULT_BYPASS_HOSTS];
+    vpnBypassEnabled = Boolean(cfg.vpn_bypass_enabled);
+    testResult = null;
+  }
 
   function isEssential(h) {
     const lower = (h || "").toLowerCase();
@@ -59,31 +79,52 @@
 
   $: isAndroid = $vpnStatus?.vpn_bypass_supported;
 
-  $: currentSavedActive =
-    $proxyConfig?.proxy_type &&
-    $proxyConfig.proxy_type !== "none" &&
-    Boolean($proxyConfig.host?.trim());
+  $: effectiveSaved = $proxyConfig?.effective || {};
+  $: globalSaved = $proxyConfig?.global_proxy || {};
 
-  $: currentSavedStatusLabel = currentSavedActive
-    ? ($proxyConfig.proxy_type === "socks5" ? "SOCKS5 активен" : "HTTP(S) активен")
-    : "Прокси выключен";
+  $: currentSavedActive = Boolean(
+    activeScope === "global"
+      ? (globalSaved.active)
+      : (effectiveSaved.active)
+  );
+
+  $: currentSavedStatusLabel =
+    activeScope === "account" && $proxyConfig?.mode === "inherit"
+      ? (globalSaved.active
+          ? `Общий прокси (${globalSaved.proxy_type === "socks5" ? "SOCKS5" : "HTTP(S)"})`
+          : "Общий (прямое подключение)")
+      : activeScope === "account" && $proxyConfig?.mode === "direct"
+        ? "Прямое подключение (для аккаунта)"
+        : currentSavedActive
+          ? (effectiveSaved.proxy_type === "socks5" ? "SOCKS5 активен" : "HTTP(S) активен")
+          : "Прокси выключен";
+
+  $: canEditProxyFields = proxyMode === "custom" && proxyType !== "none";
 
   onMount(async () => {
-    await loadProxyConfig();
+    const cfg = await loadProxyConfig();
     await checkVpn();
-    const cfg = $proxyConfig;
-    proxyType = cfg.proxy_type || "none";
-    host = cfg.host || "";
-    port = cfg.port || 1080;
-    username = cfg.username || "";
-    password = cfg.password || "";
-    bypassHosts = cfg.bypass_hosts?.length ? [...cfg.bypass_hosts] : [...DEFAULT_BYPASS_HOSTS];
-    vpnBypassEnabled = Boolean(cfg.vpn_bypass_enabled);
+    applyLoadedConfig(cfg);
   });
+
+  async function switchScope(nextScope) {
+    if (nextScope === activeScope) return;
+    const cfg = await loadProxyConfig(nextScope, accountId);
+    applyLoadedConfig(cfg);
+  }
+
+  function selectSegment(nextMode, nextType) {
+    proxyMode = nextMode;
+    proxyType = nextType;
+    testResult = null;
+  }
 
   async function handleSave() {
     await saveProxyConfig({
-      proxy_type: proxyType,
+      scope: activeScope,
+      account_id: accountId,
+      mode: proxyMode,
+      proxy_type: proxyMode === "custom" ? proxyType : "none",
       host,
       port: Number(port) || 1080,
       username,
@@ -91,6 +132,7 @@
       bypass_hosts: bypassHosts,
       vpn_bypass_enabled: vpnBypassEnabled,
     });
+    applyLoadedConfig($proxyConfig);
   }
 
   async function handleTest() {
@@ -98,7 +140,8 @@
     testResult = null;
     try {
       testResult = await testProxy({
-        proxy_type: proxyType,
+        mode: proxyMode,
+        proxy_type: proxyMode === "custom" ? proxyType : "none",
         host,
         port: Number(port) || 1080,
         username,
@@ -124,6 +167,27 @@
   {/if}
 
   <div class="content-container">
+    {#if accountId}
+      <div class="segment-container">
+        <button
+          type="button"
+          class="segment-btn"
+          class:active={activeScope === "account"}
+          on:click={() => switchScope("account")}
+        >
+          <span>Текущий аккаунт</span>
+        </button>
+        <button
+          type="button"
+          class="segment-btn"
+          class:active={activeScope === "global"}
+          on:click={() => switchScope("global")}
+        >
+          <span>Глобальный (по умолчанию)</span>
+        </button>
+      </div>
+    {/if}
+
     <div class="status-summary-card" class:active-mode={currentSavedActive}>
       <div class="status-dot" class:online={currentSavedActive}></div>
       <div class="status-meta">
@@ -135,9 +199,9 @@
         </div>
         <div class="status-sub">
           {#if currentSavedActive}
-            {$proxyConfig.host}:{$proxyConfig.port || 1080}
-            {#if $proxyConfig.bypass_hosts?.length}
-              • исключений: {$proxyConfig.bypass_hosts.length}
+            {(activeScope === "global" ? globalSaved : effectiveSaved).host}:{(activeScope === "global" ? globalSaved : effectiveSaved).port || 1080}
+            {#if (activeScope === "global" ? globalSaved : effectiveSaved).bypass_hosts?.length}
+              • исключений: {(activeScope === "global" ? globalSaved : effectiveSaved).bypass_hosts.length}
             {/if}
           {:else}
             Прямое подключение
@@ -147,47 +211,105 @@
     </div>
 
     <div class="section-header">
-      <h2>Прокси-сервер</h2>
+      <h2>{activeScope === "global" ? "Глобальный прокси-сервер" : "Прокси аккаунта"}</h2>
     </div>
 
     <div class="settings-card">
       <div class="segment-container">
+        {#if activeScope === "account"}
+          <button
+            type="button"
+            class="segment-btn"
+            class:active={proxyMode === "inherit"}
+            on:click={() => selectSegment("inherit", "none")}
+          >
+            <span>Общий</span>
+            {#if $proxyConfig.mode === "inherit"}
+              <span class="active-dot"></span>
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="segment-btn"
+            class:active={proxyMode === "direct"}
+            on:click={() => selectSegment("direct", "none")}
+          >
+            <span>Прямой</span>
+            {#if $proxyConfig.mode === "direct"}
+              <span class="active-dot"></span>
+            {/if}
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="segment-btn"
+            class:active={proxyMode === "direct"}
+            on:click={() => selectSegment("direct", "none")}
+          >
+            <span>Выключен</span>
+            {#if !globalSaved.active}
+              <span class="active-dot"></span>
+            {/if}
+          </button>
+        {/if}
         <button
           type="button"
           class="segment-btn"
-          class:active={proxyType === "none"}
-          on:click={() => proxyType = "none"}
-        >
-          <span>Выключен</span>
-          {#if !currentSavedActive}
-            <span class="active-dot"></span>
-          {/if}
-        </button>
-        <button
-          type="button"
-          class="segment-btn"
-          class:active={proxyType === "socks5"}
-          on:click={() => proxyType = "socks5"}
+          class:active={proxyMode === "custom" && proxyType === "socks5"}
+          on:click={() => selectSegment("custom", "socks5")}
         >
           <span>SOCKS5</span>
-          {#if currentSavedActive && $proxyConfig.proxy_type === "socks5"}
+          {#if $proxyConfig.mode === "custom" && $proxyConfig.proxy_type === "socks5"}
             <span class="active-dot"></span>
           {/if}
         </button>
         <button
           type="button"
           class="segment-btn"
-          class:active={proxyType === "http"}
-          on:click={() => proxyType = "http"}
+          class:active={proxyMode === "custom" && proxyType === "http"}
+          on:click={() => selectSegment("custom", "http")}
         >
           <span>HTTP(S)</span>
-          {#if currentSavedActive && $proxyConfig.proxy_type === "http"}
+          {#if $proxyConfig.mode === "custom" && $proxyConfig.proxy_type === "http"}
             <span class="active-dot"></span>
           {/if}
         </button>
       </div>
 
-      {#if proxyType !== "none"}
+      {#if activeScope === "account" && proxyMode === "inherit"}
+        <div class="card-divider"></div>
+        <div class="status-sub">
+          {#if globalSaved.active}
+            Этот аккаунт использует общий прокси: {globalSaved.proxy_type === "socks5" ? "SOCKS5" : "HTTP(S)"} ({globalSaved.host}:{globalSaved.port || 1080})
+          {:else}
+            Глобальный прокси выключен — аккаунт подключается напрямую
+          {/if}
+        </div>
+        {#if globalSaved.active}
+          <div class="card-divider"></div>
+          <div class="test-row">
+            <button
+              type="button"
+              class="action-btn secondary"
+              disabled={testRunning}
+              on:click={handleTest}
+            >
+              {testRunning ? "Проверка..." : "Проверить общий прокси"}
+            </button>
+            {#if testResult}
+              <div class="test-badge" class:success={testResult.success} class:error={!testResult.success}>
+                {#if testResult.success}
+                  <span>Подключено ({testResult.latency_ms} мс)</span>
+                {:else}
+                  <span>Ошибка: {testResult.error || "Сбой соединения"}</span>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {/if}
+
+      {#if canEditProxyFields}
         <div class="card-divider"></div>
 
         <div class="form-grid">
@@ -333,7 +455,7 @@
 
     {#if isAndroid}
       <div class="section-header">
-        <h2>Обход VPN</h2>
+        <h2>Обход VPN (для всего приложения)</h2>
       </div>
 
       <div class="settings-card">
@@ -341,7 +463,7 @@
           <div class="toggle-info">
             <span class="toggle-title">Обход VPN</span>
             <span class="toggle-desc">
-              Трафик через Wi-Fi или сотовую сеть в обход VPN
+              Трафик приложения через Wi-Fi или сотовую сеть в обход VPN (общее для всех аккаунтов)
             </span>
           </div>
           <Switch checked={vpnBypassEnabled} ariaLabel="Обход VPN" />
@@ -513,6 +635,7 @@
 
   .segment-container {
     display: flex;
+    flex-wrap: wrap;
     background: var(--bg-app);
     border-radius: 10px;
     padding: 3px;
@@ -520,19 +643,22 @@
   }
 
   .segment-btn {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 72px;
     height: 36px;
+    padding: 0 8px;
     border: none;
     border-radius: 8px;
     background: transparent;
     color: var(--settings-text-muted, var(--text-muted));
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    white-space: nowrap;
   }
 
   .segment-btn.active {

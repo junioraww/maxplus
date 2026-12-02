@@ -545,6 +545,17 @@ fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Clien
     let _ = request.respond(response);
 }
 
+fn build_video_blocking_client(proxy_cfg: Option<&rumax::ProxyConfig>) -> reqwest::blocking::Client {
+    let mut builder = reqwest::blocking::Client::builder()
+        .user_agent(rumax::constants::Constants::USER_AGENT)
+        .connect_timeout(Duration::from_secs(10));
+    if let Ok(cert) = reqwest::Certificate::from_pem(rumax::MINTSIFRY_ROOT_CA) {
+        builder = builder.add_root_certificate(cert);
+    }
+    builder = crate::proxy_manager::apply_blocking_proxy(builder, proxy_cfg);
+    builder.build().unwrap_or_default()
+}
+
 pub fn start_video_proxy() {
     let token = crate::proxy_auth::get_video_token();
     let bind_addr = std::env::var("MAXPLUS_VIDEO_PORT")
@@ -567,28 +578,15 @@ pub fn start_video_proxy() {
     };
 
     thread::spawn(move || {
-        let mut builder = reqwest::blocking::Client::builder()
-            .user_agent(rumax::constants::Constants::USER_AGENT)
-            .connect_timeout(Duration::from_secs(10));
-        if let Ok(cert) = reqwest::Certificate::from_pem(rumax::MINTSIFRY_ROOT_CA) {
-            builder = builder.add_root_certificate(cert);
-        }
-        if let Some(proxy_cfg) = rumax::get_global_proxy_config() {
-            if let Some(url_str) = proxy_cfg.to_connection_uri() {
-                if let Ok(mut proxy) = reqwest::Proxy::all(&url_str) {
-                    if let Some(np) = proxy_cfg.no_proxy() {
-                        proxy = proxy.no_proxy(Some(np));
-                    }
-                    builder = builder.proxy(proxy);
-                }
-            }
-        }
-        let client = Arc::new(builder.build().unwrap_or_default());
+        let client_cache = Arc::new(crate::proxy_manager::BlockingHttpCache::new(
+            build_video_blocking_client,
+        ));
 
         for request in server.incoming_requests() {
-            let client = Arc::clone(&client);
+            let client_cache = Arc::clone(&client_cache);
             let token = token.clone();
             thread::spawn(move || {
+                let client = client_cache.client();
                 handle_request(request, &client, &token);
             });
         }

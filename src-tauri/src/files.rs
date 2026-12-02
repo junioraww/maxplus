@@ -1124,7 +1124,8 @@ pub async fn cache_url(
 
     let _guard = CacheCleanupGuard(cache_key.clone());
 
-    let client = rumax::shared_http_client();
+    let root = app.path().app_data_dir().ok();
+    let client = crate::proxy_manager::http_client_for_account_at(root.as_deref(), Some(acc));
     let resp = client.get(&src)
         .send()
         .await
@@ -1154,7 +1155,7 @@ pub async fn cache_url(
 
 #[tauri::command]
 pub async fn fetch_url_text(url: String) -> Result<String, String> {
-    let client = rumax::shared_http_client();
+    let client = crate::proxy_manager::active_http_client();
     let resp = client.get(&url)
         .send()
         .await
@@ -1169,7 +1170,7 @@ pub async fn fetch_url_text(url: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn fetch_url_bytes(url: String) -> Result<Vec<u8>, String> {
-    let client = rumax::shared_http_client();
+    let client = crate::proxy_manager::active_http_client();
     let resp = client.get(&url)
         .send()
         .await
@@ -1217,7 +1218,7 @@ pub async fn download_to_path(
     }
 
     let target = remote_url.unwrap_or(url);
-    let client = rumax::shared_http_client();
+    let client = crate::proxy_manager::active_http_client();
     let resp = client.get(&target)
         .send()
         .await

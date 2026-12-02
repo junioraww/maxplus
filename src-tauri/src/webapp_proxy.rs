@@ -1142,6 +1142,30 @@ fn handle_request(
     let _ = request.respond(response);
 }
 
+fn build_webapp_blocking_client(proxy_cfg: Option<&rumax::ProxyConfig>) -> reqwest::blocking::Client {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.url().as_str().contains("externalCallback=1") {
+            attempt.stop()
+        } else if attempt.previous().len() >= 10 {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    });
+
+    let mut builder = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(50)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .redirect(redirect_policy);
+    if let Ok(cert) = reqwest::Certificate::from_pem(rumax::MINTSIFRY_ROOT_CA) {
+        builder = builder.add_root_certificate(cert);
+    }
+    builder = crate::proxy_manager::apply_blocking_proxy(builder, proxy_cfg);
+    builder.build().unwrap_or_default()
+}
+
 pub fn start_webapp_proxy() {
     let token = crate::proxy_auth::get_webapp_token();
     let bind_addr = std::env::var("MAXPLUS_WEBAPP_PORT")
@@ -1165,37 +1189,10 @@ pub fn start_webapp_proxy() {
 
     let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
 
-    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.url().as_str().contains("externalCallback=1") {
-            attempt.stop()
-        } else if attempt.previous().len() >= 10 {
-            attempt.stop()
-        } else {
-            attempt.follow()
-        }
-    });
-
     thread::spawn(move || {
-        let mut builder = reqwest::blocking::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .pool_max_idle_per_host(50)
-            .pool_idle_timeout(Duration::from_secs(90))
-            .redirect(redirect_policy);
-        if let Ok(cert) = reqwest::Certificate::from_pem(rumax::MINTSIFRY_ROOT_CA) {
-            builder = builder.add_root_certificate(cert);
-        }
-        if let Some(proxy_cfg) = rumax::get_global_proxy_config() {
-            if let Some(url_str) = proxy_cfg.to_connection_uri() {
-                if let Ok(mut proxy) = reqwest::Proxy::all(&url_str) {
-                    if let Some(np) = proxy_cfg.no_proxy() {
-                        proxy = proxy.no_proxy(Some(np));
-                    }
-                    builder = builder.proxy(proxy);
-                }
-            }
-        }
-        let client = Arc::new(builder.build().unwrap_or_default());
+        let client_cache = Arc::new(crate::proxy_manager::BlockingHttpCache::new(
+            build_webapp_blocking_client,
+        ));
         let state = Arc::new(ProxyState {
             last_origin: Mutex::new(String::new()),
             last_base_url: Mutex::new(String::new()),
@@ -1203,10 +1200,11 @@ pub fn start_webapp_proxy() {
         });
 
         for request in server.incoming_requests() {
-            let client = Arc::clone(&client);
+            let client_cache = Arc::clone(&client_cache);
             let state = Arc::clone(&state);
             let token = token.clone();
             thread::spawn(move || {
+                let client = client_cache.client();
                 handle_request(request, &client, &state, &token, port);
             });
         }
