@@ -727,18 +727,17 @@ pub extern "system" fn Java_me_junioraww_max_NotificationHelper_isChatMutedNativ
 }
 
 #[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "system" fn Java_me_junioraww_max_NotificationHelper_isNotificationsEnabledNative<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _this: JObject<'local>,
+fn check_user_setting_enabled(
+    unowned_env: &mut EnvUnowned<'_>,
     account: i64,
-    app_dir: JString<'local>,
+    app_dir: &JString<'_>,
+    setting_key: &str,
 ) -> jboolean {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let rust_app_dir: String = match unowned_env.with_env(|_env| -> Result<_, jni::errors::Error> {
-            let a = app_dir.try_to_string(_env)?;
-            Ok(a)
-        }).into_outcome() {
+        let rust_app_dir: String = match unowned_env
+            .with_env(|env| -> Result<_, jni::errors::Error> { app_dir.try_to_string(env) })
+            .into_outcome()
+        {
             jni::Outcome::Ok(v) => v,
             _ => return true,
         };
@@ -751,7 +750,7 @@ pub extern "system" fn Java_me_junioraww_max_NotificationHelper_isNotificationsE
         let key = crate::stores::get_crypto_key(local_id);
         let storage = crate::stores::Storage::new(key);
         if let Some(val) = storage.load(&user_settings_path) {
-            if let Some(val_str) = val.get("CHATS_PUSH_NOTIFICATION").and_then(|v| v.as_str()) {
+            if let Some(val_str) = val.get(setting_key).and_then(|v| v.as_str()) {
                 if val_str == "OFF" {
                     return false;
                 }
@@ -761,6 +760,28 @@ pub extern "system" fn Java_me_junioraww_max_NotificationHelper_isNotificationsE
     }));
 
     res.unwrap_or(true)
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_me_junioraww_max_NotificationHelper_isNotificationsEnabledNative<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    account: i64,
+    app_dir: JString<'local>,
+) -> jboolean {
+    check_user_setting_enabled(&mut unowned_env, account, &app_dir, "CHATS_PUSH_NOTIFICATION")
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_me_junioraww_max_CallNotificationManager_isCallNotificationsEnabledNative<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    account: i64,
+    app_dir: JString<'local>,
+) -> jboolean {
+    check_user_setting_enabled(&mut unowned_env, account, &app_dir, "M_CALL_PUSH_NOTIFICATION")
 }
 
 #[cfg(target_os = "android")]

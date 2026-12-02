@@ -275,7 +275,23 @@ delegate_cmd!(send_bot_start(chat_id: i64, start_payload: Option<String>) => sen
 delegate_cmd!(get_bot_info(bot_id: u64) => get_bot_info(bot_id));
 delegate_cmd!(get_chat_bot_commands(chat_id: i64) => get_chat_bot_commands(chat_id));
 delegate_cmd!(suspend_bot(bot_id: u64, value: Option<bool>) => suspend_bot(bot_id, value));
-delegate_cmd!(set_chat_mute(chat_id: i64, dont_disturb_until: i64) => set_chat_mute(chat_id, dont_disturb_until));
+#[tauri::command]
+pub async fn set_chat_mute(
+    state: State<'_, AppState>,
+    chat_id: i64,
+    dont_disturb_until: i64,
+) -> Result<Value, Value> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        return crate::bg_ipc::ipc_call(
+            "set_chat_mute",
+            json!({ "chat_id": chat_id, "dont_disturb_until": dont_disturb_until }),
+        )
+        .await;
+    }
+    let r = state.client().set_chat_mute(chat_id, dont_disturb_until).await.map_err(|e| e.to_json())?;
+    Ok(r.payload)
+}
 delegate_cmd!(get_folders(folder_sync: Option<i64>) => get_folders(folder_sync));
 delegate_cmd!(get_folder_by_id(folder_ids: Vec<String>) => get_folder_by_id(folder_ids));
 delegate_cmd!(update_folder(id: String, title: String, include: Vec<i64>, filters: Vec<i64>, options: Vec<i64>, favorites: Vec<i64>) => update_folder(id, title, include, filters, options, favorites));
@@ -480,8 +496,18 @@ pub async fn update_user_settings(
     account_id: u64,
     settings: HashMap<String, serde_json::Value>,
 ) -> Result<Value, Value> {
-    let r = state.client().update_user_settings(settings.clone()).await.map_err(|e| e.to_json())?;
     let settings_val = serde_json::to_value(&settings).unwrap_or(json!({}));
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        let res = crate::bg_ipc::ipc_call(
+            "update_user_settings",
+            json!({ "settings": settings_val }),
+        )
+        .await?;
+        let _ = save_user_settings(&app, account_id, &settings_val);
+        return Ok(res);
+    }
+    let r = state.client().update_user_settings(settings).await.map_err(|e| e.to_json())?;
     let _ = save_user_settings(&app, account_id, &settings_val);
     Ok(r.payload)
 }

@@ -72,6 +72,7 @@ object CallNotificationManager {
   }
 
   private external fun isAccountPrivacyActiveNative(account: Long, appDir: String): Boolean
+  private external fun isCallNotificationsEnabledNative(account: Long, appDir: String): Boolean
 
   fun getPrefs(context: Context): SharedPreferences {
     return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -126,6 +127,12 @@ object CallNotificationManager {
     }
 
     if (!helper.isNotificationsEnabled(account)) return
+    val callEnabledForAccount = try {
+      isCallNotificationsEnabledNative(account, context.applicationInfo.dataDir)
+    } catch (_: Throwable) {
+      true
+    }
+    if (!callEnabledForAccount) return
     if (chatIdLong > 0L && helper.isChatMuted(account, chatIdLong)) return
     if (callerIdLong > 0L && helper.isChatMuted(account, callerIdLong)) return
 
@@ -227,6 +234,7 @@ object CallNotificationManager {
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setAutoCancel(false)
       .setOngoing(true)
+      .setSilent(true)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setFullScreenIntent(fullScreenPendingIntent, true)
       .setContentIntent(fullScreenPendingIntent)
@@ -369,6 +377,14 @@ object CallNotificationManager {
     releaseScreenWakeLock()
     val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     notificationManager.cancel(CALL_NOTIFICATION_ID)
+    if (!MaxBackgroundService.isServiceRunning && MaxBackgroundService.isEnabled(context)) {
+      try {
+        val intent = Intent(context, MaxBackgroundService::class.java).apply {
+          action = MaxBackgroundService.ACTION_STOP_CALL_ALERTS
+        }
+        context.startService(intent)
+      } catch (_: Throwable) {}
+    }
   }
 
   private fun playAlerts(context: Context, sound: Boolean, vibration: Boolean) {
