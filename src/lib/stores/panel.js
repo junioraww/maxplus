@@ -1,4 +1,6 @@
 import { writable } from "svelte/store";
+import { browser } from "$app/environment";
+import { invoke } from "@tauri-apps/api/core";
 
 export const CATALOG = {
   digital_id: {
@@ -53,64 +55,66 @@ export const CATALOG = {
 
 const DEFAULT_ITEMS = ["digital_id", "calls", "chats", "settings"];
 const DEFAULT_MAIN = "chats";
-const STORAGE_KEY = "max_panel_config";
-const KNOWN_PLUGIN_TABS_KEY = "max_panel_known_plugins";
+const UI_STATE_STORE = "ui_state";
 
 export const pluginPanelItems = writable(new Map());
 
-function loadKnownPluginTabs() {
-  if (typeof localStorage === "undefined") return new Set();
-  try {
-    const raw = localStorage.getItem(KNOWN_PLUGIN_TABS_KEY);
-    return new Set(Array.isArray(JSON.parse(raw)) ? JSON.parse(raw) : []);
-  } catch {
-    return new Set();
+let knownPluginTabsCache = new Set();
+
+function sanitizePanelConfig(parsed) {
+  if (!parsed || typeof parsed !== "object") {
+    return { items: DEFAULT_ITEMS, defaultItem: DEFAULT_MAIN };
   }
+  let items = Array.isArray(parsed.items)
+    ? parsed.items.filter((id) => CATALOG[id] || (typeof id === "string" && id.startsWith("plugin:")))
+    : DEFAULT_ITEMS;
+  if (!items.includes("settings")) {
+    items.push("settings");
+  }
+  if (items.length === 0) {
+    items = DEFAULT_ITEMS;
+  }
+  let defaultItem = parsed.defaultItem;
+  if (!defaultItem || !items.includes(defaultItem)) {
+    defaultItem = items.includes("chats") ? "chats" : items[0];
+  }
+  return { items, defaultItem };
 }
 
-function saveKnownPluginTabs(setVal) {
-  if (typeof localStorage === "undefined") return;
+async function saveUiStatePatch(patch) {
+  if (!browser) return;
   try {
-    localStorage.setItem(KNOWN_PLUGIN_TABS_KEY, JSON.stringify([...setVal]));
+    const cur = (await invoke("common_store_load", { store: UI_STATE_STORE }).catch(() => null)) || {};
+    await invoke("common_store_save", {
+      store: UI_STATE_STORE,
+      data: { ...(typeof cur === "object" && cur ? cur : {}), ...patch },
+    });
   } catch {}
 }
 
-function loadInitialConfig() {
-  if (typeof localStorage === "undefined") {
-    return { items: DEFAULT_ITEMS, defaultItem: DEFAULT_MAIN };
-  }
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { items: DEFAULT_ITEMS, defaultItem: DEFAULT_MAIN };
-    const parsed = JSON.parse(raw);
-    let items = Array.isArray(parsed.items)
-      ? parsed.items.filter((id) => CATALOG[id] || (typeof id === "string" && id.startsWith("plugin:")))
-      : DEFAULT_ITEMS;
-    if (!items.includes("settings")) {
-      items.push("settings");
-    }
-    if (items.length === 0) {
-      items = DEFAULT_ITEMS;
-    }
-    let defaultItem = parsed.defaultItem;
-    if (!defaultItem || !items.includes(defaultItem)) {
-      defaultItem = items.includes("chats") ? "chats" : items[0];
-    }
-    return { items, defaultItem };
-  } catch {
-    return { items: DEFAULT_ITEMS, defaultItem: DEFAULT_MAIN };
-  }
+function saveKnownPluginTabs(setVal) {
+  knownPluginTabsCache = new Set(setVal);
+  saveUiStatePatch({ knownPluginTabs: [...knownPluginTabsCache] });
 }
 
 function createPanelStore() {
-  const { subscribe, set, update } = writable(loadInitialConfig());
+  const { subscribe, set, update } = writable({ items: DEFAULT_ITEMS, defaultItem: DEFAULT_MAIN });
 
   function save(state) {
-    if (typeof localStorage !== "undefined") {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch {}
-    }
+    saveUiStatePatch({ panelConfig: state });
+  }
+
+  if (browser) {
+    invoke("common_store_load", { store: UI_STATE_STORE })
+      .then((res) => {
+        if (Array.isArray(res?.knownPluginTabs)) {
+          knownPluginTabsCache = new Set(res.knownPluginTabs);
+        }
+        if (res?.panelConfig) {
+          set(sanitizePanelConfig(res.panelConfig));
+        }
+      })
+      .catch(() => {});
   }
 
   return {
@@ -178,10 +182,9 @@ export function registerPluginPanelItem(item) {
     return next;
   });
 
-  const known = loadKnownPluginTabs();
-  if (!known.has(fullId)) {
-    known.add(fullId);
-    saveKnownPluginTabs(known);
+  if (!knownPluginTabsCache.has(fullId)) {
+    knownPluginTabsCache.add(fullId);
+    saveKnownPluginTabs(knownPluginTabsCache);
     panelConfig.addItem(fullId);
   }
   return fullId;

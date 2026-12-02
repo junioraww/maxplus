@@ -1096,6 +1096,7 @@ export default class MobileApi extends BaseAPI {
 
       const entryBanners = srvCfg?.["settings-entry-banners"];
       if (Array.isArray(entryBanners)) {
+        const appIdsPatch = {};
         for (const banner of entryBanners) {
           const items = banner?.items;
           if (Array.isArray(items)) {
@@ -1104,14 +1105,25 @@ export default class MobileApi extends BaseAPI {
               const icon = (item?.icon || "").toLowerCase();
               if (appId) {
                 if (icon.includes("sferum")) {
-                  localStorage.setItem("max_app_sferum_id", String(appId));
+                  appIdsPatch.sferumId = Number(appId);
                 }
                 if (icon.includes("digital")) {
-                  localStorage.setItem("max_app_digital_id", String(appId));
+                  appIdsPatch.digitalId = Number(appId);
                 }
               }
             }
           }
+        }
+        if (Object.keys(appIdsPatch).length > 0) {
+          invoke("common_store_load", { store: "known_app_ids" })
+            .catch(() => null)
+            .then((cur) =>
+              invoke("common_store_save", {
+                store: "known_app_ids",
+                data: { ...(cur && typeof cur === "object" ? cur : {}), ...appIdsPatch },
+              })
+            )
+            .catch(() => {});
         }
       }
 
@@ -2395,14 +2407,14 @@ export default class MobileApi extends BaseAPI {
   }
 
   async launchSferum() {
-    const stored = localStorage.getItem("max_app_sferum_id");
-    const botId = stored ? Number(stored) : 2340831;
+    const stored = await invoke("common_store_load", { store: "known_app_ids" }).catch(() => null);
+    const botId = stored?.sferumId ? Number(stored.sferumId) : 2340831;
     return await this.launchWebApp(botId);
   }
 
   async launchDigitalId() {
-    const stored = localStorage.getItem("max_app_digital_id");
-    const botId = stored ? Number(stored) : 8250447;
+    const stored = await invoke("common_store_load", { store: "known_app_ids" }).catch(() => null);
+    const botId = stored?.digitalId ? Number(stored.digitalId) : 8250447;
     return await this.launchWebApp(botId);
   }
 
@@ -2437,8 +2449,8 @@ export default class MobileApi extends BaseAPI {
     parsePayload(raw);
 
     if (!botId) {
-      const stored = localStorage.getItem("max_app_digital_id");
-      botId = stored ? Number(stored) : 8250447;
+      const stored = await invoke("common_store_load", { store: "known_app_ids" }).catch(() => null);
+      botId = stored?.digitalId ? Number(stored.digitalId) : 8250447;
     }
     const launch = await this.launchWebApp(botId, { startParam });
     return {

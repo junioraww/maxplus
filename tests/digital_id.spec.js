@@ -2,8 +2,6 @@ import { test, expect } from "@playwright/test";
 import {
   parseInitData,
   DOCUMENT_TITLES,
-  getStoredBiometryToken,
-  saveStoredBiometryToken,
   setApiInvoker,
   resetDigitalIdAuth,
   requestExtApi,
@@ -12,24 +10,9 @@ import {
 } from "../src/lib/services/digitalId";
 
 test.describe("digital ID service and parsing", () => {
-  let mockStore;
-
-  test.beforeAll(() => {
-    mockStore = new Map();
-    if (typeof globalThis.localStorage === "undefined") {
-      globalThis.localStorage = {
-        getItem: (k) => mockStore.get(k) ?? null,
-        setItem: (k, v) => mockStore.set(k, String(v)),
-        removeItem: (k) => mockStore.delete(k),
-        clear: () => mockStore.clear(),
-      };
-    }
-  });
-
   test.beforeEach(() => {
     resetDigitalIdAuth();
     setApiInvoker(null);
-    mockStore?.clear?.();
   });
 
   test("extracts encoded init data from url fragment", () => {
@@ -51,18 +34,6 @@ test.describe("digital ID service and parsing", () => {
     expect(DOCUMENT_TITLES.driver_license).toBe("Водительское удостоверение");
     expect(DOCUMENT_TITLES.snils).toBe("СНИЛС");
     expect(DOCUMENT_TITLES.inn).toBe("ИНН");
-  });
-
-  test("manages biometry token in local storage", () => {
-    const syntheticToken = "synth_bio_token_test_abc123";
-    const syntheticUser = "999888";
-    const syntheticBot = "8250447";
-
-    saveStoredBiometryToken(syntheticToken, syntheticUser, syntheticBot);
-    expect(getStoredBiometryToken(syntheticUser, syntheticBot)).toBe(syntheticToken);
-
-    saveStoredBiometryToken(null, syntheticUser, syntheticBot);
-    expect(getStoredBiometryToken(syntheticUser, syntheticBot)).toBeNull();
   });
 
   test("routes ext_api_request through invoker with synthetic headers", async () => {

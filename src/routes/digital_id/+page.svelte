@@ -25,10 +25,10 @@
     }, 2500);
   }
 
-  function getDigitalIdBotId() {
+  async function getDigitalIdBotId() {
     try {
-      const stored = localStorage.getItem("max_app_digital_id");
-      return stored ? Number(stored) : 8250447;
+      const stored = await invoke("common_store_load", { store: "known_app_ids" });
+      return stored?.digitalId ? Number(stored.digitalId) : 8250447;
     } catch {
       return 8250447;
     }
@@ -40,7 +40,7 @@
       resetDigitalIdAuth();
     }
     error = null;
-    const botId = getDigitalIdBotId();
+    const botId = await getDigitalIdBotId();
     try {
       const result = await fetchDigitalIdProfile($API, $currentUser, botId);
       isLinked = !!result.isLinked;

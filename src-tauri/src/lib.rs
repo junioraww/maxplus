@@ -51,6 +51,21 @@ impl<R: tauri::Runtime> tauri::plugin::Plugin<R> for CamouflageBootPlugin {
         _config: serde_json::Value,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(app_dir) = app.path().app_data_dir() {
+            let mut script = String::new();
+            let root = stores::resolve_app_root(&app_dir.to_string_lossy());
+            let global_settings = stores::generic::load_global_settings_root(&root);
+            if let Some(theme_val) = global_settings.get("theme") {
+                let theme_id = theme_val
+                    .as_str()
+                    .or_else(|| theme_val.get("mode").and_then(|v| v.as_str()))
+                    .or_else(|| theme_val.get("themeId").and_then(|v| v.as_str()))
+                    .or_else(|| theme_val.get("id").and_then(|v| v.as_str()));
+                if let Some(tid) = theme_id {
+                    let escaped_tid = serde_json::to_string(tid).unwrap_or_else(|_| "\"dark\"".to_string());
+                    script.push_str(&format!("window.__MAXPLUS_THEME__ = {};\n", escaped_tid));
+                }
+            }
+
             let camo_file = app_dir.join("data").join("common").join("camouflage");
             if let Some(camo_val) = stores::storage::Storage::new(None).load(&camo_file) {
                 if camo_val.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -62,19 +77,22 @@ impl<R: tauri::Runtime> tauri::plugin::Plugin<R> for CamouflageBootPlugin {
                     self.app_label = Some(label);
                     let json_str = serde_json::to_string(&camo_val).unwrap_or_else(|_| "{}".to_string());
                     let css_json = serde_json::to_string(camouflage::CAMOUFLAGE_CSS).unwrap_or_else(|_| "\"\"".to_string());
-                    let mut script = format!(
+                    script.push_str(&format!(
                         "window.__CAMOUFLAGE_BOOT__ = true;\nwindow.__CAMOUFLAGE_DATA__ = {};\nwindow.__CAMOUFLAGE_CSS__ = {};\n",
                         json_str,
                         css_json
-                    );
+                    ));
                     if let Some(shell_html) = camouflage::load_cached_shell(&app_dir) {
                         let escaped = serde_json::to_string(&shell_html).unwrap_or_else(|_| "\"\"".to_string());
                         script.push_str(&format!("window.__CAMOUFLAGE_HTML__ = {};\n", escaped));
                     }
-                    self.script = Some(script);
 
                     self.icon_rgba = camouflage::load_cached_icon(&app_dir);
                 }
+            }
+
+            if !script.is_empty() {
+                self.script = Some(script);
             }
         }
         Ok(())

@@ -1,21 +1,24 @@
 import { writable, get } from "svelte/store";
+import { browser } from "$app/environment";
+import { invoke } from "@tauri-apps/api/core";
 
-const STORAGE_KEY = "max_keyboard_height";
-
-function getInitialHeight() {
-  if (typeof window === "undefined") return 290;
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    const parsed = saved ? parseInt(saved, 10) : 0;
-    if (parsed >= 100 && parsed <= 600) return parsed;
-  } catch {}
-  return 290;
-}
+const UI_STATE_STORE = "ui_state";
 
 export const keyboardOpen = writable(false);
-export const keyboardHeight = writable(getInitialHeight());
+export const keyboardHeight = writable(290);
 
 let initialized = false;
+
+async function persistKeyboardHeight(height) {
+  if (!browser) return;
+  try {
+    const cur = (await invoke("common_store_load", { store: UI_STATE_STORE }).catch(() => null)) || {};
+    await invoke("common_store_save", {
+      store: UI_STATE_STORE,
+      data: { ...(typeof cur === "object" && cur ? cur : {}), keyboardHeight: height },
+    });
+  } catch {}
+}
 
 export function initKeyboardTracker() {
   if (initialized || typeof window === "undefined") return;
@@ -24,14 +27,24 @@ export function initKeyboardTracker() {
   const initH = get(keyboardHeight);
   document.documentElement.style.setProperty("--keyboard-height", `${initH}px`);
 
+  if (browser) {
+    invoke("common_store_load", { store: UI_STATE_STORE })
+      .then((res) => {
+        const parsed = res?.keyboardHeight ? parseInt(res.keyboardHeight, 10) : 0;
+        if (parsed >= 100 && parsed <= 600) {
+          keyboardHeight.set(parsed);
+          document.documentElement.style.setProperty("--keyboard-height", `${parsed}px`);
+        }
+      })
+      .catch(() => {});
+  }
+
   window.addEventListener("native-keyboard", (e) => {
     const { isOpen, height } = e.detail || {};
     keyboardOpen.set(!!isOpen);
     if (typeof height === "number" && height > 0) {
       keyboardHeight.set(height);
-      try {
-        localStorage.setItem(STORAGE_KEY, String(height));
-      } catch {}
+      persistKeyboardHeight(height);
       document.documentElement.style.setProperty("--keyboard-height", `${height}px`);
       if (isOpen) {
         document.documentElement.style.setProperty("--keyboard-inset", `${height}px`);
@@ -56,9 +69,7 @@ export function initKeyboardTracker() {
       if (isOpen) {
         const h = Math.round(diff);
         keyboardHeight.set(h);
-        try {
-          localStorage.setItem(STORAGE_KEY, String(h));
-        } catch {}
+        persistKeyboardHeight(h);
         document.documentElement.style.setProperty("--keyboard-height", `${h}px`);
         document.documentElement.style.setProperty("--keyboard-inset", `${h}px`);
       } else {

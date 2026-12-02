@@ -40,8 +40,10 @@ test.describe("Browser Desktop Mode", () => {
     });
     await page.waitForTimeout(400);
 
-    const savedPositions = await page.evaluate(() => localStorage.getItem("chat_scroll_positions"));
-    expect(savedPositions).toBeTruthy();
+    const savedPositions = await page.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke("common_store_load", { store: "chat_scroll" })
+    );
+    expect(savedPositions && Object.keys(savedPositions).length).toBeGreaterThan(0);
 
     await page.locator("header .icon-button").click();
     await expect(page.locator(".chat-list-inner").first()).toBeVisible();
@@ -326,8 +328,10 @@ test.describe("Chat Unread Messages & Scroll Down Badge Verification", () => {
     await page.locator("header .icon-button").click();
     await expect(page.locator(".chat-list-inner").first()).toBeVisible();
 
-    const savedPositions = await page.evaluate(() => localStorage.getItem("chat_scroll_positions"));
-    expect(savedPositions).toBeTruthy();
+    const savedPositions = await page.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke("common_store_load", { store: "chat_scroll" })
+    );
+    expect(savedPositions && Object.keys(savedPositions).length).toBeGreaterThan(0);
 
     await page.evaluate(() => {
       window.__API.addIncomingMessages(50001, 3);

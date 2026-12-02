@@ -32,13 +32,28 @@ export function consumeCallHandshake(chatId, peerId) {
   return null;
 }
 
+const STEGO_STORE = "stego_transports";
+let stegoStoreCache = {};
+let stegoStoreLoaded = false;
+
+if (typeof window !== "undefined") {
+  invoke("common_store_load", { store: STEGO_STORE })
+    .then((res) => {
+      stegoStoreLoaded = true;
+      if (res && typeof res === "object" && !Array.isArray(res)) {
+        stegoStoreCache = { ...res, ...stegoStoreCache };
+      }
+    })
+    .catch(() => {
+      stegoStoreLoaded = true;
+    });
+}
+
 function readStegoStorageMap(chatId) {
-  try {
-    const raw = localStorage.getItem(`maxplus_stego_v1_${chatId}`);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
+  const key = String(chatId);
+  return stegoStoreCache[key] && typeof stegoStoreCache[key] === "object"
+    ? stegoStoreCache[key]
+    : {};
 }
 
 export function savePersistentStegoDto(chatId, msgId, dto) {
@@ -50,13 +65,16 @@ export function savePersistentStegoDto(chatId, msgId, dto) {
   }
   outgoingStegoDtos.set(cacheKey, dto);
   try {
-    const map = readStegoStorageMap(chatId);
-    map[String(msgId)] = dto;
+    const chatKey = String(chatId);
+    const map = { ...readStegoStorageMap(chatId), [String(msgId)]: dto };
     const keys = Object.keys(map);
     if (keys.length > 50) {
       delete map[keys[0]];
     }
-    localStorage.setItem(`maxplus_stego_v1_${chatId}`, JSON.stringify(map));
+    stegoStoreCache[chatKey] = map;
+    if (typeof window !== "undefined") {
+      invoke("common_store_save", { store: STEGO_STORE, data: stegoStoreCache }).catch(() => {});
+    }
   } catch {}
 }
 

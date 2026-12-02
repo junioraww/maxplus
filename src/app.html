@@ -14,7 +14,7 @@
     <script>
       (() => {
         try {
-          const cachedTheme = localStorage.getItem("maxplus_theme_id");
+          const cachedTheme = window.__MAXPLUS_THEME__;
           const prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
           const bootTheme = (cachedTheme === "light" || cachedTheme === "dark")
             ? cachedTheme

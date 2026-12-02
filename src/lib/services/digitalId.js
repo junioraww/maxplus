@@ -107,61 +107,63 @@ export async function requestExtApi(method, path, options = {}) {
 
 export async function resolveSessionDeviceId() {
   try {
-    const dev = await invokeHandler("common_store_load", { store: "device" });
-    if (dev?.deviceId) return dev.deviceId;
+    const acc = await invokeHandler("current_account_meta");
+    if (acc?.meta?.device?.deviceId) return acc.meta.device.deviceId;
   } catch {}
   try {
-    const direct = localStorage.getItem("max_device_id");
-    if (direct) return direct;
+    const dev = await invokeHandler("common_store_load", { store: "device" });
+    if (dev?.deviceId) return dev.deviceId;
   } catch {}
   return getAppDeviceId();
 }
 
-export function getAppDeviceId() {
-  let devId = "";
+export async function getAppDeviceId() {
   try {
-    devId = localStorage.getItem("max_device_id") || "";
-    if (!devId) {
-      devId = crypto.randomUUID().replace(/-/g, "");
-      localStorage.setItem("max_device_id", devId);
-    }
+    const stored = await invokeHandler("common_store_load", { store: "digital_id_device" });
+    if (stored?.deviceId) return stored.deviceId;
+    const devId = crypto.randomUUID().replace(/-/g, "");
+    await invokeHandler("common_store_save", {
+      store: "digital_id_device",
+      data: { deviceId: devId },
+    });
+    return devId;
   } catch {}
-  return devId;
+  return "";
 }
 
-export function getStoredBiometryToken(userId, botId) {
+export async function getStoredBiometryToken(userId, botId) {
   try {
-    const direct = localStorage.getItem("digital_id_biometry_token");
-    if (direct) return direct;
+    const stored = await invokeHandler("common_store_load", { store: "digital_id_biometry" });
+    if (!stored || typeof stored !== "object") return null;
     if (userId && botId) {
-      const bioKey = `max_wa_bio_${userId}_${botId}`;
-      const raw = localStorage.getItem(bioKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.token) return parsed.token;
-      }
+      const bioKey = `${userId}_${botId}`;
+      if (stored.byBot?.[bioKey]?.token) return stored.byBot[bioKey].token;
     }
+    if (stored.token) return stored.token;
   } catch {}
   return null;
 }
 
-export function saveStoredBiometryToken(token, userId, botId) {
+export async function saveStoredBiometryToken(token, userId, botId) {
   try {
+    const cur = (await invokeHandler("common_store_load", { store: "digital_id_biometry" }).catch(() => null)) || {};
+    const next = { ...(typeof cur === "object" && cur ? cur : {}) };
+    const byBot = { ...(next.byBot && typeof next.byBot === "object" ? next.byBot : {}) };
     if (token) {
-      localStorage.setItem("digital_id_biometry_token", token);
+      next.token = token;
       if (userId && botId) {
-        const bioKey = `max_wa_bio_${userId}_${botId}`;
-        const existing = JSON.parse(localStorage.getItem(bioKey) || "{}");
-        existing.token = token;
-        existing.granted = true;
-        localStorage.setItem(bioKey, JSON.stringify(existing));
+        const bioKey = `${userId}_${botId}`;
+        byBot[bioKey] = { ...(byBot[bioKey] || {}), token, granted: true };
       }
+      next.byBot = byBot;
     } else {
-      localStorage.removeItem("digital_id_biometry_token");
+      delete next.token;
       if (userId && botId) {
-        localStorage.removeItem(`max_wa_bio_${userId}_${botId}`);
+        delete byBot[`${userId}_${botId}`];
+        next.byBot = byBot;
       }
     }
+    await invokeHandler("common_store_save", { store: "digital_id_biometry", data: next });
   } catch {}
 }
 
@@ -191,7 +193,7 @@ export async function fetchBiometryStatus(apiInstance) {
 }
 
 export async function acquireBiometryToken(apiInstance, userId, botId) {
-  const existing = getStoredBiometryToken(userId, botId);
+  const existing = await getStoredBiometryToken(userId, botId);
   if (existing) return existing;
   const devId = await resolveSessionDeviceId();
   const resp = await requestExtApi("POST", "/v3/digital-id/create-biometry-token", {
@@ -200,7 +202,7 @@ export async function acquireBiometryToken(apiInstance, userId, botId) {
   });
   const token = resp?.data?.data?.token || resp?.data?.token || "";
   if (token) {
-    saveStoredBiometryToken(token, userId, botId);
+    await saveStoredBiometryToken(token, userId, botId);
   }
   return token;
 }
@@ -302,7 +304,7 @@ export async function deleteDigitalIdProfile(apiInstance, userId, botId) {
   try {
     await requestExtApi("DELETE", "/v3/digital-id/delete-profile", { apiInstance });
   } finally {
-    saveStoredBiometryToken(null, userId, botId);
+    await saveStoredBiometryToken(null, userId, botId);
     resetDigitalIdAuth();
   }
 }
