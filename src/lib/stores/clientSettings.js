@@ -27,6 +27,9 @@ const DEFAULTS = {
   saveOthersDeletedMessages: true,
   hideMyDeletedMessages: true,
   autoDownloadEncryptedMedia: true,
+  callSoundEnabled: true,
+  callVibrationEnabled: true,
+  desktopPreviewEnabled: true,
 };
 
 export const clientSettings = writable({ ...DEFAULTS });

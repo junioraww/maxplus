@@ -14,6 +14,7 @@
     getAccounts,
     getAccount,
     getAccountMeta,
+    setAccountMeta,
     getCurrentAccount,
     setCurrentAccount,
     addAccount,
@@ -206,14 +207,28 @@
       return alert("Неверный файл — это не конфиг аккаунта!");
     }
 
-    if (json.version === 1) {
+    if (json.version === 1 || json.version === 2) {
       const token = json.meta?.token || json.token;
       const device = json.meta?.device || json.meta || null;
       if (!token) {
         return alert("В файле отсутствует токен авторизации!");
       }
       const response = await addAccount(token, device);
+      if (json.meta?.proxy !== undefined) {
+        await setAccountMeta(response.id, "proxy", json.meta.proxy).catch(() => {});
+      }
+      if (typeof json.meta?.notify_when_inactive === "boolean") {
+        await setAccountMeta(response.id, "notify_when_inactive", json.meta.notify_when_inactive).catch(() => {});
+      }
       await setCurrentAccount(response.id);
+      if (json.accountSettings && typeof json.accountSettings === "object") {
+        if (json.accountSettings.client_settings && typeof json.accountSettings.client_settings === "object") {
+          await invoke("common_store_save", { store: "client_settings", data: json.accountSettings.client_settings }).catch(() => {});
+        }
+        if (json.accountSettings.digital_id_biometry && typeof json.accountSettings.digital_id_biometry === "object") {
+          await invoke("common_store_save", { store: "digital_id_biometry", data: json.accountSettings.digital_id_biometry }).catch(() => {});
+        }
+      }
       currentUser.set(undefined);
       goto("/");
     } else {
@@ -290,13 +305,30 @@
       console.error(e);
     }
 
+    let accountSettings = null;
+    try {
+      const cur = await getCurrentAccount().catch(() => null);
+      if (cur?.id === account.id) {
+        const [cs, bio] = await Promise.all([
+          invoke("common_store_load", { store: "client_settings" }).catch(() => null),
+          invoke("common_store_load", { store: "digital_id_biometry" }).catch(() => null),
+        ]);
+        if (cs || bio) {
+          accountSettings = {};
+          if (cs && typeof cs === "object") accountSettings.client_settings = cs;
+          if (bio && typeof bio === "object") accountSettings.digital_id_biometry = bio;
+        }
+      }
+    } catch {}
+
     const dataToSave = {
-      version: 1,
+      version: 2,
       type: "account",
       meta: meta || account.meta || {
         token: account.token,
         device: account.device || null
-      }
+      },
+      ...(accountSettings ? { accountSettings } : {}),
     };
 
     const fileName = `${account.contact?.names?.[0]?.firstName || account.meta?.firstName || account.id || "account"}.json`;

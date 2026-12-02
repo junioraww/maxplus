@@ -16,12 +16,19 @@ const GLOBAL_SETTINGS_KEYS: &[&str] = &[
     "maxplus_custom_uplink",
     "call_recorder",
     "webapp_filter_rules",
+    "ui_state",
 ];
 
 const ACCOUNT_SETTINGS_KEYS: &[&str] = &[
     "client_settings",
     "recent_stickers",
     "reaction_emojis",
+    "digital_id_device",
+    "digital_id_biometry",
+    "stego_transports",
+    "known_app_ids",
+    "complaints",
+    "chat_scroll",
 ];
 
 pub fn global_settings_path(root: &Path) -> PathBuf {

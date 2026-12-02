@@ -22,6 +22,7 @@ import { getMessagePreview } from "$lib/utils/text";
 import { batchDecrypt } from "$lib/crypto/messages";
 import Session from "$lib/stores/session";
 import { lockScreenState } from "$lib/stores/lockScreen";
+import { clientSettings, reloadClientSettings, updateClientSetting } from "$lib/stores/clientSettings";
 
 export const MESSAGES_CHANNEL_ID = 'MESSAGES_CHANNEL_ID';
 
@@ -49,15 +50,6 @@ export async function clearChatNotification(chatId, accountId = null) {
   }
 }
 
-const NOTIFICATIONS_KEY = 'client_notifications_enabled';
-const PREVIEW_KEY = 'client_preview_enabled';
-const DESKTOP_PREVIEW_KEY = 'client_desktop_preview_enabled';
-const SOUND_KEY = 'client_sound_enabled';
-const CALLS_KEY = 'client_calls_enabled';
-const CALL_SOUND_KEY = 'client_call_sound_enabled';
-const CALL_VIBRATION_KEY = 'client_call_vibration_enabled';
-const NEW_CONTACTS_KEY = 'client_new_contacts_enabled';
-
 let _activeAccountId = null;
 let currentOs = null;
 
@@ -72,50 +64,25 @@ function getOs() {
   return currentOs;
 }
 
-function getPreviewKey() {
-  return getOs() === 'android' ? PREVIEW_KEY : DESKTOP_PREVIEW_KEY;
-}
-
-function storageKey(key, accountId) {
-  const id = accountId ?? _activeAccountId;
-  return id ? `maxplus_${id}_${key}` : `maxplus_${key}`;
-}
-
-function lsGet(key, accountId) {
-  if (typeof localStorage === 'undefined') return null;
-  return localStorage.getItem(storageKey(key, accountId));
-}
-
-function lsSet(key, value, accountId) {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(storageKey(key, accountId), value);
-}
-
-const initialEnabled = lsGet(NOTIFICATIONS_KEY) !== 'false';
-const initialPreview = lsGet(getPreviewKey()) !== 'false';
-const initialSound = lsGet(SOUND_KEY) !== 'false';
-const initialCalls = lsGet(CALLS_KEY) !== 'false';
-const initialCallSound = lsGet(CALL_SOUND_KEY) !== 'false';
-const initialCallVibration = lsGet(CALL_VIBRATION_KEY) !== 'false';
-const initialNewContacts = lsGet(NEW_CONTACTS_KEY) === 'true';
-
-export const clientNotificationsEnabled = writable(initialEnabled);
-export const messagePreviewEnabled = writable(initialPreview);
-export const notificationSoundEnabled = writable(initialSound);
-export const callNotificationsEnabled = writable(initialCalls);
-export const callSoundEnabled = writable(initialCallSound);
-export const callVibrationEnabled = writable(initialCallVibration);
-export const newContactsNotificationsEnabled = writable(initialNewContacts);
+export const clientNotificationsEnabled = writable(true);
+export const messagePreviewEnabled = writable(true);
+export const notificationSoundEnabled = writable(true);
+export const callNotificationsEnabled = writable(true);
+export const callSoundEnabled = writable(true);
+export const callVibrationEnabled = writable(true);
+export const newContactsNotificationsEnabled = writable(false);
 
 export function setCallSoundEnabled(enabled) {
-  callSoundEnabled.set(enabled);
-  lsSet(CALL_SOUND_KEY, enabled ? 'true' : 'false', _activeAccountId);
+  const val = Boolean(enabled);
+  callSoundEnabled.set(val);
+  updateClientSetting("callSoundEnabled", val);
   syncNativeCallSettings();
 }
 
 export function setCallVibrationEnabled(enabled) {
-  callVibrationEnabled.set(enabled);
-  lsSet(CALL_VIBRATION_KEY, enabled ? 'true' : 'false', _activeAccountId);
+  const val = Boolean(enabled);
+  callVibrationEnabled.set(val);
+  updateClientSetting("callVibrationEnabled", val);
   syncNativeCallSettings();
 }
 
@@ -137,8 +104,7 @@ export function isClientNotificationsEnabled() {
 }
 
 export function setClientNotificationsEnabled(enabled) {
-  clientNotificationsEnabled.set(enabled);
-  lsSet(NOTIFICATIONS_KEY, enabled ? 'true' : 'false');
+  clientNotificationsEnabled.set(Boolean(enabled));
 }
 
 export function toggleClientNotifications() {
@@ -154,7 +120,6 @@ export function applyUserConfig(userConfig, accountId) {
   if (userConfig.CHATS_PUSH_NOTIFICATION !== undefined) {
     const on = userConfig.CHATS_PUSH_NOTIFICATION === 'ON';
     clientNotificationsEnabled.set(on);
-    lsSet(NOTIFICATIONS_KEY, on ? 'true' : 'false', accountId);
   }
   if (userConfig.PUSH_DETAILS !== undefined) {
     if (!currentOs) currentOs = type();
@@ -168,23 +133,20 @@ export function applyUserConfig(userConfig, accountId) {
         userConfig.PUSH_DETAILS !== "OFF" &&
         userConfig.PUSH_DETAILS !== "false";
       messagePreviewEnabled.set(preview);
-      lsSet(PREVIEW_KEY, preview ? 'true' : 'false', accountId);
     }
   }
   if (userConfig.PUSH_SOUND !== undefined || userConfig.CHATS_PUSH_SOUND !== undefined) {
     const snd = Boolean(userConfig.PUSH_SOUND || userConfig.CHATS_PUSH_SOUND);
     notificationSoundEnabled.set(snd);
-    lsSet(SOUND_KEY, snd ? 'true' : 'false', accountId);
   }
   if (userConfig.M_CALL_PUSH_NOTIFICATION !== undefined) {
     const calls = userConfig.M_CALL_PUSH_NOTIFICATION === 'ON';
     callNotificationsEnabled.set(calls);
-    lsSet(CALLS_KEY, calls ? 'true' : 'false', accountId);
+    syncNativeCallSettings();
   }
   if (userConfig.PUSH_NEW_CONTACTS !== undefined) {
     const nc = Boolean(userConfig.PUSH_NEW_CONTACTS);
     newContactsNotificationsEnabled.set(nc);
-    lsSet(NEW_CONTACTS_KEY, nc ? 'true' : 'false', accountId);
   }
 }
 
@@ -198,15 +160,25 @@ async function ensureActiveAccountId() {
   return _activeAccountId;
 }
 
-export function loadAccountNotificationSettings(accountId) {
+export async function loadAccountNotificationSettings(accountId) {
   _activeAccountId = accountId;
-  clientNotificationsEnabled.set(lsGet(NOTIFICATIONS_KEY, accountId) !== 'false');
-  messagePreviewEnabled.set(lsGet(getPreviewKey(), accountId) !== 'false');
-  notificationSoundEnabled.set(lsGet(SOUND_KEY, accountId) !== 'false');
-  callNotificationsEnabled.set(lsGet(CALLS_KEY, accountId) !== 'false');
-  callSoundEnabled.set(lsGet(CALL_SOUND_KEY, accountId) !== 'false');
-  callVibrationEnabled.set(lsGet(CALL_VIBRATION_KEY, accountId) !== 'false');
-  newContactsNotificationsEnabled.set(lsGet(NEW_CONTACTS_KEY, accountId) === 'true');
+  try {
+    await reloadClientSettings();
+    const cs = get(clientSettings);
+    callSoundEnabled.set(cs.callSoundEnabled !== false);
+    callVibrationEnabled.set(cs.callVibrationEnabled !== false);
+    if (getOs() !== 'android') {
+      messagePreviewEnabled.set(cs.desktopPreviewEnabled !== false);
+    }
+  } catch {}
+  if (accountId) {
+    try {
+      const cfg = await invoke('get_user_settings', { accountId: Number(accountId) });
+      if (cfg && typeof cfg === 'object') {
+        applyUserConfig(cfg, accountId);
+      }
+    } catch {}
+  }
   syncNativeCallSettings();
 }
 
@@ -224,12 +196,15 @@ export async function setAllNotificationsServer(enabled) {
 
 export async function setMessagePreviewServer(enabled) {
   await ensureActiveAccountId();
-  messagePreviewEnabled.set(enabled);
-  lsSet(getPreviewKey(), enabled ? 'true' : 'false');
-  if (getOs() !== 'android') return;
+  const val = Boolean(enabled);
+  messagePreviewEnabled.set(val);
+  if (getOs() !== 'android') {
+    updateClientSetting("desktopPreviewEnabled", val);
+    return;
+  }
   try {
     await get(API).updateUserSettings({
-      PUSH_DETAILS: enabled,
+      PUSH_DETAILS: val,
     });
   } catch (e) {
     console.error(e);
@@ -238,8 +213,7 @@ export async function setMessagePreviewServer(enabled) {
 
 export async function setNotificationSoundServer(enabled) {
   await ensureActiveAccountId();
-  notificationSoundEnabled.set(enabled);
-  lsSet(SOUND_KEY, enabled ? 'true' : 'false');
+  notificationSoundEnabled.set(Boolean(enabled));
   const sound = enabled ? 'oki.aiff' : '';
   try {
     await get(API).updateUserSettings({
@@ -253,8 +227,8 @@ export async function setNotificationSoundServer(enabled) {
 
 export async function setCallNotificationsServer(enabled) {
   await ensureActiveAccountId();
-  callNotificationsEnabled.set(enabled);
-  lsSet(CALLS_KEY, enabled ? 'true' : 'false');
+  callNotificationsEnabled.set(Boolean(enabled));
+  syncNativeCallSettings();
   try {
     await get(API).updateUserSettings({
       M_CALL_PUSH_NOTIFICATION: enabled ? 'ON' : 'OFF',
@@ -266,8 +240,7 @@ export async function setCallNotificationsServer(enabled) {
 
 export async function setNewContactsServer(enabled) {
   await ensureActiveAccountId();
-  newContactsNotificationsEnabled.set(enabled);
-  lsSet(NEW_CONTACTS_KEY, enabled ? 'true' : 'false');
+  newContactsNotificationsEnabled.set(Boolean(enabled));
   try {
     await get(API).updateUserSettings({
       PUSH_NEW_CONTACTS: enabled,

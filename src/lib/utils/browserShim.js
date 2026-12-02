@@ -5,35 +5,12 @@ if (typeof window === "undefined") {
 
 const memoryStore = new Map();
 
-if (typeof globalScope.localStorage === "undefined") {
-  globalScope.localStorage = {
-    getItem: (key) => memoryStore.get(key) ?? null,
-    setItem: (key, val) => memoryStore.set(key, String(val)),
-    removeItem: (key) => memoryStore.delete(key),
-    clear: () => memoryStore.clear(),
-  };
-}
-
 function getStoreItem(key, fallback = null) {
-  try {
-    if (typeof localStorage !== "undefined") {
-      const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
-    }
-    return memoryStore.has(key) ? memoryStore.get(key) : fallback;
-  } catch {
-    return fallback;
-  }
+  return memoryStore.has(key) ? memoryStore.get(key) : fallback;
 }
 
 function setStoreItem(key, value) {
-  try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(key, JSON.stringify(value));
-    } else {
-      memoryStore.set(key, value);
-    }
-  } catch {}
+  memoryStore.set(key, value);
 }
 
 const DEFAULT_ACCOUNT = {

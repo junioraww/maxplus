@@ -1,30 +1,33 @@
-import { writable } from "svelte/store";
+import { writable, get } from "svelte/store";
+import { browser } from "$app/environment";
+import { invoke } from "@tauri-apps/api/core";
 
-const STORAGE_KEY = "chat_scroll_positions";
+const STORE_NAME = "chat_scroll";
 
-function loadPositions() {
-  if (typeof localStorage === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
+export const chatScrollStore = writable({});
+
+let loaded = false;
+if (browser) {
+  invoke("common_store_load", { store: STORE_NAME })
+    .then((res) => {
+      loaded = true;
+      if (res && typeof res === "object" && !Array.isArray(res)) {
+        chatScrollStore.update((cur) => ({ ...res, ...cur }));
+      }
+    })
+    .catch(() => {
+      loaded = true;
+    });
 }
 
 function persistPositions(data) {
-  if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {
-  }
+  if (!browser) return;
+  invoke("common_store_save", { store: STORE_NAME, data }).catch(() => {});
 }
-
-export const chatScrollStore = writable(loadPositions());
 
 export function getChatScroll(chatId) {
   if (chatId === undefined || chatId === null) return null;
-  const all = loadPositions();
+  const all = get(chatScrollStore);
   return all[String(chatId)] || null;
 }
 
@@ -33,7 +36,8 @@ export function saveChatScroll(chatId, info) {
   const stringId = String(chatId);
   chatScrollStore.update((all) => {
     const next = { ...all, [stringId]: info };
-    persistPositions(next);
+    if (loaded) persistPositions(next);
+    else persistPositions(next);
     return next;
   });
 }

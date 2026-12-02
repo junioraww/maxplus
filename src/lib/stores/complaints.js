@@ -1,7 +1,9 @@
 import { writable, get } from "svelte/store";
+import { browser } from "$app/environment";
+import { invoke } from "@tauri-apps/api/core";
 import API from "$lib/stores/api";
 
-const STORAGE_KEY = "maxplus_complaint_reasons";
+const STORE_NAME = "complaints";
 
 const FALLBACK_REASONS = [
   { id: 1, title: "Спам" },
@@ -12,22 +14,24 @@ const FALLBACK_REASONS = [
   { id: 6, title: "Другое" },
 ];
 
-function readCache() {
+export const complaintReasons = writable(FALLBACK_REASONS);
+
+let cacheLoaded = false;
+async function ensureCacheLoaded() {
+  if (cacheLoaded || !browser) return;
+  cacheLoaded = true;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    const saved = await invoke("common_store_load", { store: STORE_NAME });
+    if (Array.isArray(saved) && saved.length > 0) {
+      complaintReasons.set(saved);
     }
   } catch {}
-  return FALLBACK_REASONS;
 }
-
-export const complaintReasons = writable(readCache());
 
 let preloading = null;
 
 export async function preloadComplaintReasons() {
+  await ensureCacheLoaded();
   if (preloading) return preloading;
   preloading = (async () => {
     try {
@@ -59,9 +63,9 @@ export async function preloadComplaintReasons() {
           }
         }
         complaintReasons.set(unique);
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(unique));
-        } catch {}
+        if (browser) {
+          invoke("common_store_save", { store: STORE_NAME, data: unique }).catch(() => {});
+        }
       }
     } catch (e) {
       console.warn("Failed to preload complaint reasons:", e);
