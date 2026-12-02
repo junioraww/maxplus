@@ -28,6 +28,7 @@ class MaxBackgroundService : Service() {
         const val CHANNEL_ID = "me.junioraww.max.DAEMON_CHANNEL"
         const val ACTION_STOP_DAEMON = "me.junioraww.max.ACTION_STOP_DAEMON"
         const val ACTION_INCREMENT_COUNT = "me.junioraww.max.ACTION_INCREMENT_COUNT"
+        const val ACTION_STOP_CALL_ALERTS = "me.junioraww.max.ACTION_STOP_CALL_ALERTS"
         private const val PREFS = "me_junioraww_max_daemon"
         private const val KEY_ENABLED = "daemon_enabled"
         private const val KEY_DELIVERED_COUNT = "delivered_count"
@@ -197,6 +198,17 @@ class MaxBackgroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d("MaxPlusBG", "onStartCommand: action=${intent?.action}")
+        if (intent?.action == ACTION_STOP_CALL_ALERTS) {
+            CallNotificationManager.cancelCallNotification(this)
+            if (!isEnabled(this)) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            startForegroundServiceNotification()
+            return START_STICKY
+        }
+
         if (!isEnabled(this)) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -222,6 +234,7 @@ class MaxBackgroundService : Service() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        CallNotificationManager.cancelCallNotification(this)
         unregisterNetworkCallback()
         try {
             stopDaemonNative()

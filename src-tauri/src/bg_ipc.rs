@@ -269,6 +269,28 @@ mod imp {
                 mgr.active_client().set_telemetry_chats(chats).await;
                 Ok(json!("Set"))
             }
+            "set_chat_mute" => {
+                let chat_id = args.get("chat_id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let dont_disturb_until = args.get("dont_disturb_until").and_then(|v| v.as_i64()).unwrap_or(0);
+                let r = mgr
+                    .active_client()
+                    .set_chat_mute(chat_id, dont_disturb_until)
+                    .await
+                    .map_err(|e| e.to_json())?;
+                Ok(r.payload)
+            }
+            "update_user_settings" => {
+                let settings: HashMap<String, Value> = serde_json::from_value(
+                    args.get("settings").cloned().unwrap_or(json!({})),
+                )
+                .map_err(|e| json!({ "error": format!("Invalid settings: {e}") }))?;
+                let r = mgr
+                    .active_client()
+                    .update_user_settings(settings)
+                    .await
+                    .map_err(|e| e.to_json())?;
+                Ok(r.payload)
+            }
             "set_token" => {
                 let token = args.get("token").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 mgr.active_client().set_token(token).await;
