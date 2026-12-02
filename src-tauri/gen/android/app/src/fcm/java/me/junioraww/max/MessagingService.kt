@@ -25,7 +25,7 @@ class MessagingService : FirebaseMessagingService() {
             return
         }
 
-        if (AppState.isAppInForeground || MaxBackgroundService.isDaemonConnected) {
+        if (AppState.isAppInForeground || MaxBackgroundService.isServiceRunning) {
             return
         }
 

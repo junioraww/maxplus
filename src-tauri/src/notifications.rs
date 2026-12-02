@@ -237,6 +237,7 @@ pub async fn ensure_avatar_cached(
     url: &str,
     cache_dir: &std::path::Path,
     key: Option<[u8; 32]>,
+    http_client: &reqwest::Client,
 ) -> Option<String> {
     let storage = crate::stores::Storage::new(key);
     let index_path = cache_dir.join("index");
@@ -261,7 +262,7 @@ pub async fn ensure_avatar_cached(
         return Some(file_path.to_string_lossy().to_string());
     }
 
-    if let Ok(resp) = rumax::shared_http_client().get(url).send().await {
+    if let Ok(resp) = http_client.get(url).send().await {
         if resp.status().is_success() {
             if let Ok(bytes) = resp.bytes().await {
                 let to_write = if let Some(ref k) = key {
@@ -371,11 +372,12 @@ pub async fn resolve_push_notification_meta(
     }
 
     if cache_plain_avatar {
+        let http_client = client.http_client().await;
         if let Some(ref url) = sender_avatar_url {
-            let _ = ensure_avatar_cached(url, &cache_dir, key).await;
+            let _ = ensure_avatar_cached(url, &cache_dir, key, &http_client).await;
         }
         if let Some(ref url) = chat_avatar_url {
-            let _ = ensure_avatar_cached(url, &cache_dir, key).await;
+            let _ = ensure_avatar_cached(url, &cache_dir, key, &http_client).await;
         }
     }
 
@@ -387,7 +389,8 @@ pub async fn resolve_push_notification_meta(
 
     let avatar_path = if !cache_plain_avatar && can_persist && key.is_none() {
         if let Some(ref url) = chosen_url {
-            ensure_avatar_cached(url, &cache_dir, None).await
+            let http_client = client.http_client().await;
+            ensure_avatar_cached(url, &cache_dir, None, &http_client).await
         } else {
             None
         }
@@ -473,6 +476,7 @@ pub fn resolve_contact_info_internal(
         if let Some((local_id, server_user_id, token, identity)) = creds {
             let data_dir_clone = data_dir.clone();
             let contact_path_clone = contact_path.clone();
+            let client_proxy = crate::proxy_manager::resolve_account_client_proxy_at(&root, local_id);
             let fetched = std::thread::spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -495,6 +499,7 @@ pub fn resolve_contact_info_internal(
                             shared_opt.as_ref().unwrap()
                         } else {
                             temp_client = rumax::MaxClient::new();
+                            temp_client.set_proxy(client_proxy).await;
                             temp_client.set_user_id(server_user_id).await;
                             temp_client.set_token(token).await;
                             if temp_client.connect(identity, true).await.is_err() {
@@ -573,21 +578,14 @@ pub fn resolve_contact_info_internal(
             } else {
                 let url_clone = url.clone();
                 let target_file = cached_file.clone();
+                let account_proxy = crate::proxy_manager::resolve_effective_proxy_at(&root, Some(local_id));
                 let downloaded = std::thread::spawn(move || {
                     rumax::ensure_tls_provider();
-                    let mut builder = reqwest::blocking::Client::builder()
+                    let builder = reqwest::blocking::Client::builder()
                         .timeout(Duration::from_secs(4));
-                    if let Some(proxy_cfg) = rumax::get_global_proxy_config() {
-                        if let Some(url_str) = proxy_cfg.to_connection_uri() {
-                            if let Ok(mut proxy) = reqwest::Proxy::all(&url_str) {
-                                if let Some(np) = proxy_cfg.no_proxy() {
-                                    proxy = proxy.no_proxy(Some(np));
-                                }
-                                builder = builder.proxy(proxy);
-                            }
-                        }
-                    }
-                    let client = builder.build().ok()?;
+                    let client = crate::proxy_manager::apply_blocking_proxy(builder, account_proxy.as_ref())
+                        .build()
+                        .ok()?;
                     let resp = client.get(&url_clone).send().ok()?;
                     if resp.status().is_success() {
                         let bytes = resp.bytes().ok()?;

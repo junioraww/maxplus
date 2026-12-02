@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use crate::state::CryptoSession;
 use crate::AppState;
 use serde_json::{json, Value};
@@ -277,6 +277,8 @@ pub fn current_set(app: AppHandle, id: Option<u64>) -> Result<(), String> {
 
     store["current"] = id.map(Value::from).unwrap_or(Value::Null);
     save_accounts(&app, &store)?;
+    crate::proxy_manager::refresh_active_http_proxy_for_app(&app, id);
+    let _ = app.emit("account:switched", json!({ "accountId": id }));
     crate::daemon::trigger_daemon_reconnect();
     Ok(())
 }
@@ -651,11 +653,29 @@ pub fn get_database_files_count(
 
 pub fn resolve_app_root(app_dir: &str) -> std::path::PathBuf {
     let base = std::path::PathBuf::from(app_dir);
+    let mut markers = vec![base.join(".maxplus_root"), base.join("files").join(".maxplus_root")];
+    if let Some(parent) = base.parent() {
+        markers.push(parent.join(".maxplus_root"));
+    }
+    for marker in markers {
+        if let Ok(raw) = std::fs::read_to_string(&marker) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return std::path::PathBuf::from(trimmed);
+            }
+        }
+    }
     if base.join("accounts").exists() {
         return base;
     }
+    if base.join("me.junioraww.max").join("accounts").exists() {
+        return base.join("me.junioraww.max");
+    }
     if base.join("files").join("accounts").exists() {
         return base.join("files");
+    }
+    if base.join("files").join("me.junioraww.max").join("accounts").exists() {
+        return base.join("files").join("me.junioraww.max");
     }
     if let Some(parent) = base.parent() {
         if parent.join("accounts").exists() {
@@ -664,9 +684,9 @@ pub fn resolve_app_root(app_dir: &str) -> std::path::PathBuf {
         if parent.join("files").join("accounts").exists() {
             return parent.join("files");
         }
-    }
-    if base.join("files").exists() {
-        return base.join("files");
+        if parent.join("files").join("me.junioraww.max").join("accounts").exists() {
+            return parent.join("files").join("me.junioraww.max");
+        }
     }
     base
 }

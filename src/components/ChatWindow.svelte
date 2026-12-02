@@ -105,7 +105,7 @@
   import ConfirmModal from "$components/main/ConfirmModal.svelte";
   import ComplaintModal from "$components/ChatWindow/ComplaintModal.svelte";
   import { copyMessageText, forwardMessages } from "$components/ChatWindow/actions";
-  import { hideMyDeletedMessages, saveOthersDeletedMessages } from "$lib/stores/deletionSettings";
+  import { hideMyDeletedMessages, saveOthersDeletedMessages } from "$lib/stores/clientSettings";
 
   import ChatHeader from "$components/ChatWindow/ChatHeader.svelte";
   import ScrollDownButton from "$components/ChatWindow/ScrollDownButton.svelte";

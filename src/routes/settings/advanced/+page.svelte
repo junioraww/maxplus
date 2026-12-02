@@ -4,20 +4,18 @@
   import SettingsPageWrapper from "$components/settings/SettingsPageWrapper.svelte";
   import SettingsSection from "$components/settings/SettingsSection.svelte";
   import SettingsRow from "$components/settings/SettingsRow.svelte";
-  import { autoDownloadEncryptedMedia } from "$lib/stores/e2eSettings";
-  import {
-    saveOthersDeletedMessages,
-    hideMyDeletedMessages,
-  } from "$lib/stores/deletionSettings";
-  import { disableMaxPlusAvatars } from "$lib/stores/avatarSettings";
   import { set as sessionSet, openDevSettings, openSettingsPage } from "$lib/stores/session";
   import { proxyConfig, loadProxyConfig } from "$lib/stores/proxySettings";
-  import { callRecordSettings } from "$lib/services/callRecorder";
+  import { callRecordSettings, initCallRecorderSettings } from "$lib/services/callRecorder";
   import { getCurrentAccount, setAccountMeta } from "$lib/stores/accounts";
   import {
     clientSettings,
     initClientSettings,
     setAndroidBackgroundNotifications,
+    autoDownloadEncryptedMedia,
+    saveOthersDeletedMessages,
+    hideMyDeletedMessages,
+    disableMaxPlusAvatars,
   } from "$lib/stores/clientSettings";
   import { platform } from "@tauri-apps/plugin-os";
   import API from "$lib/stores/api";
@@ -35,12 +33,14 @@
   let hideLockedNotifications = true;
   let isEncryptedAccount = false;
 
-  $: proxySummary =
-    $proxyConfig?.proxy_type && $proxyConfig.proxy_type !== "none" && $proxyConfig.host?.trim()
-      ? $proxyConfig.proxy_type === "socks5"
-        ? "SOCKS5"
-        : "HTTP"
-      : "Отключен";
+  $: proxySummary = (() => {
+    const eff = $proxyConfig?.effective;
+    if (eff?.active) {
+      const label = eff.proxy_type === "socks5" ? "SOCKS5" : "HTTP";
+      return $proxyConfig.mode === "inherit" ? `Общий (${label})` : label;
+    }
+    return $proxyConfig?.mode === "direct" ? "Прямой" : "Отключен";
+  })();
 
   onMount(async () => {
     try {
@@ -50,6 +50,10 @@
     }
     initClientSettings();
     loadProxyConfig();
+    await initCallRecorderSettings();
+    alwaysRecord = callRecordSettings.always;
+    saveVideoCall = callRecordSettings.saveVideo;
+    alwaysSaveVideo = callRecordSettings.alwaysSaveVideo;
     const acc = await getCurrentAccount().catch(() => null);
     if (acc?.id) {
       currentAccId = acc.id;

@@ -333,6 +333,10 @@ impl Paths {
         self.root.join("self")
     }
 
+    pub fn account_settings(&self) -> PathBuf {
+        self.root.join("settings")
+    }
+
     pub fn webapps(&self) -> PathBuf {
         self.root.join("webapps")
     }

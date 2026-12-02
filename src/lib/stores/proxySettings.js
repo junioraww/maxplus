@@ -23,7 +23,35 @@ export function sanitizeBypassHosts(hosts) {
   return list;
 }
 
+export function protocolToType(proto) {
+  if (proto === "socks5") return "socks5";
+  if (proto === "httpconnect" || proto === "http") return "http";
+  return "none";
+}
+
+function normalizeSummary(summary) {
+  const proxy_type = protocolToType(summary?.protocol);
+  return {
+    active: Boolean(summary?.active),
+    proxy_type,
+    host: summary?.host || "",
+    port: Number(summary?.port) || 1080,
+    bypass_hosts: sanitizeBypassHosts(summary?.bypass_hosts),
+  };
+}
+
+const defaultSummary = {
+  active: false,
+  proxy_type: "none",
+  host: "",
+  port: 1080,
+  bypass_hosts: [...DEFAULT_BYPASS_HOSTS],
+};
+
 const defaultSettings = {
+  scope: "account",
+  account_id: null,
+  mode: "inherit",
   proxy_type: "none",
   host: "",
   port: 1080,
@@ -31,6 +59,8 @@ const defaultSettings = {
   password: "",
   bypass_hosts: [...DEFAULT_BYPASS_HOSTS],
   vpn_bypass_enabled: false,
+  global_proxy: { ...defaultSummary },
+  effective: { ...defaultSummary },
 };
 
 export const proxyConfig = writable({ ...defaultSettings });
@@ -44,43 +74,70 @@ export const vpnStatus = writable({
 });
 export const vpnWarningDismissed = writable(false);
 
-export async function loadProxyConfig() {
+export async function loadProxyConfig(scope = null, accountId = null) {
   try {
     proxyLoading.set(true);
-    const settings = await invoke("fetch_proxy_config");
+    const args = {};
+    if (scope) args.scope = scope;
+    if (accountId != null) args.accountId = accountId;
+    const settings = await invoke("fetch_proxy_config", args);
     if (settings && typeof settings === "object") {
-      proxyConfig.set({
-        proxy_type: settings.proxy_type || (settings.protocol === "socks5" ? "socks5" : settings.protocol === "httpconnect" ? "http" : "none"),
+      const normalized = {
+        scope: settings.scope || (settings.account_id ? "account" : "global"),
+        account_id: settings.account_id ?? null,
+        mode: settings.mode || "inherit",
+        proxy_type: settings.proxy_type || protocolToType(settings.protocol),
         host: settings.host || "",
         port: Number(settings.port) || 1080,
         username: settings.username || "",
         password: settings.password || "",
         bypass_hosts: sanitizeBypassHosts(settings.bypass_hosts),
         vpn_bypass_enabled: Boolean(settings.vpn_bypass_enabled),
-      });
+        global_proxy: normalizeSummary(settings.global_proxy),
+        effective: normalizeSummary(settings.effective),
+      };
+      proxyConfig.set(normalized);
+      return normalized;
     }
   } catch (e) {
     console.error(e);
   } finally {
     proxyLoading.set(false);
   }
+  return get(proxyConfig);
 }
 
 export async function saveProxyConfig(newSettings) {
   try {
     proxyLoading.set(true);
+    const scope = newSettings.scope || "account";
+    const mode =
+      scope === "global"
+        ? (newSettings.proxy_type && newSettings.proxy_type !== "none" ? "custom" : "direct")
+        : (newSettings.mode || "inherit");
+
+    const effectiveType =
+      mode === "custom" ? (newSettings.proxy_type || "none") : "none";
+
     const payload = {
-      proxy_type: newSettings.proxy_type || "none",
+      scope,
+      account_id: newSettings.account_id ?? null,
+      mode,
+      proxy_type: effectiveType,
       host: (newSettings.host || "").trim(),
       port: Number(newSettings.port) || 1080,
       username: newSettings.username ? newSettings.username.trim() : null,
       password: newSettings.password ? newSettings.password : null,
       bypass_hosts: sanitizeBypassHosts(newSettings.bypass_hosts),
-      vpn_bypass_enabled: Boolean(newSettings.vpn_bypass_enabled),
+      vpn_bypass_enabled:
+        typeof newSettings.vpn_bypass_enabled === "boolean"
+          ? newSettings.vpn_bypass_enabled
+          : undefined,
     };
     await invoke("update_proxy_config", { settings: payload });
-    proxyConfig.set(payload);
-    showAlert("Настройки прокси сохранены", "Изменения успешно применены");
+    await loadProxyConfig(scope, newSettings.account_id ?? null);
+    await checkVpn();
+    showAlert("Настройки прокси сохранены", "Изменения применены, соединения переподключены");
   } catch (e) {
     showAlert("Ошибка сохранения прокси", e?.message || String(e));
     throw e;
@@ -92,6 +149,7 @@ export async function saveProxyConfig(newSettings) {
 export async function testProxy(settings) {
   try {
     const payload = {
+      mode: settings.mode || "custom",
       proxy_type: settings.proxy_type || "none",
       host: (settings.host || "").trim(),
       port: Number(settings.port) || 1080,

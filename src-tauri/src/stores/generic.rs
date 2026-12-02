@@ -1,9 +1,107 @@
 use tauri::{AppHandle, Manager};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 use super::accounts::{check_account_encryption, load_accounts};
-use super::storage::{crypto_key, Paths, Storage};
+use super::storage::{crypto_key, get_crypto_key, Paths, Storage};
+
+static SETTINGS_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+const GLOBAL_SETTINGS_KEYS: &[&str] = &[
+    "theme",
+    "language",
+    "avatar_settings",
+    "avatar_debug",
+    "maxplus_custom_uplink",
+    "call_recorder",
+    "webapp_filter_rules",
+];
+
+const ACCOUNT_SETTINGS_KEYS: &[&str] = &[
+    "client_settings",
+    "recent_stickers",
+    "reaction_emojis",
+];
+
+pub fn global_settings_path(root: &Path) -> PathBuf {
+    root.join("data").join("common").join("settings")
+}
+
+pub fn load_global_settings_root(root: &Path) -> Value {
+    let _guard = SETTINGS_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    Storage::new(None)
+        .load(global_settings_path(root))
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}))
+}
+
+pub fn update_global_settings_root<F>(root: &Path, f: F) -> Result<(), String>
+where
+    F: FnOnce(&mut serde_json::Map<String, Value>),
+{
+    let _guard = SETTINGS_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = global_settings_path(root);
+    let storage = Storage::new(None);
+    let mut obj = storage
+        .load(&path)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    f(&mut obj);
+    storage.save(&path, &Value::Object(obj))
+}
+
+pub fn load_account_settings_root(root: &Path, account: u64) -> Value {
+    let _guard = SETTINGS_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = Paths::from_root(root, account).account_settings();
+    let key = get_crypto_key(account);
+    Storage::new(key)
+        .load(path)
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}))
+}
+
+pub fn update_account_settings_root<F>(
+    root: &Path,
+    account: u64,
+    key: Option<[u8; 32]>,
+    f: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&mut serde_json::Map<String, Value>),
+{
+    let _guard = SETTINGS_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = Paths::from_root(root, account).account_settings();
+    let storage = Storage::new(key);
+    let mut obj = storage
+        .load(&path)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    f(&mut obj);
+    storage.save(&path, &Value::Object(obj))
+}
+
+fn load_legacy_common_key(root: &Path, store: &str) -> Option<Value> {
+    let common = root.join("data").join("common");
+    let storage = Storage::new(None);
+    match store {
+        "theme" | "avatar_settings" | "avatar_debug" | "maxplus_custom_uplink" => {
+            storage.load(common.join(store))
+        }
+        "language" => storage
+            .load(common.join("client_settings"))
+            .and_then(|v| v.get("language").cloned()),
+        "client_settings" => {
+            let mut val = storage.load(common.join("client_settings"))?;
+            if let Some(map) = val.as_object_mut() {
+                map.remove("androidBackgroundNotifications");
+                map.remove("language");
+            }
+            Some(val)
+        }
+        _ => None,
+    }
+}
 
 fn common_store_path(app: &AppHandle, store: &str) -> Result<PathBuf, String> {
     let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -17,12 +115,6 @@ fn common_store_path(app: &AppHandle, store: &str) -> Result<PathBuf, String> {
         "stories_cache" => Ok(app_dir.join("data").join("common").join("stories_cache")),
         "camouflage" => Ok(app_dir.join("data").join("common").join("camouflage")),
         "safe_avatar_map" => Ok(app_dir.join("data").join("common").join("safe_avatar_map")),
-        "avatar_debug" => Ok(app_dir.join("data").join("common").join("avatar_debug")),
-        "avatar_settings" => Ok(app_dir.join("data").join("common").join("avatar_settings")),
-        "maxplus_custom_uplink" => Ok(app_dir.join("data").join("common").join("maxplus_custom_uplink")),
-        "proxy_settings" => Ok(app_dir.join("data").join("common").join("proxy_settings")),
-        "theme" => Ok(app_dir.join("data").join("common").join("theme")),
-        "client_settings" => Ok(app_dir.join("data").join("common").join("client_settings")),
         "chat_drafts" => {
             let acc = load_accounts(app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
             if acc > 0 {
@@ -41,6 +133,37 @@ pub async fn common_store_load(
     store: String,
 ) -> Result<Option<Value>, String> {
     tokio::task::spawn_blocking(move || {
+        let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        if GLOBAL_SETTINGS_KEYS.contains(&store.as_str()) {
+            let root_val = load_global_settings_root(&app_dir);
+            if let Some(v) = root_val.get(&store) {
+                return Ok(Some(v.clone()));
+            }
+            return Ok(load_legacy_common_key(&app_dir, &store));
+        }
+
+        if ACCOUNT_SETTINGS_KEYS.contains(&store.as_str()) {
+            let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
+            if acc > 0 {
+                if let Ok(key) = check_account_encryption(&app, acc) {
+                    let acc_path = Paths::from_root(&app_dir, acc).account_settings();
+                    let _guard = SETTINGS_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(acc_val) = Storage::new(key).load(acc_path) {
+                        if let Some(v) = acc_val.get(&store) {
+                            return Ok(Some(v.clone()));
+                        }
+                    }
+                } else {
+                    return Ok(None);
+                }
+            }
+            let global_val = load_global_settings_root(&app_dir);
+            if let Some(v) = global_val.get(&store) {
+                return Ok(Some(v.clone()));
+            }
+            return Ok(load_legacy_common_key(&app_dir, &store));
+        }
+
         let path = common_store_path(&app, &store)?;
         let key = if store == "chat_drafts" {
             let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -61,6 +184,26 @@ pub async fn common_store_save(
     data: Value,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
+        let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        if GLOBAL_SETTINGS_KEYS.contains(&store.as_str()) {
+            return update_global_settings_root(&app_dir, |obj| {
+                obj.insert(store.clone(), data);
+            });
+        }
+
+        if ACCOUNT_SETTINGS_KEYS.contains(&store.as_str()) {
+            let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
+            if acc > 0 {
+                let key = check_account_encryption(&app, acc)?;
+                return update_account_settings_root(&app_dir, acc, key, |obj| {
+                    obj.insert(store.clone(), data);
+                });
+            }
+            return update_global_settings_root(&app_dir, |obj| {
+                obj.insert(store.clone(), data);
+            });
+        }
+
         let path = common_store_path(&app, &store)?;
         let key = if store == "chat_drafts" {
             let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);

@@ -14,7 +14,7 @@
   import { openDigitalIdApp, openSferumApp } from "$lib/stores/webapp";
   import { safeAvatarMapStore } from "$lib/services/AvatarSyncManager";
   import { getSafeAvatarMediaUrl } from "$lib/services/uplink";
-  import { disableMaxPlusAvatars } from "$lib/stores/avatarSettings";
+  import { disableMaxPlusAvatars } from "$lib/stores/clientSettings";
   import { activeThemeId } from "$lib/stores/theme";
   import { activeStoryViewer, openStoryComposer, selfStoryPreview } from "$lib/stores/stories";
   import { showAlert } from "$lib/utils/alert";

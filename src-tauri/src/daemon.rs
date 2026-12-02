@@ -57,15 +57,17 @@ pub fn is_background_notifications_enabled() -> bool {
     BACKGROUND_NOTIFICATIONS_ENABLED.load(Ordering::SeqCst)
 }
 
-fn client_settings_path(root: &std::path::Path) -> std::path::PathBuf {
-    root.join("data").join("common").join("client_settings")
-}
-
 pub fn load_background_notifications_setting(root: &std::path::Path) -> bool {
-    let path = client_settings_path(root);
-    let enabled = crate::stores::Storage::new(None)
-        .load(&path)
-        .and_then(|v| v.get("androidBackgroundNotifications").and_then(|b| b.as_bool()))
+    let from_global = crate::stores::generic::load_global_settings_root(root)
+        .get("androidBackgroundNotifications")
+        .and_then(|b| b.as_bool());
+    let enabled = from_global
+        .or_else(|| {
+            let legacy_path = root.join("data").join("common").join("client_settings");
+            crate::stores::Storage::new(None)
+                .load(&legacy_path)
+                .and_then(|v| v.get("androidBackgroundNotifications").and_then(|b| b.as_bool()))
+        })
         .unwrap_or(true);
     BACKGROUND_NOTIFICATIONS_ENABLED.store(enabled, Ordering::SeqCst);
     enabled
@@ -73,18 +75,12 @@ pub fn load_background_notifications_setting(root: &std::path::Path) -> bool {
 
 pub fn save_background_notifications_setting(root: &std::path::Path, enabled: bool) {
     BACKGROUND_NOTIFICATIONS_ENABLED.store(enabled, Ordering::SeqCst);
-    let path = client_settings_path(root);
-    let storage = crate::stores::Storage::new(None);
-    let mut data = storage.load(&path).unwrap_or_else(|| serde_json::json!({}));
-    if let Some(obj) = data.as_object_mut() {
+    let _ = crate::stores::generic::update_global_settings_root(root, |obj| {
         obj.insert(
             "androidBackgroundNotifications".to_string(),
             serde_json::json!(enabled),
         );
-    } else {
-        data = serde_json::json!({ "androidBackgroundNotifications": enabled });
-    }
-    let _ = storage.save(&path, &data);
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -151,7 +147,7 @@ pub fn jni_is_background_daemon_enabled() -> Option<bool> {
 }
 
 #[cfg(target_os = "android")]
-fn jni_set_background_daemon_enabled(enabled: bool) {
+pub(crate) fn jni_set_background_daemon_enabled(enabled: bool) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
             let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
@@ -874,7 +870,7 @@ pub fn start_daemon(app_dir: String, account_id: i64) {
         let reconnect_notify = get_reconnect_notify();
         let mgr = crate::session::manager();
         mgr.set_app_dir(app_dir.clone());
-        let root = crate::stores::resolve_app_root(&app_dir);
+        let mut root = crate::stores::resolve_app_root(&app_dir);
         crate::proxy_manager::load_initial_settings_at(&root);
 
         #[cfg(target_os = "android")]
@@ -888,6 +884,18 @@ pub fn start_daemon(app_dir: String, account_id: i64) {
         crate::notifications::android_log(4, "MaxPlusBG", "settings loaded, entering while loop");
 
         while DAEMON_RUNNING.load(Ordering::SeqCst) {
+            let latest_root = crate::stores::resolve_app_root(&app_dir);
+            if latest_root != root {
+                root = latest_root;
+                crate::proxy_manager::load_initial_settings_at(&root);
+                #[cfg(target_os = "android")]
+                {
+                    let ipc_root = root.clone();
+                    tokio::spawn(async move {
+                        crate::bg_ipc::start_ipc_server(ipc_root).await;
+                    });
+                }
+            }
             let suppress = mgr.is_suppress_reconnect().await;
             let invalid = mgr.is_token_invalid().await;
             if suppress || invalid {
@@ -930,7 +938,11 @@ pub fn start_daemon(app_dir: String, account_id: i64) {
                         &format!("ensure_session_for_account failed: {}", err),
                     );
                     let err_msg = err.get("error").and_then(|v| v.as_str()).unwrap_or("");
-                    let wait_secs = if err_msg.contains("locked") || mgr.is_token_invalid().await {
+                    let wait_secs = if err_msg.contains("locked")
+                        || err_msg.contains("No accounts")
+                        || err_msg.contains("No active account")
+                        || mgr.is_token_invalid().await
+                    {
                         30
                     } else {
                         5

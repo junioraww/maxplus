@@ -16,38 +16,24 @@ export const AUTO_LOCK_OPTIONS = [
   { value: 600, label: "10 минут" },
 ];
 
-const STORAGE_KEY = "maxplus_autolock_timer";
-
-function getInitialValue() {
-  if (typeof window === "undefined") return -1;
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved !== null) {
-    const parsed = parseInt(saved, 10);
-    if (!isNaN(parsed)) return parsed;
-  }
-  return -1;
-}
-
-export const autoLockTimer = writable(getInitialValue());
+export const autoLockTimer = writable(-1);
 
 export async function setAutoLockTimer(seconds, accountId) {
   autoLockTimer.set(seconds);
-  if (typeof window !== "undefined") {
-    localStorage.setItem(STORAGE_KEY, String(seconds));
-  }
   if (accountId) {
     await setAccountMeta(accountId, "auto_lock_timer", seconds).catch(() => {});
   }
 }
 
 export async function loadAccountAutoLockTimer(account) {
-  if (!account) return;
+  if (!account) {
+    autoLockTimer.set(-1);
+    return;
+  }
   if (account.meta?.auto_lock_timer !== undefined) {
-    const val = Number(account.meta.auto_lock_timer);
-    autoLockTimer.set(val);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY, String(val));
-    }
+    autoLockTimer.set(Number(account.meta.auto_lock_timer));
+  } else {
+    autoLockTimer.set(-1);
   }
 }
 

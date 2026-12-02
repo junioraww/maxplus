@@ -1265,7 +1265,8 @@ pub async fn cache_encrypted_media(
     }
 
     let encrypted_bytes = if src.starts_with("http://") || src.starts_with("https://") {
-        let client = rumax::shared_http_client();
+        let root = app.path().app_data_dir().ok();
+        let client = crate::proxy_manager::http_client_for_account_at(root.as_deref(), Some(account));
         let resp = client.get(&src)
             .send()
             .await

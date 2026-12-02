@@ -4,7 +4,7 @@ use crate::stores::{
     save_chats_at, save_contact_at, save_sync_state_at, save_user_settings_at, update_messages_at,
     Paths, Storage,
 };
-use rumax::{Error, MaxClient, ProxyConfig, SyncState};
+use rumax::{Error, MaxClient, SyncState};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -346,13 +346,74 @@ impl SessionManager {
         c
     }
 
-    pub async fn set_proxy_all(&self, proxy: Option<ProxyConfig>) {
-        if let Some(pre) = self.pre_auth_client.read().ok().and_then(|g| g.clone()) {
-            pre.set_proxy(proxy.clone()).await;
+    pub async fn reload_proxy_and_reconnect(
+        &self,
+        root: &PathBuf,
+        target_account_id: Option<u64>,
+        force_all: bool,
+    ) {
+        crate::proxy_manager::load_initial_settings_at(root);
+
+        if target_account_id.is_none() || force_all {
+            if let Some(pre) = self.pre_auth_client.read().ok().and_then(|g| g.clone()) {
+                pre.set_proxy(None).await;
+                if pre.is_connected().await && !pre.is_synced().await {
+                    pre.disconnect().await;
+                }
+            }
         }
-        for (_, client) in self.all_clients() {
-            client.set_proxy(proxy.clone()).await;
+
+        let affected_ids: Vec<u64> = self
+            .all_clients()
+            .into_iter()
+            .filter_map(|(lid, _)| {
+                if force_all {
+                    Some(lid)
+                } else if let Some(target) = target_account_id {
+                    (lid == target).then_some(lid)
+                } else {
+                    let acc_proxy = crate::proxy_manager::load_account_proxy_settings_at(root, lid);
+                    (acc_proxy.mode == crate::proxy_manager::AccountProxyMode::Inherit)
+                        .then_some(lid)
+                }
+            })
+            .collect();
+
+        for lid in &affected_ids {
+            let lock = self.account_lock(*lid);
+            let _guard = lock.lock().await;
+            if let Some(client) = self.client_for(*lid) {
+                let proxy_override =
+                    crate::proxy_manager::resolve_account_client_proxy_at(root, *lid);
+                client.set_proxy(proxy_override).await;
+                if client.is_connected().await {
+                    client.disconnect().await;
+                }
+            }
         }
+
+        let active_id = *self.active_local_id.read().await;
+        if let Some(aid) = active_id {
+            if affected_ids.contains(&aid) {
+                let interactive = crate::daemon::is_app_foreground();
+                if let Ok((reused, snapshot)) =
+                    self.ensure_session_for_account(root, Some(aid), interactive).await
+                {
+                    if interactive {
+                        self.emit_to_ui(
+                            "session:online",
+                            json!({ "reused": reused, "snapshot": snapshot }),
+                        );
+                    }
+                }
+            }
+        }
+
+        let bg_root = root.clone();
+        spawn_bg(async move {
+            manager().probe_and_repair_all(&bg_root).await;
+        });
+        crate::daemon::trigger_daemon_reconnect();
     }
 
     fn account_lock(&self, local_id: u64) -> Arc<TokioMutex<()>> {
@@ -1162,10 +1223,11 @@ impl SessionManager {
         client.set_presence(interactive).await;
 
         if needs_connect {
-            if let Ok(settings) = crate::proxy_manager::fetch_proxy_config().await {
-                if settings.vpn_bypass_enabled {
-                    let _ = crate::vpn_bypass::apply_physical_network_route();
-                }
+            let client_proxy =
+                crate::proxy_manager::resolve_account_client_proxy_at(root, local_id);
+            client.set_proxy(client_proxy).await;
+            if crate::proxy_manager::load_global_network_settings_at(root).vpn_bypass_enabled {
+                let _ = crate::vpn_bypass::apply_physical_network_route();
             }
             #[cfg(target_os = "android")]
             crate::notifications::android_log(
@@ -1268,6 +1330,7 @@ impl SessionManager {
         self.set_ui_attached(true);
         self.set_suppress_reconnect(false).await;
         self.clear_token_invalid().await;
+        crate::proxy_manager::refresh_active_http_proxy_at(root, account_id);
 
         let (reused, snapshot) = self
             .ensure_session_for_account(root, account_id, true)
@@ -1314,8 +1377,14 @@ impl SessionManager {
         if let Some(t) = token {
             client.set_token(t).await;
         }
-        if let Ok(settings) = crate::proxy_manager::fetch_proxy_config().await {
-            if settings.vpn_bypass_enabled {
+        if let Some(root) = self.resolve_root() {
+            if let Some(lid) = self.active_local_id_value().await {
+                let p = crate::proxy_manager::resolve_account_client_proxy_at(&root, lid);
+                client.set_proxy(p).await;
+            } else {
+                client.set_proxy(None).await;
+            }
+            if crate::proxy_manager::load_global_network_settings_at(&root).vpn_bypass_enabled {
                 let _ = crate::vpn_bypass::apply_physical_network_route();
             }
         }

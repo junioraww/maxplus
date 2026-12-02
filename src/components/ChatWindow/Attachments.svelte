@@ -9,7 +9,7 @@
   import API from "$lib/stores/api";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { getChatSettings } from "$lib/stores/messages";
-  import { autoDownloadEncryptedMedia } from "$lib/stores/e2eSettings";
+  import { autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
   import StickerMedia from "$components/ChatWindow/Stickers/StickerMedia.svelte";
   import VoiceBubble from "$components/ChatWindow/VoiceBubble.svelte";
   import VideoNoteBubble from "$components/ChatWindow/VideoNoteBubble.svelte";
