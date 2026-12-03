@@ -133,6 +133,138 @@ function drawResized(img, maxDim) {
   return { canvas, ctx, w, h };
 }
 
+function rgbToHsl(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  switch (max) {
+    case r:
+      h = (g - b) / d + (g < b ? 6 : 0);
+      break;
+    case g:
+      h = (b - r) / d + 2;
+      break;
+    case b:
+      h = (r - g) / d + 4;
+      break;
+  }
+  return [h * 60, s, l];
+}
+
+function hslToHex(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  s = Math.max(0, Math.min(1, s));
+  l = Math.max(0, Math.min(1, l));
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (v) =>
+    Math.max(0, Math.min(255, Math.round((v + m) * 255)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+export function extractWallpaperBubblePalette(srcCanvas) {
+  const sampleSize = 48;
+  const sc = document.createElement("canvas");
+  sc.width = sampleSize;
+  sc.height = sampleSize;
+  const sctx = sc.getContext("2d", { willReadFrequently: true });
+  sctx.drawImage(srcCanvas, 0, 0, sampleSize, sampleSize);
+  const { data } = sctx.getImageData(0, 0, sampleSize, sampleSize);
+
+  const bins = Array.from({ length: 24 }, () => ({ w: 0, hSin: 0, hCos: 0, s: 0, l: 0 }));
+  let satWeightTotal = 0;
+
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+    if (s < 0.14 || l < 0.08 || l > 0.92) continue;
+    const w = 0.25 + s * 1.75;
+    const binIdx = Math.min(23, Math.floor(h / 15));
+    const rad = (h * Math.PI) / 180;
+    bins[binIdx].w += w;
+    bins[binIdx].hSin += Math.sin(rad) * w;
+    bins[binIdx].hCos += Math.cos(rad) * w;
+    bins[binIdx].s += s * w;
+    bins[binIdx].l += l * w;
+    satWeightTotal += w;
+  }
+
+  if (satWeightTotal < 12) {
+    return {
+      dark: {
+        bubbleIn: "#2a2c35",
+        bubbleOut: "linear-gradient(135deg, #4b5568 0%, #68748a 100%)",
+      },
+      light: {
+        bubbleIn: "#ffffff",
+        bubbleOut: "linear-gradient(135deg, #3e4756 0%, #586478 100%)",
+      },
+    };
+  }
+
+  const ranked = bins
+    .filter((b) => b.w > 0)
+    .map((b) => ({
+      w: b.w,
+      h: ((Math.atan2(b.hSin, b.hCos) * 180) / Math.PI + 360) % 360,
+      s: b.s / b.w,
+      l: b.l / b.w,
+    }))
+    .sort((a, b) => b.w - a.w);
+
+  const peak1 = ranked[0];
+  const hueDist = (a, b) => {
+    const d = Math.abs(a - b);
+    return Math.min(d, 360 - d);
+  };
+  const peak2 =
+    ranked.find((p) => hueDist(p.h, peak1.h) >= 32 && p.w >= peak1.w * 0.26) || {
+      h: (peak1.h + 26) % 360,
+      s: peak1.s,
+      l: Math.min(0.62, peak1.l + 0.08),
+    };
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+  const darkC1 = hslToHex(peak1.h, clamp(peak1.s, 0.45, 0.82), clamp(peak1.l, 0.38, 0.50));
+  const darkC2 = hslToHex(peak2.h, clamp(peak2.s, 0.45, 0.84), clamp(peak2.l + 0.05, 0.44, 0.56));
+  const darkIn = hslToHex(peak1.h, Math.min(0.28, peak1.s * 0.45), 0.20);
+
+  const lightC1 = hslToHex(peak1.h, clamp(peak1.s, 0.48, 0.84), clamp(peak1.l, 0.36, 0.48));
+  const lightC2 = hslToHex(peak2.h, clamp(peak2.s, 0.48, 0.84), clamp(peak2.l + 0.04, 0.42, 0.52));
+  const lightIn = hslToHex(peak1.h, Math.min(0.18, peak1.s * 0.25), 0.97);
+
+  return {
+    dark: {
+      bubbleIn: darkIn,
+      bubbleOut: `linear-gradient(135deg, ${darkC1} 0%, ${darkC2} 100%)`,
+    },
+    light: {
+      bubbleIn: lightIn,
+      bubbleOut: `linear-gradient(135deg, ${lightC1} 0%, ${lightC2} 100%)`,
+    },
+  };
+}
+
 /**
  * Strips all EXIF/GPS metadata by re-encoding on canvas, and optionally pre-bakes
  * a blurred copy so ChatWindow never runs live CSS filter: blur().
@@ -144,6 +276,7 @@ export async function sanitizeAndBakeWallpaper(
   const img = await resolveSourceToImage(source);
   const { canvas: origCanvas } = drawResized(img, maxOrigDim);
   const origBase64 = origCanvas.toDataURL("image/jpeg", 0.88);
+  const adaptiveBubbles = extractWallpaperBubblePalette(origCanvas);
 
   let blurBase64 = null;
   const clampedBlur = Math.max(0, Math.min(24, Number(blurPx) || 0));
@@ -157,7 +290,7 @@ export async function sanitizeAndBakeWallpaper(
     blurBase64 = blurCanvas.toDataURL("image/jpeg", 0.86);
   }
 
-  return { origBase64, blurBase64 };
+  return { origBase64, blurBase64, adaptiveBubbles };
 }
 
 /**

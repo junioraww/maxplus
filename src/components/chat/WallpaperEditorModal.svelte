@@ -4,6 +4,7 @@
   import { sanitizeAndBakeWallpaper, bakeBlurOnly } from "$lib/utils/wallpaperImage";
   import { setImageBackground } from "$lib/stores/chatBackgrounds";
   import { getCurrentAccount } from "$lib/stores/accounts";
+  import { activeThemeId } from "$lib/stores/theme";
 
   export let open = false;
   export let source = null; // File | Blob | string (dataUrl / assetUrl / url)
@@ -15,6 +16,7 @@
   export let initialParallax = false;
   export let initialOffsetX = 0;
   export let initialOffsetY = 0;
+  export let initialAdaptiveColors = false;
   export let sourceMsgId = null;
 
   const dispatch = createEventDispatcher();
@@ -25,6 +27,8 @@
   let offsetX = initialOffsetX;
   let shareToChat = defaultShareToChat;
   let offsetY = initialOffsetY;
+  let adaptiveColors = initialAdaptiveColors;
+  let adaptiveBubbles = null;
 
   let origBase64 = null;
   let previewBlurUrl = null;
@@ -47,6 +51,7 @@
       const baked = await sanitizeAndBakeWallpaper(source, { blurPx: blur });
       origBase64 = baked.origBase64;
       previewBlurUrl = baked.blurBase64 || baked.origBase64;
+      adaptiveBubbles = baked.adaptiveBubbles || null;
     } catch (e) {
       error = e?.message || "Не удалось загрузить изображение";
     } finally {
@@ -60,6 +65,7 @@
     parallax = initialParallax;
     offsetX = initialOffsetX;
     offsetY = initialOffsetY;
+    adaptiveColors = initialAdaptiveColors;
     shareToChat = Boolean(canShareToChat && defaultShareToChat);
     initSource();
   }
@@ -118,6 +124,8 @@
         offsetX,
         offsetY,
         sourceMsgId,
+        adaptiveColors,
+        adaptiveBubbles,
       });
       dispatch("applied", {
         chatId,
@@ -159,6 +167,15 @@
     if (blurTimer) clearTimeout(blurTimer);
   });
 
+  $: previewBubbleVars = (() => {
+    if (!adaptiveColors || !adaptiveBubbles) return "";
+    const pal = $activeThemeId === "light" ? adaptiveBubbles.light : adaptiveBubbles.dark;
+    if (!pal) return "";
+    return `--msg-bubble-in-bg: ${pal.bubbleIn}; --msg-bubble-out-bg: ${pal.bubbleOut};${
+      $activeThemeId === "light" ? " --msg-bubble-in-text: #111827;" : ""
+    }`;
+  })();
+
   $: previewOverride = previewBlurUrl
     ? {
         kind: "image",
@@ -193,7 +210,7 @@
         <div style="width: 36px;"></div>
       </div>
 
-      <div class="wp-bubbles-preview">
+      <div class="wp-bubbles-preview" style={previewBubbleVars}>
         {#if loading}
           <div class="wp-status-pill">Обработка изображения...</div>
         {:else if error}
@@ -229,6 +246,11 @@
           <input type="range" min="0" max="0.85" step="0.05" bind:value={dim} />
           <span class="wp-val">{Math.round(dim * 100)}%</span>
         </div>
+
+        <label class="wp-share-row">
+          <input type="checkbox" class="max-checkbox" bind:checked={adaptiveColors} />
+          <span>Подстроить цвета сообщений под фон</span>
+        </label>
 
         {#if canShareToChat}
           <label class="wp-share-row">
