@@ -117,7 +117,10 @@
     clearChatBg,
     setImageBackground,
     markBgMsgHandled,
+    getChatBgTheme,
+    resolveChatBackground,
   } from "$lib/stores/chatBackgrounds";
+  import { activeThemeId } from "$lib/stores/theme";
   import { sanitizeAndBakeWallpaper } from "$lib/utils/wallpaperImage";
   import { parseBgMarker } from "$lib/utils/bgMarker";
   import { getCurrentAccount } from "$lib/stores/accounts";
@@ -2206,6 +2209,20 @@
       }
     }
   }
+  $: activeChatBg = resolveChatBackground($chatBackgroundsStore, chat?.id ?? chatId);
+  $: activeBgBubbleStyle = (() => {
+    const mode = $activeThemeId === "light" ? "light" : "dark";
+    let pal = null;
+    if (activeChatBg?.kind === "theme") {
+      pal = getChatBgTheme(activeChatBg.themeId)?.[mode];
+    } else if (activeChatBg?.kind === "image" && activeChatBg.adaptiveColors && activeChatBg.adaptiveBubbles) {
+      pal = activeChatBg.adaptiveBubbles[mode];
+    }
+    if (!pal) return "";
+    return `--msg-bubble-in-bg: ${pal.bubbleIn}; --msg-bubble-out-bg: ${pal.bubbleOut};${
+      mode === "light" ? " --msg-bubble-in-text: #111827;" : ""
+    }`;
+  })();
 </script>
 
 <svelte:window on:copy={handleWindowCopy} />
@@ -2215,7 +2232,7 @@
   class:swiping={isSwipingChat}
   class:animating={!isSwipingChat && (currentDragX > 0 || isClosingBySwipe)}
   class:is-selecting={$isSelecting || isDragSelecting}
-  style={swipeStyle}
+  style={`${swipeStyle || ""}${activeBgBubbleStyle}`}
   use:swipeToClose={{
     canSwipe: () => !viewerOpen && !settingsShown && !dropoutActiveAt && !isClosingBySwipe,
     onClose: handleCloseChat,

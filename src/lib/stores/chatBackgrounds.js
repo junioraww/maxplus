@@ -289,6 +289,8 @@ export async function setImageBackground({
   offsetX = 0,
   offsetY = 0,
   sourceMsgId = null,
+  adaptiveColors = false,
+  adaptiveBubbles = null,
 }) {
   const isGlobal = chatId === null || chatId === undefined || chatId === "global";
   const chatKey = isGlobal ? "global" : String(chatId);
@@ -325,6 +327,8 @@ export async function setImageBackground({
     offsetX: Number(offsetX) || 0,
     offsetY: Number(offsetY) || 0,
     sourceMsgId: sourceMsgId ? String(sourceMsgId) : null,
+    adaptiveColors: Boolean(adaptiveColors),
+    adaptiveBubbles: adaptiveColors && adaptiveBubbles ? adaptiveBubbles : null,
     updatedAt: Date.now(),
   };
 
