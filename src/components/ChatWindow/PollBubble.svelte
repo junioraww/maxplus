@@ -510,7 +510,7 @@
   .action-row:active { background: rgba(255, 255, 255, 0.14); }
   .action-icon { width: 18px; height: 18px; color: rgba(255, 255, 255, 0.75); flex-shrink: 0; }
   .action-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .poll-title { font-size: 15px; font-weight: 600; color: var(--text-primary, #ffffff); line-height: 20px; margin-bottom: 8px; word-break: break-word; }
+  .poll-title { font-size: 15px; font-weight: 600; color: inherit; line-height: 20px; margin-bottom: 8px; word-break: break-word; }
   .poll-options { display: flex; flex-direction: column; gap: 6px; }
   .poll-option-row { position: relative; display: flex; align-items: center; width: 100%; min-height: 36px; border-radius: 10px; box-sizing: border-box; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); overflow: hidden; user-select: none; -webkit-user-select: none; transition: background-color 0.15s ease, border-color 0.15s ease; }
   .poll-option-row.clickable { cursor: pointer; }
@@ -525,7 +525,13 @@
   .poll-indicator-wrap.pending { cursor: pointer; touch-action: manipulation; }
   .poll-indicator { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.35); display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-sizing: border-box; }
   .poll-check-svg { color: var(--accent-primary, #248bfe); flex-shrink: 0; }
-  .poll-result-text { color: var(--text-primary, #f3f4f6); word-break: break-word; line-height: 1.35; user-select: none; -webkit-user-select: none; }
+  .poll-result-text { color: inherit; word-break: break-word; line-height: 1.35; user-select: none; -webkit-user-select: none; }
+  :global(.outgoing) .poll-footer,
+  :global(.outgoing) .poll-cancel-btn,
+  :global(.outgoing) .poll-badge,
+  :global(.outgoing) .poll-more-btn,
+  :global(.outgoing) .poll-count-chip,
+  :global(.outgoing) .poll-percent { color: var(--msg-time-out-color, rgba(255, 255, 255, 0.8)); }
   .poll-result-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: 8px; }
   .poll-count-chip { font-size: 11px; color: var(--text-secondary, #9ca3af); background: rgba(255, 255, 255, 0.08); padding: 1px 6px; border-radius: 10px; cursor: pointer; }
   .poll-count-chip:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }

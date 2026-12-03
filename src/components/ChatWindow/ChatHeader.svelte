@@ -351,6 +351,10 @@
               <span class="mask-icon" style="-webkit-mask-image: url('/icons/settings.svg'); mask-image: url('/icons/settings.svg'); width: 18px; height: 18px;"></span>
               <span>Настройки чата</span>
             </button>
+            <button class="more-menu-item" on:click={() => { showMoreMenu = false; dispatch("changeBackground"); }}>
+              <span class="mask-icon" style="-webkit-mask-image: url('/icons/gallery.svg'); mask-image: url('/icons/gallery.svg'); width: 18px; height: 18px;"></span>
+              <span>Фон чата</span>
+            </button>
           </div>
         {/if}
       </div>

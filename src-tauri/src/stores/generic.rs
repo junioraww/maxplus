@@ -122,6 +122,7 @@ fn common_store_path(app: &AppHandle, store: &str) -> Result<PathBuf, String> {
         "stories_cache" => Ok(app_dir.join("data").join("common").join("stories_cache")),
         "camouflage" => Ok(app_dir.join("data").join("common").join("camouflage")),
         "safe_avatar_map" => Ok(app_dir.join("data").join("common").join("safe_avatar_map")),
+        "chat_backgrounds" => Ok(app_dir.join("data").join("common").join("chat_backgrounds")),
         "chat_drafts" => {
             let acc = load_accounts(app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
             if acc > 0 {
@@ -604,4 +605,178 @@ pub async fn plugin_vault_clear(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn chat_wallpapers_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("data")
+        .join("common")
+        .join("chat_wallpapers");
+    if !dir.exists() {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    Ok(dir)
+}
+
+#[tauri::command]
+pub async fn chat_wallpaper_save_image(
+    app: AppHandle,
+    account: i64,
+    chat_key: String,
+    kind: String,
+    base64_data: String,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    tokio::task::spawn_blocking(move || {
+        let dir = chat_wallpapers_dir(&app)?;
+        let safe_chat: String = chat_key
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(48)
+            .collect();
+        let safe_chat = if safe_chat.is_empty() { "global".to_string() } else { safe_chat };
+        let safe_kind = match kind.as_str() {
+            "orig" => "orig",
+            "blur" => "blur",
+            _ => return Err("Invalid wallpaper image kind".to_string()),
+        };
+
+        let raw_b64 = base64_data
+            .split_once("base64,")
+            .map(|(_, b)| b)
+            .unwrap_or(&base64_data)
+            .trim();
+        if raw_b64.len() > 16 * 1024 * 1024 {
+            return Err("Wallpaper image too large".to_string());
+        }
+        let bytes = STANDARD.decode(raw_b64).map_err(|e| e.to_string())?;
+        if bytes.len() > 12 * 1024 * 1024 {
+            return Err("Wallpaper image exceeds 12MB limit".to_string());
+        }
+
+        let ext = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            "webp"
+        } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+            "png"
+        } else {
+            "jpg"
+        };
+        let ts = chrono::Utc::now().timestamp_millis();
+        let filename = format!("{}_{}_{}_{}.{}", account, safe_chat, ts, safe_kind, ext);
+        let target = dir.join(filename);
+        std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+        Ok(target.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn chat_wallpaper_delete_file(
+    app: AppHandle,
+    path: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let dir = chat_wallpapers_dir(&app)?;
+        let canon_dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+        let p = PathBuf::from(&path);
+        if !p.exists() {
+            return Ok(());
+        }
+        let canon_target = std::fs::canonicalize(&p).map_err(|e| e.to_string())?;
+        if !canon_target.starts_with(&canon_dir) {
+            return Err("Refusing to delete file outside chat_wallpapers".to_string());
+        }
+        std::fs::remove_file(&canon_target).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn chat_wallpaper_read_base64(
+    app: AppHandle,
+    path: String,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    tokio::task::spawn_blocking(move || {
+        let dir = chat_wallpapers_dir(&app)?;
+        let canon_dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+        let p = PathBuf::from(&path);
+        let canon_target = std::fs::canonicalize(&p).map_err(|e| e.to_string())?;
+        if !canon_target.starts_with(&canon_dir) {
+            return Err("Access denied outside chat_wallpapers".to_string());
+        }
+        let bytes = std::fs::read(&canon_target).map_err(|e| e.to_string())?;
+        let mime = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            "image/webp"
+        } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+            "image/png"
+        } else {
+            "image/jpeg"
+        };
+        Ok(format!("data:{};base64,{}", mime, STANDARD.encode(&bytes)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn chat_wallpaper_motion_start() -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+            let res = vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
+                if let Some(cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
+                    env.call_static_method(cls, jni::jni_str!("startWallpaperMotion"), jni::jni_sig!("()Z"), &[])?.z()
+                } else {
+                    let cls = env.find_class(jni::jni_str!("me/junioraww/max/MainActivity"))?;
+                    env.call_static_method(cls, jni::jni_str!("startWallpaperMotion"), jni::jni_sig!("()Z"), &[])?.z()
+                }
+            });
+            return Ok(res.unwrap_or(false));
+        }
+        Ok(false)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub async fn chat_wallpaper_motion_stop() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        if let Some(vm) = crate::notifications::GLOBAL_JVM.get() {
+            let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+                if let Some(cls) = crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get() {
+                    env.call_static_method(cls, jni::jni_str!("stopWallpaperMotion"), jni::jni_sig!("()V"), &[])?;
+                } else {
+                    let cls = env.find_class(jni::jni_str!("me/junioraww/max/MainActivity"))?;
+                    env.call_static_method(cls, jni::jni_str!("stopWallpaperMotion"), jni::jni_sig!("()V"), &[])?;
+                }
+                Ok(())
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_me_junioraww_max_MainActivity_nativeOnWallpaperTilt<'local>(
+    _env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JObject<'local>,
+    x: f32,
+    y: f32,
+) {
+    use tauri::Emitter;
+    if let Some(app) = crate::notifications::GLOBAL_APP_HANDLE.get() {
+        let _ = app.emit("wallpaper-tilt", serde_json::json!({ "x": x, "y": y }));
+    }
 }

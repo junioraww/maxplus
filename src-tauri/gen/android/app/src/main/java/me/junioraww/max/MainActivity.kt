@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -40,6 +44,68 @@ class MainActivity : TauriActivity() {
     @Volatile var currentCamouflageActive: Boolean = false
     @Volatile var currentCamouflageAliasIndex: Int = 1
     @Volatile var pendingDisableComponent: android.content.ComponentName? = null
+    @Volatile var wallpaperMotionRequested: Boolean = false
+    private var wallpaperSensorManager: SensorManager? = null
+    private var wallpaperSensorListener: SensorEventListener? = null
+    private var lastTiltEmitMs: Long = 0L
+
+    @JvmStatic
+    external fun nativeOnWallpaperTilt(x: Float, y: Float)
+
+    @JvmStatic
+    fun startWallpaperMotion(): Boolean {
+      val ctx = getApplicationContextStatic() ?: return false
+      wallpaperMotionRequested = true
+      return registerWallpaperSensor(ctx)
+    }
+
+    @JvmStatic
+    fun stopWallpaperMotion() {
+      wallpaperMotionRequested = false
+      unregisterWallpaperSensor()
+    }
+
+    private fun registerWallpaperSensor(ctx: Context): Boolean {
+      if (wallpaperSensorListener != null) return true
+      return try {
+        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return false
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+          ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+          ?: return false
+        val listener = object : SensorEventListener {
+          override fun onSensorChanged(event: SensorEvent?) {
+            val vals = event?.values ?: return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastTiltEmitMs < 16L) return
+            lastTiltEmitMs = now
+            val nx = (-vals[0] / 9.81f).coerceIn(-1f, 1f)
+            val ny = (vals[1] / 9.81f).coerceIn(-1f, 1f)
+            try {
+              nativeOnWallpaperTilt(nx, ny)
+            } catch (_: Throwable) {}
+          }
+          override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        val ok = sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        if (ok) {
+          wallpaperSensorManager = sm
+          wallpaperSensorListener = listener
+        }
+        ok
+      } catch (e: Throwable) {
+        Log.e("MaxPlus", "registerWallpaperSensor error", e)
+        false
+      }
+    }
+
+    private fun unregisterWallpaperSensor() {
+      try {
+        wallpaperSensorListener?.let { listener ->
+          wallpaperSensorManager?.unregisterListener(listener)
+        }
+      } catch (_: Throwable) {}
+      wallpaperSensorListener = null
+    }
 
     @JvmStatic
     fun applyPendingComponentDisable(ctx: Context) {
@@ -810,12 +876,16 @@ class MainActivity : TauriActivity() {
     AppState.setAppInForeground(true)
     applyInsetsToWebView()
     updateTaskDescription(this, currentCamouflageActive, currentCamouflageAliasIndex)
+    if (wallpaperMotionRequested) {
+      registerWallpaperSensor(this)
+    }
   }
 
   override fun onPause() {
     super.onPause()
     AppState.setAppInForeground(false)
     dispatchKeyboardState(false, 0)
+    unregisterWallpaperSensor()
   }
 
   override fun onStop() {
