@@ -108,6 +108,20 @@
   import { hideMyDeletedMessages, saveOthersDeletedMessages } from "$lib/stores/clientSettings";
 
   import ChatHeader from "$components/ChatWindow/ChatHeader.svelte";
+  import ChatBackgroundLayer from "$components/chat/ChatBackgroundLayer.svelte";
+  import WallpaperEditorModal from "$components/chat/WallpaperEditorModal.svelte";
+  import ChatBgPickerModal from "$components/chat/ChatBgPickerModal.svelte";
+  import {
+    chatBackgroundsStore,
+    initChatBackgrounds,
+    clearChatBg,
+    setImageBackground,
+    markBgMsgHandled,
+  } from "$lib/stores/chatBackgrounds";
+  import { sanitizeAndBakeWallpaper } from "$lib/utils/wallpaperImage";
+  import { parseBgMarker } from "$lib/utils/bgMarker";
+  import { getCurrentAccount } from "$lib/stores/accounts";
+  import { clientSettings } from "$lib/stores/clientSettings";
   import ScrollDownButton from "$components/ChatWindow/ScrollDownButton.svelte";
   import { swipeToClose } from "$components/ChatWindow/swipeToClose";
   import { createVirtualScrollManager, DEFAULT_HEIGHT } from "$components/ChatWindow/chatVirtualScroll";
@@ -1126,6 +1140,13 @@
     const targetChatId = chatId ?? chat?.id;
     const currentChat = get(getChat(targetChatId).chatInfo) || chat;
     const unreadCount = Number(currentChat?.newMessages || 0);
+    const initialReadMark = Number(currentChat?.myReadMark || currentChat?.readMark || 0);
+    pendingUnreadBg = unreadCount > 0 ? { chatId: targetChatId, unreadCount, initialReadMark, attempts: 0, done: false } : null;
+    initChatBackgrounds().then(() => {
+      if (pendingUnreadBg && !pendingUnreadBg.done) {
+        checkUnreadBgMarkers(targetChatId, unreadCount, initialReadMark);
+      }
+    });
     const savedPos = getChatScroll(targetChatId);
     const hasSavedScroll = savedPos && !savedPos.wasAtBottom && savedPos.bottomMessageTime;
 
@@ -1953,6 +1974,238 @@
       viewerOpen = true;
     }
   }
+
+  let bgFileInputEl;
+  let bgPickerOpen = false;
+  let wpEditorOpen = false;
+  let wpEditorSource = null;
+  let wpEditorParams = { blur: 0, dim: 0.2, parallax: false, offsetX: 0, sourceMsgId: null };
+  let bgAppliedToast = null;
+  let bgToastTimer = null;
+
+  function showBgToast(text, msgId = null) {
+    bgAppliedToast = { text, msgId };
+    if (bgToastTimer) clearTimeout(bgToastTimer);
+    bgToastTimer = setTimeout(() => {
+      bgAppliedToast = null;
+    }, 6500);
+  }
+
+  function handleOpenChatBgPicker() {
+    bgPickerOpen = true;
+  }
+
+  function triggerBgFilePicker() {
+    if (bgFileInputEl) {
+      bgFileInputEl.value = "";
+      bgFileInputEl.click();
+    }
+  }
+
+  function handleBgFileSelected(e) {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    wpEditorParams = {
+      blur: 0,
+      dim: 0.2,
+      parallax: false,
+      offsetX: 0,
+      sourceMsgId: null,
+      defaultShareToChat: chat?.type !== "CHANNEL",
+    };
+    wpEditorSource = file;
+    wpEditorOpen = true;
+  }
+
+  let pendingUnreadBg = null;
+  let bgRetryTimer = null;
+
+  async function resolvePhotoAttachUrl(attach, msg = null) {
+    if (!attach) return null;
+    const local = attach.localPath || attach.path || attach.local_path;
+    if (local) {
+      return typeof convertFileSrc === "function" ? convertFileSrc(local) : local;
+    }
+    const fid = attach.fileId || attach.encryptedAttach?.fileId || msg?.attaches?.[0]?.fileId;
+    if (fid && (attach.isEncryptedMedia || attach.isE2e || $decodedMessages?.[String(msg?.id)]?.media)) {
+      try {
+        const acc = getCurrentAccount();
+        const cached = await invoke("get_cached_file", {
+          account: Number(acc?.id || 0),
+          src: `enc_media_${fid}`,
+        }).catch(() => null);
+        if (cached) {
+          return typeof convertFileSrc === "function" ? convertFileSrc(cached) : cached;
+        }
+      } catch {}
+    }
+    const raw = attach.baseUrl || attach.url || attach.photoUrl || attach.blobUrl;
+    if (raw) {
+      try {
+        return getProxiedMediaUrl(raw) || raw;
+      } catch {
+        return raw;
+      }
+    }
+    return null;
+  }
+
+  async function handleDropoutSetBackground(detail) {
+    const msg = detail?.msg;
+    const decoded = $decodedMessages?.[String(msg?.id)];
+    const attach =
+      detail?.attach ||
+      msg?.attaches?.find((a) => (a._type || a.type) === "PHOTO") ||
+      (decoded?.media && (decoded.media.media_type === "PHOTO" || decoded.media.media_type === "image" || decoded.media.type === "PHOTO")
+        ? { ...decoded.media, _type: "PHOTO", isEncryptedMedia: true, encryptedAttach: msg?.attaches?.[decoded.media.attach_index ?? 0] }
+        : null);
+    if (!attach) return;
+    const src = await resolvePhotoAttachUrl(attach, msg);
+    if (!src) {
+      showAlert("Не удалось получить изображение");
+      return;
+    }
+    const marker = parseBgMarker(decoded?.text || msg?.text || "", msg?.elements);
+    wpEditorParams = marker
+      ? { ...marker, sourceMsgId: msg?.id }
+      : { blur: 0, dim: 0.2, parallax: false, offsetX: 0, sourceMsgId: msg?.id };
+    wpEditorSource = src;
+    wpEditorOpen = true;
+  }
+
+  async function applyBgFromMessage(targetChatId, msg, marker) {
+    const decoded = $decodedMessages?.[String(msg?.id)];
+    const attach =
+      msg?.attaches?.find((a) => (a._type || a.type) === "PHOTO") ||
+      (decoded?.media && (decoded.media.media_type === "PHOTO" || decoded.media.media_type === "image" || decoded.media.type === "PHOTO")
+        ? { ...decoded.media, _type: "PHOTO", isEncryptedMedia: true, encryptedAttach: msg?.attaches?.[decoded.media.attach_index ?? 0] }
+        : null);
+    if (!attach) return false;
+    const src = await resolvePhotoAttachUrl(attach, msg);
+    if (!src) return false;
+    try {
+      const { origBase64, blurBase64 } = await sanitizeAndBakeWallpaper(src, {
+        blurPx: marker.blur || 0,
+      });
+      const acc = getCurrentAccount();
+      await setImageBackground({
+        account: Number(acc?.id || 0),
+        chatId: targetChatId,
+        origBase64,
+        blurBase64,
+        blur: marker.blur || 0,
+        dim: marker.dim ?? 0.2,
+        parallax: Boolean(marker.parallax),
+        offsetX: marker.offsetX || 0,
+        offsetY: 0,
+        sourceMsgId: msg.id,
+      });
+      await markBgMsgHandled(targetChatId, msg.id, false);
+      showBgToast("Фон чата обновлён", msg.id);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function undoAppliedPeerBg() {
+    const targetChatId = chat?.id ?? chatId;
+    const msgId = bgAppliedToast?.msgId;
+    bgAppliedToast = null;
+    if (msgId) {
+      await markBgMsgHandled(targetChatId, msgId, true);
+    }
+    await clearChatBg(targetChatId);
+  }
+
+  async function checkUnreadBgMarkers(targetChatId, initialUnreadCount, initialReadMark) {
+    if (!initialUnreadCount || initialUnreadCount <= 0) return;
+    const bgState = get(chatBackgroundsStore);
+    if (!bgState?.autoApplyFromPeers) {
+      if (pendingUnreadBg) pendingUnreadBg.done = true;
+      return;
+    }
+    const currentChatObj = get(getChat(targetChatId).chatInfo) || chat;
+    if (currentChatObj?.type === "CHANNEL") {
+      if (pendingUnreadBg) pendingUnreadBg.done = true;
+      return;
+    }
+
+    const list = $messages || [];
+    if (!list.length) return;
+    const handled = bgState.handledMsgs?.[String(targetChatId)] || {};
+
+    for (let i = list.length - 1; i >= Math.max(0, list.length - Math.min(80, initialUnreadCount + 5)); i--) {
+      const m = list[i];
+      if (!m || m.deleted || m.link?.type === "FORWARD") continue;
+      const mTime = Number(m.time || m.created || 0);
+      if (initialReadMark > 0 && mTime <= initialReadMark) break;
+      const mid = String(m.id);
+      if (mid === handled.lastMsgId || mid === handled.rejectedMsgId) {
+        if (pendingUnreadBg) pendingUnreadBg.done = true;
+        break;
+      }
+      const decoded = $decodedMessages?.[mid];
+      const marker = parseBgMarker(decoded?.text || m.text || "", m.elements);
+      const isE2ePhoto = decoded?.media && (decoded.media.media_type === "PHOTO" || decoded.media.media_type === "image");
+      const isRegPhoto = m.attaches?.some((a) => (a._type || a.type) === "PHOTO");
+      if (marker && (isRegPhoto || isE2ePhoto)) {
+        const allowDl = isE2ePhoto ? $clientSettings.autoDownloadEncryptedMedia : $clientSettings.autoDownloadPhotos;
+        if (!allowDl) {
+          if (pendingUnreadBg) pendingUnreadBg.done = true;
+          break;
+        }
+        const applied = await applyBgFromMessage(targetChatId, m, marker);
+        if (applied) {
+          if (pendingUnreadBg) pendingUnreadBg.done = true;
+        } else if (pendingUnreadBg && pendingUnreadBg.attempts < 6) {
+          pendingUnreadBg.attempts += 1;
+          if (bgRetryTimer) clearTimeout(bgRetryTimer);
+          bgRetryTimer = setTimeout(() => {
+            if (pendingUnreadBg && !pendingUnreadBg.done) {
+              checkUnreadBgMarkers(targetChatId, initialUnreadCount, initialReadMark);
+            }
+          }, 700);
+        }
+        break;
+      }
+    }
+  }
+
+  $: if (pendingUnreadBg && !pendingUnreadBg.done && $decodedMessages && $messages?.length) {
+    checkUnreadBgMarkers(pendingUnreadBg.chatId, pendingUnreadBg.unreadCount, pendingUnreadBg.initialReadMark);
+  }
+  let lastLiveCheckedMsgId = null;
+  $: if ($messages?.length && (chat?.id ?? chatId) != null) {
+    const latest = $messages[$messages.length - 1];
+    const latestId = latest?.id ? String(latest.id) : null;
+    if (latestId && latestId !== lastLiveCheckedMsgId) {
+      const prev = lastLiveCheckedMsgId;
+      lastLiveCheckedMsgId = latestId;
+      if (prev !== null && !latest.deleted && latest.link?.type !== "FORWARD") {
+        const bgState = $chatBackgroundsStore;
+        const targetChatId = chat?.id ?? chatId;
+        const handled = bgState?.handledMsgs?.[String(targetChatId)] || {};
+        if (
+          bgState?.autoApplyFromPeers &&
+          chat?.type !== "CHANNEL" &&
+          latestId !== handled.lastMsgId &&
+          latestId !== handled.rejectedMsgId
+        ) {
+          const dec = $decodedMessages?.[latestId];
+          const marker = parseBgMarker(dec?.text || latest.text || "", latest.elements);
+          const isE2ePhoto = dec?.media && (dec.media.media_type === "PHOTO" || dec.media.media_type === "image");
+          const isRegPhoto = latest.attaches?.some((a) => (a._type || a.type) === "PHOTO");
+          if (marker && (isRegPhoto || isE2ePhoto)) {
+            const allowDl = isE2ePhoto ? $clientSettings.autoDownloadEncryptedMedia : $clientSettings.autoDownloadPhotos;
+            if (allowDl) {
+              applyBgFromMessage(targetChatId, latest, marker);
+            }
+          }
+        }
+      }
+    }
+  }
 </script>
 
 <svelte:window on:copy={handleWindowCopy} />
@@ -1974,6 +2227,7 @@
   }}
   on:click|capture={handleClick}
 >
+  <ChatBackgroundLayer chatId={chat?.id} />
   {#if viewerOpen}
     <MediaViewer
       chatId={chat.id}
@@ -2000,6 +2254,7 @@
       {searchMatchIndex}
       on:close={handleCloseChat}
       on:openSettings={openSettings}
+      on:changeBackground={handleOpenChatBgPicker}
       on:search={handleSearchOpen}
       on:closeSearch={handleSearchClose}
       on:searchQueryChange={handleSearchQueryChange}
@@ -2198,6 +2453,7 @@
   <Dropout
     activeAt={dropoutActiveAt}
     {chat}
+    decoded={dropoutActiveAt?.msg ? $decodedMessages?.[String(dropoutActiveAt.msg.id)] : null}
     on:reply={(e) => (replyTo = e.detail.id)}
     on:edit={(e) => (editingMessage = e.detail.msg)}
     on:history={(e) => openEditHistoryModal(e.detail.msg)}
@@ -2210,7 +2466,64 @@
     on:select={(e) => startSelection(chat?.id || chatId, e.detail.msg?.id)}
     on:report={(e) => openComplaintModal(e.detail.msg)}
     on:delete={(e) => promptDelete([e.detail.msg?.id])}
+    on:setAsBackground={(e) => handleDropoutSetBackground(e.detail)}
     on:close={handleDropout}
+  />
+
+  {#if bgAppliedToast}
+    <div class="bg-toast-pill">
+      <span>{bgAppliedToast.text}</span>
+      {#if bgAppliedToast.msgId}
+        <button type="button" class="bg-toast-btn" on:click={undoAppliedPeerBg}>Отменить</button>
+      {/if}
+      <button type="button" class="bg-toast-close" on:click={() => (bgAppliedToast = null)}>✕</button>
+    </div>
+  {/if}
+
+  <input
+    bind:this={bgFileInputEl}
+    type="file"
+    accept="image/*"
+    style="display: none;"
+    on:change={handleBgFileSelected}
+  />
+
+  <ChatBgPickerModal
+    open={bgPickerOpen}
+    chatId={chat?.id ?? chatId}
+    on:close={() => (bgPickerOpen = false)}
+    on:pickPhoto={triggerBgFilePicker}
+  />
+
+  <WallpaperEditorModal
+    open={wpEditorOpen}
+    source={wpEditorSource}
+    chatId={chat?.id ?? chatId}
+    canShareToChat={chat?.type !== "CHANNEL"}
+    defaultShareToChat={Boolean(wpEditorParams.defaultShareToChat)}
+    initialBlur={wpEditorParams.blur}
+    initialDim={wpEditorParams.dim}
+    initialParallax={wpEditorParams.parallax}
+    initialOffsetX={wpEditorParams.offsetX}
+    sourceMsgId={wpEditorParams.sourceMsgId}
+    on:applied={(e) => {
+      if (e.detail?.shareToChat && e.detail?.origPath && chat?.type !== "CHANNEL" && inputComponent?.sendBackgroundPhoto) {
+        inputComponent.sendBackgroundPhoto({
+          path: e.detail.origPath,
+          blur: e.detail.blur,
+          dim: e.detail.dim,
+          parallax: e.detail.parallax,
+          offsetX: e.detail.offsetX,
+        }).catch((err) => {
+          console.error("Failed to send background photo:", err);
+          showAlert("Фон установлен локально, но не удалось отправить в чат");
+        });
+      }
+    }}
+    on:close={() => {
+      wpEditorOpen = false;
+      wpEditorSource = null;
+    }}
   />
 
   {#if failedActionMessage}
@@ -2387,17 +2700,43 @@
     padding-bottom: 0;
   }
 
-  .chat-window::before {
-    content: "";
+  .bg-toast-pill {
     position: absolute;
-    inset: 0;
-    background-image: var(--bg-chat-pattern, none);
-    background-repeat: repeat;
-    background-size: 360px 360px;
-    filter: brightness(0) invert(var(--icon-invert, 1));
-    opacity: 0.08;
-    pointer-events: none;
-    z-index: -1;
+    top: calc(64px + var(--safe-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: var(--z-toast, 120);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(20, 22, 30, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #fff;
+    font-size: 13px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+
+  .bg-toast-btn {
+    background: none;
+    border: none;
+    color: #4da3ff;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .bg-toast-close {
+    background: none;
+    border: none;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 12px;
+    cursor: pointer;
+    padding: 0 2px;
   }
 
   .chat-window.is-selecting,
@@ -2556,7 +2895,7 @@
   .chat-header-container {
     position: relative;
     width: 100%;
-    z-index: var(--z-header, 4);
+    z-index: var(--z-floating, 5);
     flex-shrink: 0;
   }
 

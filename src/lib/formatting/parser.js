@@ -1,14 +1,16 @@
 import { SERVER_NAME_TO_STYLE, STYLE_KEYS } from "./constants";
-import { parseStegoColors } from "./colorStego";
+import { parseStegoMessage } from "./stego";
+import "./colorStego";
+import "$lib/utils/bgMarker";
 
 const WEB_LINK_PATTERN = /(?:https?:\/\/[^\s<>"'()]+|www\.[^\s<>"'()]+|\bmax\.ru\/[A-Za-z0-9_/-]+)/gi;
 
 export function compileDisplayBlocks(rawText, rawElements = []) {
   if (!rawText) return [];
 
-  const { cleanText, colorSpans, elements: cleanElements } = parseStegoColors(rawText, rawElements);
-  const textLength = cleanText.length;
+  const { cleanText, colorSpans, elements: cleanElements } = parseStegoMessage(rawText, rawElements);
   const elements = Array.isArray(cleanElements) ? cleanElements : [];
+  const textLength = cleanText.length;
 
   const parsedRanges = [];
   let hasExplicitLinks = false;

@@ -46,7 +46,13 @@
   $: isRead = !isSending && !isFailed && (isBot || msg.read === true || msg.status === 3 || msg.status === "read" || (otherReadTime > 0 && otherReadTime >= (msg.time || 0)));
   $: isSystem = Boolean(msg.attaches?.some((x) => x._type === "CONTROL") || msg.type === "SYSTEM");
 
-  $: rawText = decoded ? (decoded.text ?? "") : (msg.text || "");
+  import { stripBgMarkerElements, parseBgMarker } from "$lib/utils/bgMarker";
+
+  $: msgRawSource = decoded ? (decoded.text ?? "") : (msg.text || "");
+  $: bgMarkerMeta = parseBgMarker(msgRawSource, msg.elements);
+  $: bgStrippedResult = stripBgMarkerElements(msgRawSource, msg.elements);
+  $: rawText = bgStrippedResult.cleanText;
+  $: cleanMsgElements = bgStrippedResult.elements;
   $: isE2eDisable = Boolean(rawText && rawText.includes('"e2e_control":"disable"'));
   $: effectiveText = isE2eDisable ? (isMe ? "<b>Вы отключили сквозное шифрование</b>" : "<b>Собеседник отключил сквозное шифрование</b>") : rawText;
   $: matchedMessageCard = !isE2eDisable ? CryptoPluginRegistry.findMessageCard(effectiveText, msg) : null;
@@ -610,12 +616,19 @@
               </div>
             {:else if effectiveText}
               <div class:media-caption-text={hasMediaTop}>
+                {#if bgMarkerMeta}
+                  <span class="bg-marker-pill">Фон чата Max+</span>
+                {/if}
                 <FormattedText
                   text={effectiveText}
-                  elements={msg.elements || []}
+                  elements={cleanMsgElements}
                   deleted={msg.deleted}
                   {isSystem}
                 />
+              </div>
+            {:else if bgMarkerMeta}
+              <div class="media-caption-text">
+                <span class="bg-marker-pill">Фон чата Max+</span>
               </div>
             {/if}
 
@@ -1270,6 +1283,19 @@
 
   .message-bubble.has-media-top :global(.media-grid.media-only) {
     border-radius: 14px 14px 4px 4px;
+  }
+
+  .bg-marker-pill {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 2px 7px;
+    margin-bottom: 3px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.16);
+    color: inherit;
+    opacity: 0.9;
   }
 
   .message-bubble.has-media-top .media-caption-text {

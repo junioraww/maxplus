@@ -16,6 +16,7 @@
 
   export let activeAt;
   export let chat;
+  export let decoded = null;
 
   const dispatch = createEventDispatcher();
 
@@ -217,6 +218,15 @@
     cleanupBack();
   }
 
+  function handleSetAsBackground() {
+    const targetMsg = activeAt?.msg;
+    if (targetMsg) {
+      dispatch("setAsBackground", { msg: targetMsg, attach: photoAttach });
+    }
+    dispatch("close", {});
+    cleanupBack();
+  }
+
   function handleSaveMedia() {
     const targetMsg = activeAt?.msg;
     if (targetMsg) {
@@ -395,7 +405,11 @@
     openProfile({ userId: uid });
   }
 
-  $: photoAttach = activeAt?.msg?.attaches?.find((a) => (a._type || a.type) === "PHOTO");
+  $: photoAttach =
+    activeAt?.msg?.attaches?.find((a) => (a._type || a.type) === "PHOTO") ||
+    (decoded?.media && (decoded.media.media_type === "PHOTO" || decoded.media.media_type === "image" || decoded.media.type === "PHOTO")
+      ? { ...decoded.media, _type: "PHOTO", isEncryptedMedia: true, encryptedAttach: activeAt?.msg?.attaches?.[decoded.media.attach_index ?? 0] }
+      : null);
   $: mediaAttach = activeAt?.msg?.attaches?.find((a) => {
     const t = a._type || a.type;
     return t === "PHOTO" || t === "VIDEO" || t === "FILE" || t === "AUDIO";
@@ -529,6 +543,10 @@
               <button type="button" class="action-row" on:click={handleCopyMedia}>
                 <span class="mask-icon action-icon" style="-webkit-mask-image: url('/icons/gallery.svg'); mask-image: url('/icons/gallery.svg');"></span>
                 <span class="action-label">Копировать фото</span>
+              </button>
+              <button type="button" class="action-row" on:click={handleSetAsBackground}>
+                <span class="mask-icon action-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg');"></span>
+                <span class="action-label">Поставить как фон</span>
               </button>
             {/if}
 

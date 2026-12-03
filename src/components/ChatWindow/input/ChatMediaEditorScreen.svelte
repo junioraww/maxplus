@@ -1,5 +1,8 @@
 <script>
+  import { invoke } from "@tauri-apps/api/core";
   import { openStoryComposer } from "$lib/stores/stories";
+  import { getCurrentAccount } from "$lib/stores/accounts";
+  import { sanitizeAndBakeWallpaper } from "$lib/utils/wallpaperImage";
 
   export let close = null;
   export let items = [];
@@ -15,6 +18,7 @@
   let localItems = [...items];
   let localSelected = [...selectedItems];
   let localSendAsFiles = sendAsFiles;
+  let setAsBackground = false;
   let currentIndex = Math.max(0, Math.min(localItems.length - 1, initialIndex));
   let caption = "";
 
@@ -100,16 +104,44 @@
     });
   }
 
-  function handleSendClick() {
-    const toSend = localSelected.length > 0 ? localSelected : currentItem ? [currentItem] : [];
+  let isSendingBg = false;
+
+  async function handleSendClick() {
+    if (isSendingBg) return;
+    let toSend = localSelected.length > 0 ? localSelected : currentItem ? [currentItem] : [];
     if (toSend.length === 0) return;
+    const isSinglePhoto = toSend.length === 1 && !toSend[0]?.is_video && !localSendAsFiles;
+
+    if (setAsBackground && isSinglePhoto) {
+      isSendingBg = true;
+      try {
+        const srcUrl = getMediaUrl(toSend[0].path);
+        const { origBase64 } = await sanitizeAndBakeWallpaper(srcUrl, { blurPx: 0 });
+        const acc = getCurrentAccount();
+        const cleanPath = await invoke("chat_wallpaper_save_image", {
+          account: Number(acc?.id || 0),
+          chatKey: "send_tmp",
+          kind: "orig",
+          base64Data: origBase64,
+        });
+        toSend = [{ ...toSend[0], path: cleanPath, thumb_path: cleanPath, mime_type: "image/jpeg" }];
+      } catch (e) {
+        console.warn("EXIF strip fallback for background photo:", e);
+      } finally {
+        isSendingBg = false;
+      }
+    }
+
+    const finalCaption = caption.trim();
     if (typeof close === "function") close();
     if (typeof onSend === "function") {
       onSend({
         items: toSend,
-        caption: caption.trim(),
+        caption: finalCaption,
         sendAsFiles: localSendAsFiles,
         sendImmediately: true,
+        setAsBackground: setAsBackground && isSinglePhoto,
+        bgMeta: setAsBackground && isSinglePhoto ? { dim: 0.2, blur: 0, parallax: false, offsetX: 0 } : null,
       });
     }
   }
@@ -311,6 +343,18 @@
             />
           </button>
         {/if}
+        {#if currentItem && !currentItem.is_video && !localSendAsFiles && localSelected.length <= 1}
+          <button
+            type="button"
+            class="bg-switch-pill"
+            class:is-active={setAsBackground}
+            on:click={() => (setAsBackground = !setAsBackground)}
+            title="Отправить с меткой установки фона чата"
+          >
+            <span class="bg-switch-dot"></span>
+            <span>Установка фона</span>
+          </button>
+        {/if}
       </div>
 
       <button
@@ -444,6 +488,42 @@
 
   .topbar-btn .mask-icon {
     background-color: currentColor;
+  }
+
+  .bg-switch-pill {
+    margin-left: 6px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+    background: var(--bg-surface, rgba(255, 255, 255, 0.08));
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .bg-switch-pill.is-active {
+    background: rgba(36, 139, 254, 0.22);
+    border-color: var(--accent-primary, #248bfe);
+    color: #fff;
+  }
+
+  .bg-switch-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.7;
+  }
+
+  .bg-switch-pill.is-active .bg-switch-dot {
+    background: #248bfe;
+    opacity: 1;
   }
 
   .editor-pager {

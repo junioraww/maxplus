@@ -240,10 +240,14 @@
     font-size: 15px;
     font-weight: 600;
     line-height: 1.25;
-    color: var(--text-primary, #ffffff);
+    color: var(--msg-bubble-in-text, var(--text-primary, #ffffff));
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .call-bubble-row.is-me .call-title-text {
+    color: var(--msg-bubble-out-text, #ffffff);
   }
 
   /* Negative red text for missed/rejected calls matching text_negative in Max */
@@ -263,6 +267,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .call-bubble-row.is-me .call-subtitle-text {
+    color: var(--msg-time-out-color, rgba(255, 255, 255, 0.78));
   }
 
   .call-join-btn {

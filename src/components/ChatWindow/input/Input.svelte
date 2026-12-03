@@ -15,6 +15,7 @@
   import { scrollToBottom } from "$lib/utils/scroll";
   import { registerBackHandler } from "$lib/utils/backButton";
   import { sendMessage, forwardMessages } from "$components/ChatWindow/actions";
+  import { encodeBgMarker } from "$lib/utils/bgMarker";
   import Reply from "$components/ChatWindow/input/Reply.svelte";
   import ForwardPreview from "$components/ChatWindow/input/ForwardPreview.svelte";
   import { forwardDraft, clearForwardDraft } from "$lib/stores/forwardDraft";
@@ -712,6 +713,37 @@
     }
   }
 
+  let pendingBgSendMeta = null;
+
+  function isChatEncryptedOrObf() {
+    const s = $chatSettings || {};
+    const hasSession = Boolean(s?.keys?.current || s?.session);
+    const hasPass = Boolean(s?.password);
+    const obf = s?.obfs ?? s?.obfuscation ?? (hasSession || hasPass ? "ru" : "none");
+    return Boolean(hasSession || hasPass || (obf && obf !== "none"));
+  }
+
+  export async function sendBackgroundPhoto({ path, dim = 0.2, blur = 0, parallax = false, offsetX = 0 }) {
+    if (!path || chat?.type === "CHANNEL") return;
+    const attach = {
+      type: "PHOTO",
+      path,
+      localPath: path,
+      name: "chat_bg.jpg",
+      mime: "image/jpeg",
+    };
+    const { uploaded, mediaDescriptor } = await prepareAndUploadAttach(attach);
+    if (!uploaded) return;
+    const { text, elements } = encodeBgMarker(
+      "",
+      { dim, blur, parallax, offsetX },
+      { encrypted: isChatEncryptedOrObf() }
+    );
+    await sendMessage(chat, chatSettings, messages, text, null, [uploaded], elements, false, mediaDescriptor, decodedMessages);
+    await tick();
+    scrollToBottom(scrollElement, false);
+  }
+
   async function onSend() {
     if (isSending || isLockedOut) return;
     if (!newMessage.trim() && !attaches.length && !($forwardDraft?.messages?.length)) return;
@@ -731,10 +763,20 @@
       }))
       .filter((s) => s.start < s.end);
 
+    const msgModifiers =
+      !editingMessage && pendingBgSendMeta && chat?.type !== "CHANNEL"
+        ? { w: pendingBgSendMeta }
+        : {};
+    if (!editingMessage && pendingBgSendMeta) {
+      pendingBgSendMeta = null;
+    }
+
     const { textToSend, elementsToSend } = encodeStegoMessage(
       formattedPayload.text,
       formattedPayload.elements,
-      shiftedColorRanges
+      shiftedColorRanges,
+      msgModifiers,
+      { encrypted: isChatEncryptedOrObf() }
     );
     newMessage = "";
     previousMessageText = "";
@@ -1318,6 +1360,9 @@
     let sendImmediately = false;
     if (detail && !Array.isArray(detail) && Array.isArray(detail.items)) {
       sendImmediately = Boolean(detail.sendImmediately);
+      if (detail.setAsBackground) {
+        pendingBgSendMeta = detail.bgMeta || { dim: 0.2, blur: 0, parallax: false, offsetX: 0 };
+      }
       if (detail.caption) {
         newMessage = newMessage ? `${newMessage}\n${detail.caption}` : detail.caption;
       }

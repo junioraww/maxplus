@@ -647,7 +647,7 @@
                   </div>
                 {:else}
                   <div class="new-story-gradient-icon">
-                    <img src="/svg/new-story.svg" alt="" width="32" height="32" class="new-story-img" />
+                    <img src="/icons/stories/new-story.svg" alt="" width="32" height="32" class="new-story-img" />
                   </div>
                 {/if}
               </button>

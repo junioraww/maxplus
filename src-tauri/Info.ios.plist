@@ -8,5 +8,7 @@
     <string>Camera access for photos and video notes</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Microphone access for voice and video notes</string>
+    <key>NSMotionUsageDescription</key>
+    <string>Motion sensor access for chat wallpaper parallax</string>
   </dict>
 </plist>

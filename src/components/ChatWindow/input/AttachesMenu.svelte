@@ -329,7 +329,7 @@
       onItemEdited: (origPath, editedItem) => {
         recentMedia = recentMedia.map((m) => (m.path === origPath ? editedItem : m));
       },
-      onSend: ({ items: toSend, caption, sendAsFiles: asFiles, sendImmediately }) => {
+      onSend: ({ items: toSend, caption, sendAsFiles: asFiles, sendImmediately, setAsBackground, bgMeta }) => {
         const mapped = toSend.map((it) => ({
           type: asFiles ? "FILE" : (it.is_video ? "VIDEO" : "PHOTO"),
           path: it.path,
@@ -342,6 +342,7 @@
           items: mapped,
           ...(caption ? { caption } : {}),
           sendImmediately: Boolean(sendImmediately),
+          ...(setAsBackground ? { setAsBackground: true, bgMeta } : {}),
         };
         selectedItems = [];
         if (typeof close === "function") close();

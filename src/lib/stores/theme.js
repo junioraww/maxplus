@@ -28,10 +28,18 @@ function applyThemeAttr(id) {
 }
 
 export async function setTheme(id) {
-  if (id !== "light" && id !== "dark") return;
-  activeThemeId.set(id);
+  if (id !== "light" && id !== "dark" && id !== "system") return;
   themeMode.set(id);
-  applyThemeAttr(id);
+  const resolved =
+    id === "system" && browser && typeof window !== "undefined"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light"
+      : id === "system"
+        ? "dark"
+        : id;
+  activeThemeId.set(resolved);
+  applyThemeAttr(resolved);
   await persistTheme(id);
 }
 
