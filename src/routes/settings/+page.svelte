@@ -11,6 +11,7 @@
   import SettingsSection from "$components/settings/SettingsSection.svelte";
   import SettingsRow from "$components/settings/SettingsRow.svelte";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { openDigitalIdApp, openSferumApp } from "$lib/stores/webapp";
   import { safeAvatarMapStore } from "$lib/services/AvatarSyncManager";
   import { getSafeAvatarMediaUrl } from "$lib/services/uplink";
@@ -303,9 +304,7 @@
       </SettingsSection>
 
       {#each $pluginSettingsSections as item (item.id)}
-        <div class="plugin-settings-section" data-plugin-mount={item.pluginId || item.id}>
-          {@html item.html}
-        </div>
+        <PluginMountSlot {item} context={{}} className="plugin-settings-section" />
       {/each}
     </div>
   </div>
@@ -457,7 +456,7 @@
     padding: 0 12px;
   }
 
-  .plugin-settings-section {
+  :global(.plugin-settings-section) {
     width: 100%;
   }
 </style>

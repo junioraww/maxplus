@@ -1,7 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { get } from 'svelte/store';
 import { pluginOn, pluginOff, pluginEmit } from './events';
-import { mountedContent, registerMount, unregisterMount } from './mount-registry';
+import {
+  mountedContent,
+  registerMount,
+  unregisterMount,
+  registerPluginSettingsHandler,
+  unregisterPluginSettingsHandler,
+} from './mount-registry';
 
 import API, {
   currentUser,
@@ -17,6 +23,7 @@ import { panelConfig, registerPluginPanelItem, unregisterPluginPanelItem } from 
 import { getEncryptionInfo } from '$lib/crypto/asymmetric';
 import { encryptMessage, obfuscate } from '$lib/crypto/messages';
 import { getChatSettings } from '$lib/stores/messages';
+import { getChatListSummaries } from '$lib/utils/chatMeta';
 import { getCurrentAccount } from '$lib/stores/accounts';
 import Dropdown from '$components/common/Dropdown.svelte';
 import { mount as svelteMount, unmount as svelteUnmount } from 'svelte';
@@ -72,28 +79,28 @@ async function fetchAsset(url, options = {}) {
   return text;
 }
 
-function makeStorage(pluginId) {
+function makeStorage(pluginId, prefix = 'plugin_storage') {
   return {
     async get(key) {
       try {
-        const val = await invoke('plugin_storage_get', { pluginId, key });
+        const val = await invoke(`${prefix}_get`, { pluginId, key });
         if (val === null || val === undefined) return undefined;
         try { return JSON.parse(val); } catch { return val; }
       } catch { return undefined; }
     },
     async set(key, value) {
-      await invoke('plugin_storage_set', {
+      await invoke(`${prefix}_set`, {
         pluginId,
         key,
         value: value === undefined ? null : JSON.stringify(value),
       });
     },
     async remove(key) {
-      await invoke('plugin_storage_set', { pluginId, key, value: null });
+      await invoke(`${prefix}_set`, { pluginId, key, value: null });
     },
     async getAll() {
       try {
-        const data = await invoke('plugin_storage_get_all', { pluginId });
+        const data = await invoke(`${prefix}_get_all`, { pluginId });
         if (!data || typeof data !== 'object') return {};
         const result = {};
         for (const [k, v] of Object.entries(data)) {
@@ -103,7 +110,7 @@ function makeStorage(pluginId) {
       } catch { return {}; }
     },
     async clear() {
-      await invoke('plugin_storage_clear', { pluginId });
+      await invoke(`${prefix}_clear`, { pluginId });
     },
   };
 }
@@ -218,6 +225,7 @@ export function buildPluginContext(manifest, pluginId) {
   const ctx = {
     manifest,
     pluginId,
+    isDev: Boolean(import.meta.env.DEV),
 
     get stores() {
       check('stores:read', 'ctx.stores');
@@ -303,6 +311,17 @@ export function buildPluginContext(manifest, pluginId) {
       return get(store);
     },
 
+    async getAccountId() {
+      check('stores:read', 'ctx.getAccountId()');
+      const acc = await getCurrentAccount().catch(() => null);
+      return Number(acc?.id ?? acc ?? 0);
+    },
+
+    getChats() {
+      check('stores:read', 'ctx.getChats()');
+      return getChatListSummaries();
+    },
+
     subscribe(store, cb) {
       check('stores:read', 'ctx.subscribe()');
       return store.subscribe(cb);
@@ -366,7 +385,12 @@ export function buildPluginContext(manifest, pluginId) {
 
     get storage() {
       check('storage', 'ctx.storage');
-      return makeStorage(pluginId);
+      return makeStorage(pluginId, 'plugin_storage');
+    },
+
+    get accountStorage() {
+      check('storage', 'ctx.accountStorage');
+      return makeStorage(pluginId, 'plugin_account_storage');
     },
 
     get vault() {
@@ -516,6 +540,10 @@ export function buildPluginContext(manifest, pluginId) {
           });
           mountHandles.push(handle);
           return handle;
+        },
+        registerSettings(handler) {
+          checkPortal('ctx.ui.registerSettings()');
+          registerPluginSettingsHandler(pluginId, handler);
         },
         mountDropdown(targetEl, opts = {}) {
           checkPortal('ctx.ui.mountDropdown()');
@@ -704,6 +732,7 @@ export function buildPluginContext(manifest, pluginId) {
         unregisterPluginPanelItem(tabId);
       }
       panelTabIds.clear();
+      unregisterPluginSettingsHandler(pluginId);
       unregisterPluginOpcodeHooks(pluginId);
       mediaPipeline.removeVideoPlugin(pluginId).catch(() => {});
       mediaPipeline.removeAudioPlugin(pluginId).catch(() => {});

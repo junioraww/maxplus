@@ -16,6 +16,7 @@
     loadPrivacySettings,
   } from "$lib/stores/privacySettings";
   import API, { currentRealChats, currentUser } from "$lib/stores/api";
+  import { getDialogPeerId as resolvePeerId, isChatBot, isServiceAccount } from "$lib/utils/chatMeta";
   import { getChat } from "$lib/stores/messages";
   import { getContact, getContactDirect, getContactDisplayName } from "$lib/stores/contacts";
   import Avatar from "$components/main/Avatar.svelte";
@@ -122,47 +123,15 @@
   }
 
   function getDialogPeerId(chat) {
-    if (!chat || chat.type !== "DIALOG") return null;
-    if (chat.participants && Object.keys(chat.participants).length > 0) {
-      const other = Object.keys(chat.participants).find(id => String(id) !== String($currentUser));
-      if (other) return Number(other);
-    }
-    if ($currentUser != null && chat.id != null) {
-      try {
-        const id = Number(BigInt(chat.id) ^ BigInt($currentUser));
-        return id > 0 ? id : null;
-      } catch (_) {
-        return null;
-      }
-    }
-    return null;
+    return resolvePeerId(chat, $currentUser);
   }
 
   function checkIsBot(chat, contact) {
-    if (chat?.isBot || chat?.bot) return true;
-    if (chat?.options) {
-      if (Array.isArray(chat.options) && (chat.options.includes("BOT") || chat.options.includes("IS_BOT"))) return true;
-      if (typeof chat.options === "object" && (chat.options.BOT === true || chat.options.IS_BOT === true || chat.options.bot === true)) return true;
-    }
-    if (contact?.isBot || contact?.bot || contact?.type === "BOT") return true;
-    if (contact?.options) {
-      if (Array.isArray(contact.options) && (contact.options.includes("BOT") || contact.options.includes("IS_BOT"))) return true;
-      if (typeof contact.options === "object" && (contact.options.BOT === true || contact.options.IS_BOT === true || contact.options.bot === true)) return true;
-    }
-    return false;
+    return isChatBot(chat, contact);
   }
 
   function isSystemServiceAccount(chat, contact) {
-    if (checkIsBot(chat, contact)) return false;
-    if (contact?.options) {
-      if (Array.isArray(contact.options) && contact.options.includes("SERVICE_ACCOUNT")) return true;
-      if (typeof contact.options === "object" && contact.options.SERVICE_ACCOUNT === true) return true;
-    }
-    if (chat?.options) {
-      if (Array.isArray(chat.options) && chat.options.includes("SERVICE_ACCOUNT")) return true;
-      if (typeof chat.options === "object" && chat.options.SERVICE_ACCOUNT === true) return true;
-    }
-    return false;
+    return isServiceAccount(chat, contact);
   }
 
   async function loadCandidates(chatList, blockedList, myId) {

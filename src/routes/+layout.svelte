@@ -39,6 +39,7 @@
   import { initProxyConfig } from "$lib/utils/proxyConfig";
   import { handleBackButton, registerBackHandler } from "$lib/utils/backButton";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { initAutoLockWatcher, loadAccountAutoLockTimer } from "$lib/stores/autoLock";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { initKeyboardTracker } from "$lib/stores/keyboard";
@@ -388,15 +389,11 @@
 {/if}
 
 {#each $pluginGlobalModals as item (item.id)}
-  <div class="plugin-global-modal" data-plugin-mount={item.pluginId || item.id}>
-    {@html item.html}
-  </div>
+  <PluginMountSlot {item} context={{}} className="plugin-global-modal" />
 {/each}
 
 {#each $pluginGlobalOverlays as item (item.id)}
-  <div class="plugin-global-overlay" data-plugin-mount={item.pluginId || item.id}>
-    {@html item.html}
-  </div>
+  <PluginMountSlot {item} context={{}} className="plugin-global-overlay" />
 {/each}
 
 <svelte:body

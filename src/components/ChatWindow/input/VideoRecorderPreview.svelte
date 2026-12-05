@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { mediaPipeline } from "$lib/services/MediaPipelineHost";
 
   export let isFallbackVideo = false;
@@ -108,9 +109,7 @@
     <img src="/icons/flip-camera.svg" alt="" width="20" height="20" />
   </button>
   {#each $pluginVideoNoteActions as item (item.id)}
-    <div class="plugin-video-note-action-wrapper" data-plugin-mount={item.pluginId || item.id}>
-      {@html item.html}
-    </div>
+    <PluginMountSlot {item} context={{}} className="plugin-video-note-action-wrapper" />
   {/each}
 </div>
 
@@ -126,7 +125,7 @@
     pointer-events: none;
   }
 
-  .plugin-video-note-action-wrapper {
+  :global(.plugin-video-note-action-wrapper) {
     position: absolute;
     bottom: 8px;
     left: 8px;

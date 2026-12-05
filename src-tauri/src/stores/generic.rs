@@ -403,13 +403,132 @@ pub async fn webapp_biometry_set(
     .map_err(|e| e.to_string())?
 }
 
-fn plugin_path(app: &AppHandle, plugin_id: &str) -> Result<PathBuf, String> {
+pub enum PluginKvScope {
+    Global,
+    Account(u64),
+    Vault(u64, Option<[u8; 32]>),
+}
+
+fn sanitize_plugin_id(plugin_id: &str) -> String {
     let safe_id: String = plugin_id
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
         .collect();
-    let name = if safe_id.is_empty() { "default" } else { &safe_id };
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("data").join("common").join("plugins").join(name))
+    if safe_id.is_empty() {
+        "default".to_string()
+    } else {
+        safe_id
+    }
+}
+
+fn plugin_kv_target(
+    root: &std::path::Path,
+    scope: PluginKvScope,
+    plugin_id: &str,
+) -> (PathBuf, Option<[u8; 32]>) {
+    let name = sanitize_plugin_id(plugin_id);
+    match scope {
+        PluginKvScope::Global => (
+            root.join("data").join("common").join("plugins").join(name),
+            None,
+        ),
+        PluginKvScope::Account(acc_id) => (
+            Paths::from_root(root, acc_id)
+                .root
+                .join("plugin_storage")
+                .join(name),
+            None,
+        ),
+        PluginKvScope::Vault(acc_id, enc_key) => (
+            Paths::from_root(root, acc_id)
+                .root
+                .join("plugin_vault")
+                .join(name),
+            enc_key,
+        ),
+    }
+}
+
+pub fn load_plugin_meta_at(root: &std::path::Path) -> Option<Value> {
+    let path = root.join("data").join("common").join("plugin_meta");
+    Storage::new(None).load(&path)
+}
+
+pub fn plugin_kv_get_at(
+    root: &std::path::Path,
+    scope: PluginKvScope,
+    plugin_id: &str,
+    key: &str,
+) -> Result<Option<String>, String> {
+    let (path, enc_key) = plugin_kv_target(root, scope, plugin_id);
+    let Some(data) = Storage::new(enc_key).load(&path) else {
+        return Ok(None);
+    };
+    Ok(data.get(key).and_then(|v| {
+        v.as_str()
+            .map(String::from)
+            .or_else(|| (!v.is_null()).then(|| v.to_string()))
+    }))
+}
+
+pub fn plugin_kv_set_at(
+    root: &std::path::Path,
+    scope: PluginKvScope,
+    plugin_id: &str,
+    key: &str,
+    value: Option<String>,
+) -> Result<(), String> {
+    let (path, enc_key) = plugin_kv_target(root, scope, plugin_id);
+    let storage = Storage::new(enc_key);
+    let mut data = storage.load(&path).unwrap_or_else(|| json!({}));
+    let obj = data
+        .as_object_mut()
+        .ok_or_else(|| "Invalid store format".to_string())?;
+    match value {
+        Some(val) => {
+            if !obj.contains_key(key) && obj.len() >= 1000 {
+                return Err("Storage limit reached".to_string());
+            }
+            obj.insert(key.to_string(), Value::String(val));
+        }
+        None => {
+            obj.remove(key);
+        }
+    }
+    storage.save(&path, &data)
+}
+
+pub fn plugin_kv_get_all_at(
+    root: &std::path::Path,
+    scope: PluginKvScope,
+    plugin_id: &str,
+) -> Result<Value, String> {
+    let (path, enc_key) = plugin_kv_target(root, scope, plugin_id);
+    Ok(Storage::new(enc_key).load(&path).unwrap_or_else(|| json!({})))
+}
+
+fn plugin_kv_clear_at(
+    root: &std::path::Path,
+    scope: PluginKvScope,
+    plugin_id: &str,
+) -> Result<(), String> {
+    let (path, _) = plugin_kv_target(root, scope, plugin_id);
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn app_root_and_scope(app: &AppHandle, per_account: bool) -> Result<(PathBuf, PluginKvScope), String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    if !per_account {
+        return Ok((root, PluginKvScope::Global));
+    }
+    let acc_id = load_accounts(app)
+        .get("current")
+        .and_then(|x| x.as_u64())
+        .ok_or_else(|| "No active account".to_string())?;
+    Ok((root, PluginKvScope::Account(acc_id)))
 }
 
 #[tauri::command]
@@ -420,22 +539,8 @@ pub async fn plugin_storage_set(
     value: Option<String>,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let path = plugin_path(&app, &plugin_id)?;
-        let storage = Storage::new(None);
-        let mut data = storage.load(&path).unwrap_or_else(|| json!({}));
-        let obj = data.as_object_mut().ok_or_else(|| "Invalid store format".to_string())?;
-        match value {
-            Some(val) => {
-                if !obj.contains_key(&key) && obj.len() >= 1000 {
-                    return Err("Storage limit reached".to_string());
-                }
-                obj.insert(key, Value::String(val));
-            }
-            None => {
-                obj.remove(&key);
-            }
-        }
-        storage.save(&path, &data)
+        let (root, scope) = app_root_and_scope(&app, false)?;
+        plugin_kv_set_at(&root, scope, &plugin_id, &key, value)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -448,22 +553,8 @@ pub async fn plugin_storage_get(
     key: String,
 ) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || {
-        let path = plugin_path(&app, &plugin_id)?;
-        let storage = Storage::new(None);
-        let data = match storage.load(&path) {
-            Some(d) => d,
-            None => return Ok(None),
-        };
-        let val = data.get(&key).and_then(|v| {
-            if let Some(s) = v.as_str() {
-                Some(s.to_string())
-            } else if !v.is_null() {
-                Some(v.to_string())
-            } else {
-                None
-            }
-        });
-        Ok(val)
+        let (root, scope) = app_root_and_scope(&app, false)?;
+        plugin_kv_get_at(&root, scope, &plugin_id, &key)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -475,9 +566,8 @@ pub async fn plugin_storage_get_all(
     plugin_id: String,
 ) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || {
-        let path = plugin_path(&app, &plugin_id)?;
-        let storage = Storage::new(None);
-        Ok(storage.load(&path).unwrap_or_else(|| json!({})))
+        let (root, scope) = app_root_and_scope(&app, false)?;
+        plugin_kv_get_all_at(&root, scope, &plugin_id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -489,11 +579,63 @@ pub async fn plugin_storage_clear(
     plugin_id: String,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let path = plugin_path(&app, &plugin_id)?;
-        if path.exists() {
-            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        let (root, scope) = app_root_and_scope(&app, false)?;
+        plugin_kv_clear_at(&root, scope, &plugin_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_account_storage_set(
+    app: AppHandle,
+    plugin_id: String,
+    key: String,
+    value: Option<String>,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let (root, scope) = app_root_and_scope(&app, true)?;
+        plugin_kv_set_at(&root, scope, &plugin_id, &key, value)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_account_storage_get(
+    app: AppHandle,
+    plugin_id: String,
+    key: String,
+) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let (root, scope) = app_root_and_scope(&app, true)?;
+        plugin_kv_get_at(&root, scope, &plugin_id, &key)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_account_storage_get_all(
+    app: AppHandle,
+    plugin_id: String,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let (root, scope) = app_root_and_scope(&app, true)?;
+        plugin_kv_get_all_at(&root, scope, &plugin_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_account_storage_clear(
+    app: AppHandle,
+    plugin_id: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let (root, scope) = app_root_and_scope(&app, true)?;
+        plugin_kv_clear_at(&root, scope, &plugin_id)
     })
     .await
     .map_err(|e| e.to_string())?

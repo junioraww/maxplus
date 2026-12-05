@@ -251,6 +251,12 @@ mod imp {
                 mgr.resolve_hook(hook_id, action, args.get("payload").cloned());
                 Ok(Value::Null)
             }
+            "reload_background_plugins" => {
+                if let Some(root) = mgr.resolve_root() {
+                    crate::plugin_bg::reload_plugins(root);
+                }
+                Ok(Value::Null)
+            }
             "set_presence" => {
                 let online = args.get("online").and_then(|v| v.as_bool()).unwrap_or(false);
                 mgr.active_client().set_presence(online).await;

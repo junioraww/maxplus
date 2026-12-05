@@ -419,6 +419,18 @@ pub async fn resolve_opcode_hook(
 }
 
 #[tauri::command]
+pub async fn reload_background_plugins(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        let _ = crate::bg_ipc::ipc_call("reload_background_plugins", json!({})).await;
+    }
+    if let Ok(dir) = app.path().app_data_dir() {
+        crate::plugin_bg::reload_plugins(dir);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn call_opcode(
     state: State<'_, AppState>,
     opcode: u16,

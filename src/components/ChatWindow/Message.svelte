@@ -19,6 +19,7 @@
   import { getMountStore } from "$lib/plugins/mount-registry";
   import { CryptoPluginRegistry } from "$lib/crypto/plugins";
   import PluginMessageCard from "$components/plugins/PluginMessageCard.svelte";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
 
   const pluginMessageHeaders = getMountStore("message:header");
   const pluginMessageFooters = getMountStore("message:footer");
@@ -432,14 +433,10 @@
 
     <div class="message-bubble-container">
       {#each $pluginMessageHeaders as item (item.id)}
-        <div class="plugin-mount-block plugin-message-header" data-plugin-mount={item.pluginId || item.id}>
-          {@html item.html}
-        </div>
+        <PluginMountSlot {item} context={{ msg, chat, chatId: chat?.id, isMe }} className="plugin-mount-block plugin-message-header" />
       {/each}
       {#each $pluginMessageDecorations as item (item.id)}
-        <div class="plugin-mount-inline plugin-message-decoration" data-plugin-mount={item.pluginId || item.id}>
-          {@html item.html}
-        </div>
+        <PluginMountSlot {item} context={{ msg, chat, chatId: chat?.id, isMe }} inline={true} className="plugin-mount-inline plugin-message-decoration" />
       {/each}
 
       {#if isStickerOnly}
@@ -751,9 +748,7 @@
       {/if}
 
       {#each $pluginMessageFooters as item (item.id)}
-        <div class="plugin-mount-block plugin-message-footer" data-plugin-mount={item.pluginId || item.id}>
-          {@html item.html}
-        </div>
+        <PluginMountSlot {item} context={{ msg, chat, chatId: chat?.id, isMe }} className="plugin-mount-block plugin-message-footer" />
       {/each}
 
       {#if transcription && transcription.expanded}

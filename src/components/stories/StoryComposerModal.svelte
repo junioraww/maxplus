@@ -31,6 +31,7 @@
   import { extractMediaSource } from "$lib/utils/mediaUtils";
   import { mediaPipeline } from "$lib/services/MediaPipelineHost";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import {
     STORY_FILTERS,
     applyFilterToImageData,
@@ -1849,9 +1850,7 @@
 
             <div class="camera-floating-side-actions">
               {#each $pluginStoryActions as item (item.id)}
-                <div class="plugin-story-action-wrapper" data-plugin-mount={item.pluginId || item.id}>
-                  {@html item.html}
-                </div>
+                <PluginMountSlot {item} context={{}} className="plugin-story-action-wrapper" />
               {/each}
 
               <button
@@ -2443,7 +2442,7 @@
     transform: scale(1.08);
   }
 
-  .plugin-story-action-wrapper {
+  :global(.plugin-story-action-wrapper) {
     display: flex;
     align-items: center;
     justify-content: center;

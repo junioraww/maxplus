@@ -4,14 +4,15 @@
   import { PERMISSION_LABELS, CATEGORY_LABELS } from "$lib/plugins/manifest";
   import { showAlert } from "$lib/utils/alert";
   import { pluginSettingsStore } from "$lib/stores/plugins";
+  import { pluginSettingsRegistry } from "$lib/plugins/mount-registry";
   import { applyPluginUpdate } from "$lib/plugins/updater";
+  import { openDialog } from "$lib/services/layerManager";
   import ConfirmModal from "$components/main/ConfirmModal.svelte";
   import Switch from "$components/common/Switch.svelte";
 
   export let plugin;
 
   let expanded = false;
-  let showConfirmDelete = false;
   let updating = false;
 
   $: isCompatible = satisfies(APP_VERSION, plugin.manifest?.minAppVersion, plugin.manifest?.maxAppVersion);
@@ -46,9 +47,17 @@
     }
   }
 
-  function confirmUninstall() {
-    showConfirmDelete = false;
-    uninstallPlugin(plugin.id);
+  async function requestUninstall() {
+    const confirmed = await openDialog(ConfirmModal, {
+      title: "Удаление плагина",
+      message: `Вы уверены, что хотите удалить плагин "${plugin.manifest?.name || plugin.id}"?`,
+      confirmText: "Удалить",
+      cancelText: "Отмена",
+      isDangerous: true,
+    });
+    if (confirmed) {
+      uninstallPlugin(plugin.id);
+    }
   }
 
   function toggleExpand() {
@@ -88,22 +97,8 @@
       <div class="header-info">
         <div class="title-row">
           <span class="plugin-name">{plugin.manifest.name}</span>
-          <span class="plugin-author">{getAuthor(plugin.manifest.author)}</span>
-        </div>
-        {#if !expanded}
-          <div class="description">{plugin.manifest.description}</div>
-        {/if}
-        <div class="badges">
-          {#if !isCompatible}
-            <span class="badge incompatible" title="Требуется Max+ {plugin.manifest.minAppVersion || ''}">Неподдерживаемая версия</span>
-          {/if}
-          {#if plugin.verificationStatus === 'verified'}
-            <span class="badge verified">✓ Проверен</span>
-          {:else}
-            <span class="badge unverified">⚠ Не проверен</span>
-          {/if}
-          {#if plugin.manifest.category}
-            <span class="badge category">{CATEGORY_LABELS[plugin.manifest.category] || plugin.manifest.category}</span>
+          {#if getAuthor(plugin.manifest.author)}
+            <span class="plugin-author">{getAuthor(plugin.manifest.author)}</span>
           {/if}
         </div>
       </div>
@@ -124,6 +119,53 @@
     </div>
   </div>
 
+  {#if !expanded && plugin.manifest.description}
+    <div class="description">{plugin.manifest.description}</div>
+  {/if}
+
+  <div class="card-footer">
+    <div class="badges">
+      {#if !isCompatible}
+        <span class="badge incompatible" title="Требуется Max+ {plugin.manifest.minAppVersion || ''}">Неподдерживаемая версия</span>
+      {/if}
+      {#if plugin.verificationStatus === 'verified'}
+        <span class="badge verified">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          <span>Проверен</span>
+        </span>
+      {:else}
+        <span class="badge unverified">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Не проверен</span>
+        </span>
+      {/if}
+      {#if plugin.manifest.category}
+        <span class="badge category">{CATEGORY_LABELS[plugin.manifest.category] || plugin.manifest.category}</span>
+      {/if}
+    </div>
+    <div class="footer-actions">
+      {#if plugin.enabled && $pluginSettingsRegistry.has(plugin.id)}
+        <button
+          class="settings-open-btn"
+          type="button"
+          on:click={() => $pluginSettingsRegistry.get(plugin.id)?.()}
+          title="Настройки плагина"
+          aria-label="Настройки плагина"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      {/if}
+      <button class="trash-btn" type="button" on:click={requestUninstall} title="Удалить плагин" aria-label="Удалить плагин">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+          <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
   {#if updateInfo}
     <div class="update-banner">
       <div class="update-info">
@@ -139,7 +181,7 @@
   {/if}
 
   {#if expanded}
-    <div class="card-details">
+  <div class="card-details">
       <div class="detail-row">
         <span class="detail-label">Версия:</span>
         <span class="detail-value">{plugin.manifest.version}</span>
@@ -164,24 +206,6 @@
       {/if}
     </div>
   {/if}
-
-  <button class="trash-btn" type="button" on:click={() => showConfirmDelete = true} title="Удалить плагин">
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-      <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
-    </svg>
-  </button>
-
-  {#if showConfirmDelete}
-    <ConfirmModal
-      title="Удаление плагина"
-      message={`Вы уверены, что хотите удалить плагин "${plugin.manifest?.name || plugin.id}"?`}
-      confirmText="Удалить"
-      cancelText="Отмена"
-      isDangerous={true}
-      on:confirm={confirmUninstall}
-      on:cancel={() => showConfirmDelete = false}
-    />
-  {/if}
 </div>
 
 
@@ -190,27 +214,26 @@
     position: relative;
     background: var(--bg-surface);
     border: 1px solid var(--border-card);
-    border-radius: 12px;
+    border-radius: 14px;
     padding: 14px;
-    padding-bottom: 22px;
     margin-bottom: 12px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
   }
 
   .card-header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
+    align-items: center;
+    gap: 10px;
   }
 
   .card-identity {
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 12px;
   }
 
@@ -264,22 +287,27 @@
 
   .title-row {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
   }
 
   .plugin-name {
     font-weight: 600;
     color: var(--text-primary);
     font-size: 16px;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .plugin-author {
     color: var(--text-muted);
-    font-size: 14px;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .description {
@@ -292,28 +320,41 @@
     line-height: 1.4;
   }
 
+  .card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 2px;
+  }
+
   .badges {
     display: flex;
-    gap: 8px;
-    margin-top: 4px;
+    align-items: center;
+    gap: 6px;
     flex-wrap: wrap;
+    min-width: 0;
   }
 
   .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 4px 8px;
     border-radius: 999px;
     font-size: 12px;
     font-weight: 500;
+    white-space: nowrap;
   }
 
   .badge.verified {
-    background: rgba(46, 204, 113, 0.15);
-    color: var(--status-success);
+    background: var(--accent-subtle);
+    color: var(--accent-primary);
   }
 
   .badge.unverified {
-    background: rgba(241, 196, 15, 0.15);
-    color: #f1c40f;
+    background: var(--bg-surface-2);
+    color: var(--text-muted);
   }
 
   .badge.category {
@@ -322,8 +363,15 @@
   }
 
   .badge.incompatible {
-    background: rgba(239, 68, 68, 0.15);
-    color: #ef4444;
+    background: var(--bg-surface-2);
+    color: var(--text-muted);
+  }
+
+  .footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
   }
 
   .incompatible-badge-btn {
@@ -343,6 +391,24 @@
     align-items: center;
     gap: 12px;
     flex-shrink: 0;
+  }
+
+  .settings-open-btn {
+    background: var(--bg-surface-secondary);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 6px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 0.2s, color 0.2s;
+  }
+
+  .settings-open-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .expand-btn {
@@ -417,20 +483,16 @@
   }
 
   .trash-btn {
-    position: absolute;
-    bottom: 12px;
-    right: 12px;
-    background: var(--bg-surface-2, rgba(255, 255, 255, 0.05));
-    color: var(--text-muted, #71717a);
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+    background: var(--bg-surface-secondary);
+    color: var(--text-muted);
+    border: 1px solid var(--border-subtle);
     padding: 6px 8px;
     border-radius: 8px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
-    z-index: 2;
+    transition: background 150ms ease, color 150ms ease;
   }
 
   .trash-btn:hover {

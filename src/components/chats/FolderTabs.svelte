@@ -3,6 +3,7 @@
   import { flip } from "svelte/animate";
   import { quintOut } from "svelte/easing";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { openDropout } from "$lib/services/layerManager";
   import FolderTabContextMenu from "$components/chats/FolderTabContextMenu.svelte";
 
@@ -251,9 +252,7 @@
 />
 
 {#each $pluginChatListHeader as item (item.id)}
-  <div class="plugin-chat-list-header" data-plugin-mount={item.pluginId || item.id}>
-    {@html item.html}
-  </div>
+  <PluginMountSlot {item} context={{}} className="plugin-chat-list-header" />
 {/each}
 
 <div class="tabs-container">

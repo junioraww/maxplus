@@ -46,3 +46,25 @@ export function getMountStore(mountPoint) {
     }
   };
 }
+
+const settingsRegistry = writable(new Map());
+export { settingsRegistry as pluginSettingsRegistry };
+
+export function registerPluginSettingsHandler(pluginId, handler) {
+  if (!pluginId || typeof handler !== 'function') return;
+  settingsRegistry.update(map => {
+    const next = new Map(map);
+    next.set(pluginId, handler);
+    return next;
+  });
+}
+
+export function unregisterPluginSettingsHandler(pluginId) {
+  if (!pluginId) return;
+  settingsRegistry.update(map => {
+    if (!map.has(pluginId)) return map;
+    const next = new Map(map);
+    next.delete(pluginId);
+    return next;
+  });
+}

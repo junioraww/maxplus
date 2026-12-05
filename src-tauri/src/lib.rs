@@ -10,6 +10,7 @@ mod files;
 pub mod media_remux;
 mod media_validator;
 pub mod notifications;
+pub mod plugin_bg;
 pub mod screen_capture;
 pub mod session;
 pub mod ssl;
@@ -301,6 +302,7 @@ pub fn run() {
             commands::refresh_background_sessions,
             commands::register_plugin_opcode_hooks,
             commands::resolve_opcode_hook,
+            commands::reload_background_plugins,
             commands::call_opcode,
             commands::logout,
             commands::disconnect,
@@ -496,6 +498,10 @@ pub fn run() {
             stores::generic::plugin_storage_get,
             stores::generic::plugin_storage_get_all,
             stores::generic::plugin_storage_clear,
+            stores::generic::plugin_account_storage_set,
+            stores::generic::plugin_account_storage_get,
+            stores::generic::plugin_account_storage_get_all,
+            stores::generic::plugin_account_storage_clear,
             stores::generic::plugin_vault_set,
             stores::generic::plugin_vault_get,
             stores::generic::plugin_vault_list_keys,

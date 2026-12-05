@@ -10,6 +10,7 @@
   import { callRecorder, callRecordSettings } from '$lib/services/callRecorder';
   import ParticipantGrid from '$components/calls/ParticipantGrid.svelte';
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
 
   const pluginCallActions = getMountStore('call:action');
   const pluginCallPanels = getMountStore('call:panel');
@@ -894,9 +895,7 @@
         </button>
 
         {#each $pluginCallActions as item (item.id)}
-          <div class="plugin-call-action-wrapper" data-plugin-mount={item.pluginId || item.id}>
-            {@html item.html}
-          </div>
+          <PluginMountSlot {item} context={{}} className="plugin-call-action-wrapper" />
         {/each}
 
         <button class="ctrl-btn ctrl-btn--hangup" on:click={onHangup} aria-label="Hang up">
@@ -907,15 +906,11 @@
   {/if}
 
   {#each $pluginCallPanels as item (item.id)}
-    <div class="plugin-call-panel-wrapper" data-plugin-mount={item.pluginId || item.id}>
-      {@html item.html}
-    </div>
+    <PluginMountSlot {item} context={{}} className="plugin-call-panel-wrapper" />
   {/each}
 
   {#each $pluginCallVideoOverlays as item (item.id)}
-    <div class="plugin-call-video-overlay" data-plugin-mount={item.pluginId || item.id}>
-      {@html item.html}
-    </div>
+    <PluginMountSlot {item} context={{}} className="plugin-call-video-overlay" />
   {/each}
 
   {#if incomingSecureRequest}

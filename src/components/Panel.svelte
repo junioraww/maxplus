@@ -5,6 +5,7 @@
   import { fade, fly } from "svelte/transition";
   import { panelConfig, CATALOG, pluginPanelItems } from "$lib/stores/panel";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { currentRealChats } from "$lib/stores/api";
 
   const pluginNavTop = getMountStore("nav:top");
@@ -188,9 +189,7 @@
 
   <div class="panel">
     {#each $pluginNavTop as item (item.id)}
-      <div class="plugin-nav-wrapper plugin-nav-top" data-plugin-nav={item.pluginId || item.id}>
-        {@html item.html}
-      </div>
+      <PluginMountSlot {item} context={{}} className="plugin-nav-wrapper plugin-nav-top" />
     {/each}
 
     {#each pages as page, index (page.id || page.name)}
@@ -267,15 +266,11 @@
     {/each}
 
     {#each $pluginNavItems as item (item.id)}
-      <div class="plugin-nav-wrapper plugin-nav-item" data-plugin-nav={item.pluginId || item.id}>
-        {@html item.html}
-      </div>
+      <PluginMountSlot {item} context={{}} className="plugin-nav-wrapper plugin-nav-item" />
     {/each}
 
     {#each $pluginNavBottom as item (item.id)}
-      <div class="plugin-nav-wrapper plugin-nav-bottom" data-plugin-nav={item.pluginId || item.id}>
-        {@html item.html}
-      </div>
+      <PluginMountSlot {item} context={{}} className="plugin-nav-wrapper plugin-nav-bottom" />
     {/each}
   </div>
 </div>
@@ -640,6 +635,12 @@
     height: 22px;
     color: var(--text-secondary, #8b929e);
     pointer-events: none;
+  }
+
+  .plugin-tab-svg :global(svg) {
+    width: 100%;
+    height: 100%;
+    display: block;
   }
 
   .option.active .plugin-tab-svg {

@@ -3,11 +3,13 @@
   import { get } from "svelte/store";
   import { currentUser } from "$lib/stores/api";
   import { getContact } from "$lib/stores/contacts";
+  import { getDialogPeerId, isChatBot, isServiceAccount, getChatDisplayTitle } from "$lib/utils/chatMeta";
   import { getAttachText, getSystemText } from "$lib/utils/attachs";
   import Session, { openChat, openProfile, get as sessionGet } from "$lib/stores/session";
   import { getChat } from "$lib/stores/messages";
   import { isChatMuted } from "$lib/utils/notifications";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { openMiniApp } from "$lib/stores/webapp";
   import { chatDrafts } from "$lib/stores/drafts";
   import { chatTypingStore } from "$lib/stores/typing";
@@ -29,32 +31,18 @@
   $: currentChat = (chatStore && $chatStore) || chat;
   $: unread = currentChat?.newMessages ?? 0;
 
-  $: peerId = (() => {
-    if (chat.type !== "DIALOG") return null;
-    if (chat.participants && Object.keys(chat.participants).length > 0) {
-      const other = Object.keys(chat.participants).find(id => String(id) !== String($currentUser));
-      if (other) return Number(other);
-    }
-    if ($currentUser != null && chat.id != null) {
-      try {
-        return Number(BigInt(chat.id) ^ BigInt($currentUser));
-      } catch (e) {
-        return null;
-      }
-    }
-    return null;
-  })();
+  $: peerId = getDialogPeerId(chat, $currentUser);
 
   $: contact = getContact(peerId);
 
   $: muted = Boolean(isChatMuted(currentChat) || isChatMuted(chat) || currentChat?.muted || currentChat?.isMuted || chat?.muted || chat?.isMuted);
-  $: isBot = $contact?.options?.includes("BOT") || chat?.options?.BOT === true || chat?.options?.IS_BOT === true;
+  $: isBot = isChatBot(chat, $contact);
   let loadedPresencePeerId = null;
   $: if (
     peerId &&
     Number(peerId) !== Number($currentUser) &&
     !isBot &&
-    !$contact?.options?.includes("SERVICE_ACCOUNT") &&
+    !isServiceAccount(chat, $contact) &&
     peerId !== loadedPresencePeerId
   ) {
     loadedPresencePeerId = peerId;
@@ -67,10 +55,7 @@
       ? Boolean(chat.isPinned)
       : Boolean(currentChat?.favIndex || currentChat?.pinned || chat?.favIndex || chat?.pinned));
 
-  $: title =
-    (currentChat?.id === 0 || chat?.id === 0)
-      ? "Избранное"
-      : currentChat?.title || chat?.title || $contact?.names?.[0]?.name || "Без названия";
+  $: title = getChatDisplayTitle(currentChat || chat, $contact, "Без названия");
 
   $: isOfficial = Boolean(
     currentChat?.official ||
@@ -364,9 +349,7 @@
     }}
   >
     {#each $pluginChatLeadings as item (item.id)}
-      <div class="plugin-mount-inline plugin-chat-leading" data-plugin-mount={item.pluginId || item.id}>
-        {@html item.html}
-      </div>
+      <PluginMountSlot {item} context={{ chat: currentChat, chatId: chat?.id }} className="plugin-mount-inline plugin-chat-leading" />
     {/each}
     <Avatar
       chat={currentChat}
@@ -392,9 +375,7 @@
           <img src="/icons/mute.svg" class="muted-icon" alt="Без звука" />
         {/if}
         {#each $pluginChatBadges as item (item.id)}
-          <span class="plugin-mount-inline plugin-chat-badge" data-plugin-mount={item.pluginId || item.id}>
-            {@html item.html}
-          </span>
+          <PluginMountSlot {item} context={{ chat: currentChat, chatId: chat?.id }} inline={true} className="plugin-mount-inline plugin-chat-badge" />
         {/each}
       </div>
 
@@ -413,9 +394,7 @@
           <img src="/icons/pin.svg" class="pin-icon" alt="" />
         {/if}
         {#each $pluginChatTrailings as item (item.id)}
-          <span class="plugin-mount-inline plugin-chat-trailing" data-plugin-mount={item.pluginId || item.id}>
-            {@html item.html}
-          </span>
+          <PluginMountSlot {item} context={{ chat: currentChat, chatId: chat?.id }} inline={true} className="plugin-mount-inline plugin-chat-trailing" />
         {/each}
       </div>
     </div>

@@ -14,6 +14,7 @@ const KNOWN_PERMISSIONS = new Set([
   'storage',
   'events',
   'media',
+  'background',
 ]);
 
 const KNOWN_MOUNT_POINTS = new Set([
@@ -94,6 +95,15 @@ export function validateManifest(manifest, files) {
     throw new PluginLoadError('MISSING_ENTRY_SCRIPT', `Entry script "${manifest.entry}" not found in archive`);
   }
 
+  if (manifest.background !== undefined && manifest.background !== null) {
+    if (typeof manifest.background !== 'string' || !files.has(manifest.background)) {
+      throw new PluginLoadError('MISSING_BACKGROUND_SCRIPT', `Background script "${manifest.background}" not found in archive`);
+    }
+    if (!Array.isArray(manifest.permissions) || !manifest.permissions.includes('background')) {
+      throw new PluginLoadError('MISSING_PERMISSION', 'Background script requires "background" permission');
+    }
+  }
+
   const permissions = manifest.permissions || [];
   for (const perm of permissions) {
     if (!KNOWN_PERMISSIONS.has(perm)) {
@@ -136,6 +146,7 @@ export const PERMISSION_LABELS = {
   'stores:read': 'Чтение сообщений, чатов и профиля',
   'stores:write': 'Изменение состояния приложения',
   'api:call': 'Выполнение запросов к API мессенджера',
+  'api:intercept': 'Перехват и обработка входящих и исходящих сообщений',
   'network': 'Внешние сетевые запросы',
   'crypto': 'Пользовательские алгоритмы шифрования',
   'vault': 'Зашифрованное хранилище секретов аккаунта',
@@ -144,6 +155,7 @@ export const PERMISSION_LABELS = {
   'storage': 'Локальное сохранение данных на устройстве',
   'events': 'Отслеживание событий (сообщения, чаты)',
   'media': 'Обработка видео и аудио потоков',
+  'background': 'Фоновая работа при закрытом приложении',
 };
 
 export const CATEGORY_LABELS = {

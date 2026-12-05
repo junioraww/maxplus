@@ -131,6 +131,7 @@
   import { createMessagesLoader, BATCH_SIZE } from "$components/ChatWindow/chatMessagesLoader";
   import { createChatScrollController } from "$components/ChatWindow/chatScrollController";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
 
   const pluginChatBackground = getMountStore("chat:background");
   const pluginChatFooter = getMountStore("chat:footer");
@@ -2376,9 +2377,7 @@
     id="scroll"
   >
     {#each $pluginChatBackground as item (item.id)}
-      <div class="plugin-chat-background" data-plugin-mount={item.pluginId || item.id}>
-        {@html item.html}
-      </div>
+      <PluginMountSlot {item} context={{ chat, chatId: chat?.id }} className="plugin-chat-background" />
     {/each}
 
     <div
@@ -2614,9 +2613,7 @@
   {/if}
 
   {#each $pluginChatFooter as item (item.id)}
-    <div class="plugin-chat-footer" data-plugin-mount={item.pluginId || item.id}>
-      {@html item.html}
-    </div>
+    <PluginMountSlot {item} context={{ chat, chatId: chat?.id }} className="plugin-chat-footer" />
   {/each}
 
   <ScrollDownButton
