@@ -222,6 +222,9 @@
 
   .plugin-portal-screen-content {
     flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
     padding: 14px 16px calc(20px + var(--safe-bottom, 0px));
   }

@@ -9,6 +9,7 @@
   import { CallService } from "$lib/services/CallService";
   import { activeCall, CALL_PHASE } from "$lib/stores/calls";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { showAlert } from "$lib/utils/alert";
   import { openScreen } from "$lib/services/layerManager";
 
@@ -252,9 +253,7 @@
         on:click={handleProfileClick}
       >
         {#each $pluginHeaderLeadings as item (item.id)}
-          <div class="plugin-mount-inline plugin-header-leading" data-plugin-mount={item.pluginId || item.id}>
-            {@html item.html}
-          </div>
+          <PluginMountSlot {item} context={{ chat, chatId: chat?.id, avatarUserId }} className="plugin-mount-inline plugin-header-leading" />
         {/each}
         <div class="toolbar-avatar-wrap">
           <Avatar size={40} {chat} {title} contactId={avatarUserId} allowStories={true} style="cursor: pointer; flex-shrink: 0;"/>
@@ -263,9 +262,7 @@
           <span class="title type-toolbar-title">{title}</span>
           <span class="presence type-subtitle"><Signature {chat} contactId={avatarUserId} /></span>
           {#each $pluginHeaderInfos as item (item.id)}
-            <div class="plugin-mount-block plugin-header-info" data-plugin-mount={item.pluginId || item.id}>
-              {@html item.html}
-            </div>
+            <PluginMountSlot {item} context={{ chat, chatId: chat?.id, avatarUserId }} className="plugin-mount-block plugin-header-info" />
           {/each}
         </div>
       </div>
@@ -273,9 +270,7 @@
 
     <div class="align-right">
       {#each $pluginHeaderActions as item (item.id)}
-        <div class="plugin-mount-inline plugin-header-action" data-plugin-mount={item.pluginId || item.id}>
-          {@html item.html}
-        </div>
+        <PluginMountSlot {item} context={{ chat, chatId: chat?.id, avatarUserId }} className="plugin-mount-inline plugin-header-action" />
       {/each}
 
       {#if canCall || chat?.type === "CHAT"}
@@ -699,10 +694,9 @@
     font-size: 10px;
     line-height: 1;
     overflow: hidden;
-    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
   }
 
-  .plugin-mount-inline {
+  :global(.plugin-mount-inline) {
     display: flex;
     align-items: center;
     justify-content: center;

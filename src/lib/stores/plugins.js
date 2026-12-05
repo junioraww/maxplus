@@ -64,6 +64,7 @@ function createPluginStore() {
     };
     try {
       await invoke('common_store_save', { store: 'plugin_meta', data: serializable });
+      invoke('reload_background_plugins').catch(() => {});
     } catch (e) {
       console.error('[plugins] persist error:', e);
     }

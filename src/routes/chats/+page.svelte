@@ -13,6 +13,7 @@
   import MediaPlaybackHeader from "$components/media/MediaPlaybackHeader.svelte";
   import { activeMedia } from "$lib/stores/mediaPlayback";
   import { panelSlider } from "$lib/utils/panelSlider";
+  import { getDialogPeerId } from "$lib/utils/chatMeta";
 
   let storiesTrayEl;
   let isStoriesExpanded = true;
@@ -297,18 +298,8 @@
   };
 
   function resolveDirectPeerId(chat, myUserId) {
-    if (!chat) return null;
-    const myStr = String(myUserId);
-    if (chat.participants && typeof chat.participants === "object") {
-      const other = Object.keys(chat.participants).find((p) => String(p) !== myStr);
-      if (other) return String(other);
-    }
-    if (chat.id != null && myUserId != null) {
-      try {
-        return (BigInt(chat.id) ^ BigInt(myUserId)).toString();
-      } catch {}
-    }
-    return null;
+    const pid = getDialogPeerId(chat, myUserId);
+    return pid != null ? String(pid) : null;
   }
 
   function inspectChatCategory(chat, myUserId, contactIdSet) {

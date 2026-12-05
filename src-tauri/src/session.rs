@@ -646,6 +646,33 @@ impl SessionManager {
                 );
             }
 
+            if opcode == 128 {
+                #[cfg(target_os = "android")]
+                let in_bg = !is_active || !self.is_ui_attached() || !crate::daemon::is_app_foreground();
+                #[cfg(not(target_os = "android"))]
+                let in_bg = !is_active || !self.is_ui_attached();
+
+                if in_bg {
+                    if let (Some(ref root), Some(msg)) = (&root_opt, filtered_payload.get("message")) {
+                        let chat_id = as_i64(filtered_payload.get("chatId")).unwrap_or(0);
+                        let sender_id = as_i64(msg.get("sender")).unwrap_or(0);
+                        let self_uid = server_uid.unwrap_or(0) as i64;
+                        if chat_id != 0 && self_uid != 0 && sender_id != self_uid {
+                            crate::plugin_bg::dispatch_incoming_message(
+                                root.clone(),
+                                local_id,
+                                self_uid,
+                                is_active,
+                                get_crypto_key(local_id),
+                                client.clone(),
+                                chat_id,
+                                msg.clone(),
+                            );
+                        }
+                    }
+                }
+            }
+
             #[cfg(target_os = "android")]
             if should_notify && allow_bg_notify && (!crate::daemon::is_app_foreground() || !is_active) {
                 let dir_opt = self

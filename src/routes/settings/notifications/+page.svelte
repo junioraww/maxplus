@@ -11,6 +11,7 @@
   import API, { currentUser, currentRealChats } from "$lib/stores/api";
   import { getChat } from "$lib/stores/messages";
   import { getContact } from "$lib/utils/caching";
+  import { getDialogPeerId, getChatDisplayTitle } from "$lib/utils/chatMeta";
   import Avatar from "$components/main/Avatar.svelte";
   import {
     clientNotificationsEnabled,
@@ -83,35 +84,14 @@
   }
 
   function getPeerId(chat) {
-    if (chat?.type === "DIALOG") {
-      if (chat.participants && Object.keys(chat.participants).length > 0) {
-        const other = Object.keys(chat.participants).find((id) => String(id) !== String($currentUser));
-        if (other) return Number(other);
-      }
-      if (chat.id && $currentUser) {
-        try {
-          const pId = Number(BigInt(chat.id) ^ BigInt($currentUser));
-          return pId > 0 ? pId : null;
-        } catch {
-          return null;
-        }
-      }
-    }
-    return null;
+    return getDialogPeerId(chat, $currentUser);
   }
 
   function getTitle(chat) {
-    if (chat.id === 0) return "Избранное";
-    if (chat.title) return chat.title;
-    if (chat.type === "DIALOG") {
-      const peerId = getPeerId(chat);
-      if (peerId) {
-        const contactStore = getContact(peerId);
-        const contact = contactStore ? get(contactStore) : null;
-        if (contact?.names?.[0]?.name) return contact.names[0].name;
-      }
-    }
-    return "Чат";
+    const peerId = getPeerId(chat);
+    const contactStore = peerId ? getContact(peerId) : null;
+    const contact = contactStore ? get(contactStore) : null;
+    return getChatDisplayTitle(chat, contact, "Чат");
   }
 
   async function handleUnmute(chatId) {

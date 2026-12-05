@@ -5,6 +5,7 @@
   import { get } from "svelte/store";
   import { pluginOn, pluginOff } from "$lib/plugins/events";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
 
   const dispatch = createEventDispatcher();
 
@@ -2083,9 +2084,7 @@
         </button>
 
         {#each $pluginInputLeft as item (item.id)}
-          <div class="plugin-mount-inline plugin-input-left" data-plugin-mount={item.pluginId || item.id}>
-            {@html item.html}
-          </div>
+          <PluginMountSlot {item} context={{ chat, chatId: chat?.id }} className="plugin-mount-inline plugin-input-left" />
         {/each}
 
         <div class="input-container" class:focused={false}>
@@ -2228,14 +2227,10 @@
         </button>
 
         {#each $pluginInputRight as item (item.id)}
-          <div class="plugin-mount-inline plugin-input-right" data-plugin-mount={item.pluginId || item.id}>
-            {@html item.html}
-          </div>
+          <PluginMountSlot {item} context={{ chat, chatId: chat?.id }} className="plugin-mount-inline plugin-input-right" />
         {/each}
         {#each $pluginInputAction as item (item.id)}
-          <div class="plugin-mount-inline plugin-input-action" data-plugin-mount={item.pluginId || item.id}>
-            {@html item.html}
-          </div>
+          <PluginMountSlot {item} context={{ chat, chatId: chat?.id }} className="plugin-mount-inline plugin-input-action" />
         {/each}
 
         {#if newMessage.length || attaches.length || ($forwardDraft && $forwardDraft.messages?.length > 0)}
@@ -2496,7 +2491,7 @@
     opacity: 0.5;
   }
 
-  .plugin-mount-inline {
+  :global(.plugin-mount-inline) {
     display: flex;
     align-items: center;
     justify-content: center;
