@@ -81,7 +81,7 @@ pub async fn download(
             .map_err(|e| e.to_string())?
     } else {
         let target = remote_url.unwrap_or(url);
-        let client = rumax::create_http_client();
+        let client = crate::session::manager().active_client().http_client().await;
         client.get(&target)
             .send()
             .await
@@ -144,7 +144,7 @@ pub async fn download(
             .map_err(|e| e.to_string())?
     } else {
         let target = remote_url.unwrap_or(url);
-        let client = rumax::create_http_client();
+        let client = crate::session::manager().active_client().http_client().await;
         client.get(&target)
             .send()
             .await
