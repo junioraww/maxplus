@@ -162,15 +162,21 @@ pub fn run() {
             _ => PermissionResponse::Default,
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let close_to_tray = false;
-                if close_to_tray {
-                    window.hide().ok();
-                    api.prevent_close();
-                } else {
-                    crate::stores::storage::flush_pending_writes();
-                    window.app_handle().exit(0);
+            match event {
+                WindowEvent::Focused(focused) => {
+                    crate::daemon::set_app_foreground(*focused);
                 }
+                WindowEvent::CloseRequested { api, .. } => {
+                    let close_to_tray = false;
+                    if close_to_tray {
+                        window.hide().ok();
+                        api.prevent_close();
+                    } else {
+                        crate::stores::storage::flush_pending_writes();
+                        window.app_handle().exit(0);
+                    }
+                }
+                _ => {}
             }
         });
 

@@ -330,7 +330,11 @@ pub async fn set_presence(state: State<'_, AppState>, online: bool) -> Result<()
         let _ = crate::bg_ipc::ipc_call("set_presence", json!({ "online": online })).await;
         return Ok(());
     }
-    state.client().set_presence(online).await;
+    let client = state.client();
+    client.set_presence(online).await;
+    if client.is_connected().await && client.is_synced().await {
+        let _ = client.call(1, json!({ "interactive": online })).await;
+    }
     Ok(())
 }
 

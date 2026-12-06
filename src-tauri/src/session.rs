@@ -1247,7 +1247,12 @@ impl SessionManager {
             client.set_user_id(uid).await;
         }
         client.set_token(token).await;
-        client.set_presence(interactive).await;
+        let effective_presence = if interactive {
+            meta.get("presence").and_then(|v| v.as_bool()).unwrap_or(true)
+        } else {
+            false
+        };
+        client.set_presence(effective_presence).await;
 
         if needs_connect {
             let client_proxy =

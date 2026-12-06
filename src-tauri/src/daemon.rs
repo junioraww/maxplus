@@ -275,10 +275,24 @@ pub fn set_app_foreground(in_foreground: bool) {
         let mgr = crate::session::manager();
         let client = mgr.active_client();
         async move {
-            client.set_presence(in_foreground).await;
+            let effective_presence = if in_foreground {
+                if let (Some(lid), Some(root)) =
+                    (mgr.active_local_id_value().await, mgr.resolve_root())
+                {
+                    crate::stores::accounts::resolve_account_creds_at(&root, Some(lid))
+                        .ok()
+                        .and_then(|(_, _, _, _, m)| m.get("presence").and_then(|v| v.as_bool()))
+                        .unwrap_or(true)
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            client.set_presence(effective_presence).await;
             if client.is_connected().await && client.is_synced().await {
                 if client
-                    .call(1, serde_json::json!({ "interactive": in_foreground }))
+                    .call(1, serde_json::json!({ "interactive": effective_presence }))
                     .await
                     .is_err()
                 {
