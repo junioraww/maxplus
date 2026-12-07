@@ -253,6 +253,13 @@ pub async fn set_background_notifications_enabled(
     Ok(())
 }
 
+static PRESENCE_UPDATE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+pub fn presence_update_lock() -> &'static tokio::sync::Mutex<()> {
+    &PRESENCE_UPDATE_LOCK
+}
+
 pub fn set_app_foreground(in_foreground: bool) {
     let prev = APP_IN_FOREGROUND.swap(in_foreground, Ordering::SeqCst);
     if prev == in_foreground {
@@ -273,12 +280,12 @@ pub fn set_app_foreground(in_foreground: bool) {
 
     let spawn_update = || {
         let mgr = crate::session::manager();
-        let client = mgr.active_client();
+        let (client, lid_opt) = mgr.active_client_and_local_id();
+        let root_opt = mgr.resolve_root();
         async move {
+            let _presence_guard = presence_update_lock().lock().await;
             let effective_presence = if in_foreground {
-                if let (Some(lid), Some(root)) =
-                    (mgr.active_local_id_value().await, mgr.resolve_root())
-                {
+                if let (Some(lid), Some(root)) = (lid_opt, root_opt) {
                     crate::stores::accounts::resolve_account_creds_at(&root, Some(lid))
                         .ok()
                         .and_then(|(_, _, _, _, m)| m.get("presence").and_then(|v| v.as_bool()))
@@ -289,6 +296,9 @@ pub fn set_app_foreground(in_foreground: bool) {
             } else {
                 false
             };
+            if in_foreground && !is_app_foreground() {
+                return;
+            }
             client.set_presence(effective_presence).await;
             if client.is_connected().await && client.is_synced().await {
                 if client
@@ -296,6 +306,7 @@ pub fn set_app_foreground(in_foreground: bool) {
                     .await
                     .is_err()
                 {
+                    drop(_presence_guard);
                     if in_foreground && !client.probe_liveness().await {
                         if is_daemon_running() {
                             trigger_daemon_reconnect();

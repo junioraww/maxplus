@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::storage::{
-    crypto_key, derive_key, generate_salt, hash_key, insert_crypto_key, remove_crypto_key, verify_hash,
-    collect_all_account_files, migrate_all_files, Paths, Storage,
+    crypto_key, derive_key, generate_salt, get_crypto_key, hash_key, insert_crypto_key,
+    remove_crypto_key, verify_hash, collect_all_account_files, migrate_all_files, Paths, Storage,
 };
 use super::cache::CACHE_INDEX_CACHE;
 use super::chats::CHAT_SETTINGS_CACHE;
@@ -22,6 +22,17 @@ pub static ACCOUNT_CACHE: LazyLock<RwLock<HashMap<u64, Value>>> =
 
 fn accounts_path(app: &AppHandle) -> PathBuf {
     app.path().app_data_dir().unwrap().join("accounts")
+}
+
+pub fn load_accounts_at(root: &std::path::Path) -> Value {
+    Storage::new(None)
+        .load(root.join("accounts"))
+        .unwrap_or_else(|| {
+            json!({
+                "accounts": [],
+                "current": null
+            })
+        })
 }
 
 pub fn load_accounts(app: &AppHandle) -> Value {
@@ -35,17 +46,27 @@ pub fn load_accounts(app: &AppHandle) -> Value {
         })
 }
 
-pub fn check_account_encryption(app: &AppHandle, account: u64) -> Result<Option<[u8; 32]>, String> {
-    let store = load_accounts(app);
+pub fn check_account_encryption_at(
+    root: &std::path::Path,
+    account: u64,
+    key: Option<[u8; 32]>,
+) -> Result<Option<[u8; 32]>, String> {
+    let store = load_accounts_at(root);
     let entry = store["accounts"]
         .as_array()
         .and_then(|a| a.iter().find(|x| x["id"] == account));
     let is_enc = entry.map(|x| !x["encryption"].is_null()).unwrap_or(false);
-    let key = crypto_key(app, account);
-    if is_enc && key.is_none() {
+    let resolved = key.or_else(|| get_crypto_key(account));
+    if is_enc && resolved.is_none() {
         return Err("Account is encrypted and locked".into());
     }
-    Ok(key)
+    Ok(resolved)
+}
+
+pub fn check_account_encryption(app: &AppHandle, account: u64) -> Result<Option<[u8; 32]>, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let key = crypto_key(app, account);
+    check_account_encryption_at(&root, account, key)
 }
 
 pub fn save_accounts(app: &AppHandle, data: &Value) -> Result<(), String> {

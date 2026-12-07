@@ -49,6 +49,9 @@ import { authenticateHardware, checkHardwareBiometry } from '$lib/services/hardw
 
 async function fetchAsset(url, options = {}) {
   const { sha256, type = 'text', headers, mode } = options;
+  if (type === 'script' && !sha256 && /^https:\/\//i.test(url)) {
+    return await import(/* @vite-ignore */ url);
+  }
   const res = await fetch(url, { headers, mode, cache: 'force-cache' });
   if (!res.ok) throw new Error(`Failed to fetch asset (${res.status} ${res.statusText})`);
   const buffer = await res.arrayBuffer();
@@ -163,6 +166,8 @@ function removeCSS(el) {
 }
 
 export function buildPluginContext(manifest, pluginId) {
+  let disposed = false;
+  let settingsRegistered = false;
   const styleHandles = [];
   const mountHandles = [];
   const eventBindings = [];
@@ -364,7 +369,29 @@ export function buildPluginContext(manifest, pluginId) {
     get net() {
       check('network', 'ctx.net');
       return {
-        fetch: (url, options) => proxyFetch(url, options),
+        fetch: async (url, options) => {
+          const res = await proxyFetch(url, options);
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          const headersObj = {};
+          res.headers.forEach((v, k) => {
+            headersObj[k] = v;
+          });
+          return {
+            ok: res.ok,
+            status: res.status,
+            statusText: res.statusText,
+            headers: headersObj,
+            async arrayBuffer() {
+              return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            },
+            async text() {
+              return new TextDecoder().decode(bytes);
+            },
+            async json() {
+              return JSON.parse(new TextDecoder().decode(bytes));
+            },
+          };
+        },
       };
     },
 
@@ -498,6 +525,8 @@ export function buildPluginContext(manifest, pluginId) {
         },
         registerSettings(handler) {
           checkPortal('ctx.ui.registerSettings()');
+          if (disposed) return;
+          settingsRegistered = true;
           registerPluginSettingsHandler(pluginId, handler);
         },
         mountDropdown(targetEl, opts = {}) {
@@ -669,6 +698,7 @@ export function buildPluginContext(manifest, pluginId) {
     },
 
     _cleanup() {
+      disposed = true;
       for (const el of styleHandles) removeCSS(el);
       styleHandles.length = 0;
       for (const handle of mountHandles) unregisterMount(handle);
@@ -687,7 +717,10 @@ export function buildPluginContext(manifest, pluginId) {
         unregisterPluginPanelItem(tabId);
       }
       panelTabIds.clear();
-      unregisterPluginSettingsHandler(pluginId);
+      if (settingsRegistered) {
+        unregisterPluginSettingsHandler(pluginId);
+        settingsRegistered = false;
+      }
       unregisterPluginOpcodeHooks(pluginId);
       mediaPipeline.removeVideoPlugin(pluginId).catch(() => {});
       mediaPipeline.removeAudioPlugin(pluginId).catch(() => {});

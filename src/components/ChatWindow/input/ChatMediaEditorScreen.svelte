@@ -63,13 +63,24 @@
     }
   }
 
+  function replaceFileExtension(name, nextExt) {
+    if (!name || typeof name !== "string") return `edited.${nextExt}`;
+    const dotIdx = name.lastIndexOf(".");
+    const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
+    return `${base}.${nextExt}`;
+  }
+
   function applyEditedResult(item, { path, isVideo }) {
+    const nextIsVideo = Boolean(isVideo);
+    const nextMime = nextIsVideo ? "video/mp4" : "image/jpeg";
+    const nextName = replaceFileExtension(item.name, nextIsVideo ? "mp4" : "jpg");
     const editedItem = {
       ...item,
       path,
       thumb_path: path,
-      is_video: Boolean(isVideo),
-      mime_type: isVideo ? "video/mp4" : item.mime_type || "image/jpeg",
+      name: nextName,
+      is_video: nextIsVideo,
+      mime_type: nextMime,
     };
     localItems = localItems.map((m) => (m.path === item.path ? editedItem : m));
     if (typeof onItemEdited === "function") {

@@ -368,13 +368,18 @@ pub fn active_http_user_agent() -> String {
         .unwrap_or_else(|| rumax::constants::Constants::MOBILE_HTTP_USER_AGENT.to_string())
 }
 
-pub fn build_async_http_client(proxy_cfg: Option<&ProxyConfig>) -> reqwest::Client {
-    let builder = rumax::http_client_builder_for(proxy_cfg).user_agent(active_http_user_agent());
+pub fn build_async_http_client_with_ua(proxy_cfg: Option<&ProxyConfig>, ua: &str) -> reqwest::Client {
+    let builder = rumax::http_client_builder_for(proxy_cfg).user_agent(ua);
     rumax::build_safe_http_client(builder)
+}
+
+pub fn build_async_http_client(proxy_cfg: Option<&ProxyConfig>) -> reqwest::Client {
+    build_async_http_client_with_ua(proxy_cfg, &active_http_user_agent())
 }
 
 pub fn active_http_client() -> reqwest::Client {
     let (ver, effective) = active_http_proxy_state();
+    let built_ua = active_http_user_agent();
     if let Ok(lock) = CACHED_ASYNC_HTTP_CLIENT.read() {
         if lock.0 == ver {
             if let Some(ref client) = lock.1 {
@@ -382,9 +387,11 @@ pub fn active_http_client() -> reqwest::Client {
             }
         }
     }
-    let built = build_async_http_client(effective.as_ref());
+    let built = build_async_http_client_with_ua(effective.as_ref(), &built_ua);
     if let Ok(mut lock) = CACHED_ASYNC_HTTP_CLIENT.write() {
-        if ACTIVE_HTTP_PROXY.read().map(|g| g.0).unwrap_or(ver) == ver {
+        let same_ver = ACTIVE_HTTP_PROXY.read().map(|g| g.0).unwrap_or(ver) == ver;
+        let same_ua = active_http_user_agent() == built_ua;
+        if same_ver && same_ua {
             *lock = (ver, Some(built.clone()));
         }
     }

@@ -347,9 +347,15 @@ export async function openStoriesViewer(initialOwnerId, initialStoryId = null) {
     {},
     {
       onClose: () => {
-        activeViewerLayerId = null;
-        activeStoryViewer.set(null);
-      }
+        if (activeViewerLayerId === res.id) {
+          activeViewerLayerId = null;
+          activeStoryViewer.set(null);
+        }
+      },
+      onBack: () => {
+        closeStoriesViewer();
+        return false;
+      },
     }
   );
   activeViewerLayerId = res.id;

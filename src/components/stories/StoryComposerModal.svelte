@@ -835,6 +835,7 @@
   }
 
   async function handleAudioSelected(e) {
+    if (composerState?.disableVideoSwitch) return;
     const file = e.target.files?.[0];
     if (!file) return;
     audioTrackFile = file;
@@ -1439,31 +1440,6 @@
       if (img.width && img.height) {
         const imgRatio = img.width / img.height;
 
-        if (isNon916 && !isAttachmentMode) {
-          const blurCanvas = document.createElement("canvas");
-          blurCanvas.width = 32;
-          blurCanvas.height = 56;
-          const blurCtx = blurCanvas.getContext("2d");
-          if (blurCtx) {
-            blurCtx.drawImage(img, 0, 0, 32, 56);
-            ctx.save();
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = "high";
-            let bgW = canvas.width * 1.15;
-            let bgH = (canvas.width / imgRatio) * 1.15;
-            if (bgH < canvas.height * 1.15) {
-              bgH = canvas.height * 1.15;
-              bgW = canvas.height * imgRatio * 1.15;
-            }
-            const bgX = (canvas.width - bgW) / 2;
-            const bgY = (canvas.height - bgH) / 2;
-            ctx.drawImage(blurCanvas, bgX, bgY, bgW, bgH);
-            ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.restore();
-          }
-        }
-
         if (selectedFilter !== "none") {
           const f = FILTERS.find((x) => x.id === selectedFilter);
           if (f && f.css !== "none") ctx.filter = f.css;
@@ -1567,7 +1543,7 @@
     const hasTrim = trimStart > 0.05 || (videoDuration > 0 && trimEnd < videoDuration - 0.05);
     const hasCrop = cropRect.w < 0.999 || cropRect.h < 0.999 || cropRect.x > 0.001 || cropRect.y > 0.001;
 
-    if (hasTrim || hasCrop || hasLayers || hasDoodle || hasFilter) {
+    if (hasTrim || hasCrop || hasLayers || hasDoodle || hasFilter || isAudioMuted) {
       statusMessage = "Обработка видео...";
       if (videoMainEl) {
         try {
@@ -1605,7 +1581,8 @@
             layers,
             doodleCanvas,
             previewWidth,
-            filterCss
+            filterCss,
+            muted: isAudioMuted
           });
           return new Blob([cutBytes], { type: "video/mp4" });
         } catch {}
@@ -1726,13 +1703,16 @@
     selectedFilter !== "none" ||
     isCropApplied ||
     Boolean(audioTrackFile) ||
-    mediaZoom > 1.01 ||
+    isPhotoToVideo ||
+    Math.abs(mediaZoom - 1) > 0.01 ||
     Math.abs(mediaPanX) > 1 ||
     Math.abs(mediaPanY) > 1;
 
   function resetAllEdits() {
     doodleCanvas?.clear?.();
     layers = [];
+    overlayHistory = [[]];
+    overlayHistoryIndex = 0;
     selectedLayerId = null;
     editingLayerId = null;
     selectedFilter = "none";
@@ -1742,6 +1722,7 @@
     cropOverlayRef?.reset?.();
     audioTrackFile = null;
     audioTrackName = "";
+    isPhotoToVideo = false;
     mediaZoom = 1.0;
     mediaPanX = 0;
     mediaPanY = 0;
@@ -2121,19 +2102,13 @@
               </button>
             {/if}
 
-            {#if mediaType === "photo"}
+            {#if mediaType === "photo" && !composerState?.disableVideoSwitch}
               <label class="att-tool-btn" title="Музыка" aria-label="Добавить музыку">
                 <img src="/icons/stories/music.svg" alt="" width="20" height="20" />
                 <input
                   type="file"
                   accept="audio/*"
-                  on:change={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      audioTrackFile = file;
-                      audioTrackName = file.name || "";
-                    }
-                  }}
+                  on:change={handleAudioSelected}
                   style="display: none;"
                 />
               </label>
@@ -2252,7 +2227,7 @@
           </button>
         {:else}
           <div class="footer-control-row">
-            {#if mediaType === "photo"}
+            {#if mediaType === "photo" && !composerState?.disableVideoSwitch}
               <div class="sliding-switch-container">
                 <div
                   class="sliding-switch-pill"

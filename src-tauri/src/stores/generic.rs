@@ -7,6 +7,7 @@ use super::accounts::{check_account_encryption, load_accounts};
 use super::storage::{crypto_key, get_crypto_key, Paths, Storage};
 
 static SETTINGS_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static PLUGIN_KV_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 const GLOBAL_SETTINGS_KEYS: &[&str] = &[
     "theme",
@@ -421,6 +422,14 @@ fn sanitize_plugin_id(plugin_id: &str) -> String {
     }
 }
 
+fn encode_plugin_id_hex(plugin_id: &str) -> String {
+    plugin_id
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn plugin_kv_target(
     root: &std::path::Path,
     scope: PluginKvScope,
@@ -436,7 +445,7 @@ fn plugin_kv_target(
             Paths::from_root(root, acc_id)
                 .root
                 .join("plugin_storage")
-                .join(name),
+                .join(encode_plugin_id_hex(plugin_id)),
             None,
         ),
         PluginKvScope::Vault(acc_id, enc_key) => (
@@ -471,6 +480,29 @@ pub fn plugin_kv_get_at(
     }))
 }
 
+fn acquire_plugin_kv_file_lock(path: &std::path::Path) -> Result<std::fs::File, String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Invalid plugin storage path".to_string())?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let lock_dir = parent.join(".locks");
+    std::fs::create_dir_all(&lock_dir).map_err(|e| e.to_string())?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid plugin storage filename".to_string())?;
+    let lock_path = lock_dir.join(format!("{file_name}.lock"));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| e.to_string())?;
+    file.lock().map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
 pub fn plugin_kv_set_at(
     root: &std::path::Path,
     scope: PluginKvScope,
@@ -480,6 +512,8 @@ pub fn plugin_kv_set_at(
 ) -> Result<(), String> {
     let (path, enc_key) = plugin_kv_target(root, scope, plugin_id);
     let storage = Storage::new(enc_key);
+    let _guard = PLUGIN_KV_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = acquire_plugin_kv_file_lock(&path)?;
     let mut data = storage.load(&path).unwrap_or_else(|| json!({}));
     let obj = data
         .as_object_mut()
@@ -513,6 +547,8 @@ fn plugin_kv_clear_at(
     plugin_id: &str,
 ) -> Result<(), String> {
     let (path, _) = plugin_kv_target(root, scope, plugin_id);
+    let _guard = PLUGIN_KV_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = acquire_plugin_kv_file_lock(&path)?;
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| e.to_string())?;
     }

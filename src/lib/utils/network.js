@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isTauri } from "$lib/utils/browserShim";
 
 function isTauriRuntime() {
-  return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__);
+  return isTauri();
 }
 
 function isLocalHttpUrl(rawUrl) {
@@ -9,27 +10,39 @@ function isLocalHttpUrl(rawUrl) {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
     const host = parsed.hostname.toLowerCase();
-    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+    return (
+      host === "127.0.0.1" ||
+      host === "localhost" ||
+      host === "asset.localhost" ||
+      host === "::1" ||
+      host === "[::1]"
+    );
   } catch {
     return true;
   }
 }
 
-function mergeHeaders(target, source) {
-  if (!source) return;
+function normalizeHeaders(source) {
+  const normalized = new Headers();
+  if (!source) return {};
   if (source instanceof Headers) {
     source.forEach((v, k) => {
-      target[k] = v;
+      normalized.append(k, v);
     });
   } else if (Array.isArray(source)) {
     for (const [k, v] of source) {
-      target[k] = v;
+      normalized.append(k, String(v));
     }
   } else if (typeof source === "object") {
     for (const [k, v] of Object.entries(source)) {
-      if (v !== undefined && v !== null) target[k] = String(v);
+      if (v !== undefined && v !== null) normalized.append(k, String(v));
     }
   }
+  const out = {};
+  normalized.forEach((v, k) => {
+    out[k] = v;
+  });
+  return out;
 }
 
 function hasHeaderCaseInsensitive(headers, name) {
@@ -82,15 +95,20 @@ export async function proxyFetch(input, init = {}) {
     throw new DOMException("The operation was aborted.", "AbortError");
   }
 
-  const headers = {};
-  if (isReq) mergeHeaders(headers, input.headers);
-  if (init?.headers) mergeHeaders(headers, init.headers);
+  const headers = init?.headers
+    ? normalizeHeaders(init.headers)
+    : isReq
+      ? normalizeHeaders(input.headers)
+      : {};
 
   let rawBody = init?.body;
   if (rawBody === undefined && isReq && method !== "GET" && method !== "HEAD") {
     rawBody = await input.clone().arrayBuffer();
   }
   const bodyBytes = await serializeBody(rawBody, method, headers);
+  if (signal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
 
   let abortPromise = null;
   let onAbort = null;

@@ -3,6 +3,7 @@
   import { fade } from "svelte/transition";
   import { registerBackHandler } from "$lib/utils/backButton";
   import { getProxiedMediaUrl } from "$lib/utils/images";
+  import { isTauri } from "$lib/utils/browserShim";
 
   const dispatch = createEventDispatcher();
 
@@ -104,10 +105,13 @@
         const normTx = ((tx % maxTile) + maxTile) % maxTile;
         const left = Math.round(tx * 256 - minX);
         const top = Math.round(ty * 256 - minY);
+        const tileBaseUrl = `https://tile.openstreetmap.org/${zoom}/${normTx}/${ty}.png`;
+        const tileFallbackUrl = `https://a.tile.openstreetmap.fr/hot/${zoom}/${normTx}/${ty}.png`;
+        const isTauriEnv = isTauri();
         tiles.push({
           key: `${zoom}-${normTx}-${ty}`,
-          url: getProxiedMediaUrl(`https://tile.openstreetmap.org/${zoom}/${normTx}/${ty}.png`),
-          fallbackUrl: getProxiedMediaUrl(`https://a.tile.openstreetmap.fr/hot/${zoom}/${normTx}/${ty}.png`),
+          url: isTauriEnv ? getProxiedMediaUrl(tileBaseUrl) : tileBaseUrl,
+          fallbackUrl: isTauriEnv ? getProxiedMediaUrl(tileFallbackUrl) : tileFallbackUrl,
           left,
           top,
         });

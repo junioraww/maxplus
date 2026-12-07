@@ -75,7 +75,7 @@ export function validateManifest(manifest, files) {
     throw new PluginLoadError('MISSING_MANIFEST', 'manifest.json is missing or invalid');
   }
 
-  if (!manifest.id || !ID_REGEX.test(manifest.id)) {
+  if (!manifest.id || typeof manifest.id !== 'string' || !ID_REGEX.test(manifest.id)) {
     throw new PluginLoadError('INVALID_ID', 'Plugin id must match reverse.domain.style format');
   }
 
@@ -155,7 +155,7 @@ export const PERMISSION_LABELS = {
   'storage': 'Локальное сохранение данных на устройстве',
   'events': 'Отслеживание событий (сообщения, чаты)',
   'media': 'Обработка видео и аудио потоков',
-  'background': 'Фоновая работа при закрытом приложении',
+  'background': 'Фоновая работа (пока процесс запущен) и доступ к входящим сообщениям',
 };
 
 export const CATEGORY_LABELS = {

@@ -40,7 +40,9 @@
   }
 
   onMount(() => {
-    mountPlugin();
+    if (item && item.id !== lastItemId) {
+      mountPlugin();
+    }
   });
 
   $: if (containerEl && item) {

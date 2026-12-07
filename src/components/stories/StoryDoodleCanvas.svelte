@@ -42,29 +42,35 @@
     resizeCanvas();
   });
 
+  let activePointerId = null;
+  let activeStrokeTool = "line";
+
   function handlePointerDown(e) {
     if (!isEnabled) return;
     e.stopPropagation();
     try {
       e.currentTarget?.setPointerCapture?.(e.pointerId);
     } catch {}
+    activePointerId = e.pointerId;
+    activeStrokeTool = tool;
     isDrawing = true;
     const rect = canvasEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     currentStroke = [{ x, y }];
     arrowEnd = { x, y };
-    if (tool === "line") {
+    if (activeStrokeTool === "line") {
       drawPoint(x, y, brushColor, brushSize);
     }
   }
 
   function handlePointerMove(e) {
     if (!isEnabled || !isDrawing) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
     const rect = canvasEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    if (tool === "arrow") {
+    if (activeStrokeTool === "arrow") {
       arrowEnd = { x, y };
       redrawAll();
       drawArrowStroke(currentStroke[0], arrowEnd, brushColor, brushSize);
@@ -74,10 +80,14 @@
     }
   }
 
-  function handlePointerUp() {
+  function handlePointerUp(e) {
     if (!isDrawing) return;
+    if (e && e.type !== "blur" && activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) {
+      return;
+    }
+    activePointerId = null;
     isDrawing = false;
-    if (tool === "arrow" && currentStroke.length > 0 && arrowEnd) {
+    if (activeStrokeTool === "arrow" && currentStroke.length > 0 && arrowEnd) {
       const start = currentStroke[0];
       if (Math.hypot(arrowEnd.x - start.x, arrowEnd.y - start.y) >= 4) {
         strokes.push({

@@ -252,14 +252,24 @@ mod imp {
                 Ok(Value::Null)
             }
             "reload_background_plugins" => {
-                if let Some(root) = mgr.resolve_root() {
-                    crate::plugin_bg::reload_plugins(root);
-                }
+                let root = mgr
+                    .resolve_root()
+                    .ok_or_else(|| json!("No storage root"))?;
+                let handle = tokio::runtime::Handle::current();
+                tokio::task::spawn_blocking(move || crate::plugin_bg::reload_plugins(root, handle))
+                    .await
+                    .map_err(|e| json!(e.to_string()))?
+                    .map_err(|e| json!(e))?;
                 Ok(Value::Null)
             }
             "set_presence" => {
                 let online = args.get("online").and_then(|v| v.as_bool()).unwrap_or(false);
-                mgr.active_client().set_presence(online).await;
+                let _presence_guard = crate::daemon::presence_update_lock().lock().await;
+                let client = mgr.active_client();
+                client.set_presence(online).await;
+                if client.is_connected().await && client.is_synced().await {
+                    let _ = client.call(1, json!({ "interactive": online })).await;
+                }
                 Ok(Value::Null)
             }
             "set_app_foreground" => {

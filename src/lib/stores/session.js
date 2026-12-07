@@ -281,7 +281,15 @@ let activeMediaViewerLayerId = null;
 export const mediaViewerOpen = writable(false);
 
 export async function openMediaViewer(config = {}) {
+  const ownerChatId = config.chatId;
   const mod = await import("$components/ChatWindow/MediaViewer.svelte");
+  if (ownerChatId != null) {
+    const s = get(sessionStore);
+    const isStillOpen = Array.isArray(s?.openedChats)
+      ? s.openedChats.some((id) => String(id) === String(ownerChatId))
+      : String(s?.activeChatId) === String(ownerChatId);
+    if (!isStillOpen) return null;
+  }
   if (activeMediaViewerLayerId) {
     dismissLayer(activeMediaViewerLayerId);
     activeMediaViewerLayerId = null;
@@ -293,8 +301,10 @@ export async function openMediaViewer(config = {}) {
   mediaViewerOpen.set(true);
   const res = openViewer(mod.default || mod, props, {
     onClose: (result) => {
-      activeMediaViewerLayerId = null;
-      mediaViewerOpen.set(false);
+      if (activeMediaViewerLayerId === res.id) {
+        activeMediaViewerLayerId = null;
+        mediaViewerOpen.set(false);
+      }
       if (typeof userOnClose === "function") userOnClose(result);
     },
   });

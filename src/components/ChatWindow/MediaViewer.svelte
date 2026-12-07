@@ -10,7 +10,7 @@
   import { getChatSettings } from "$lib/stores/messages";
   import { resolveSenderDisplayName, fetchSenderDisplayName } from "$lib/stores/mediaPlayback";
   import { openStoryComposer } from "$lib/stores/stories";
-  import { openDropout } from "$lib/services/layerManager";
+  import { openDropout, layerStack } from "$lib/services/layerManager";
   import MediaViewerMoreMenu from "$components/ChatWindow/MediaViewerMoreMenu.svelte";
   import API from "$lib/stores/api";
 
@@ -24,6 +24,7 @@
   export let onForward = null;
   export let onGoToMessage = null;
   export let onEditAndReply = null;
+  export let onUpdateUnsentMedia = null;
   export let onIndexChange = null;
 
   const dispatch = createEventDispatcher();
@@ -81,7 +82,7 @@
   if (typeof setBackHandler === "function") {
     setBackHandler(() => {
       requestClose();
-      return true;
+      return false;
     });
   } else {
     unregisterBack = registerBackHandler(() => {
@@ -887,9 +888,11 @@
     if (isSlideAnimating) {
       stopSlideAnim();
     }
-    try {
-      e.currentTarget?.setPointerCapture?.(e.pointerId);
-    } catch {}
+    if (!e.target.closest(".tap-zone")) {
+      try {
+        e.currentTarget?.setPointerCapture?.(e.pointerId);
+      } catch {}
+    }
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointers.size === 1) {
@@ -1095,45 +1098,45 @@
 
   let isDownloadingMedia = false;
 
-  async function downloadCurrentMedia() {
-    if (isDownloadingMedia || !currentMedia) return;
+  async function downloadCurrentMedia(targetMedia = currentMedia) {
+    if (isDownloadingMedia || !targetMedia) return;
     isDownloadingMedia = true;
     try {
       const { downloadRemoteFile } = await import("$lib/utils/fileTransfer");
-      if (currentMedia.isEncryptedMedia || (currentMedia._type === "PHOTO" && currentMedia.baseUrl) || (currentMedia._type === "VIDEO" && !currentMedia.videoId && currentMedia.baseUrl)) {
-        if (!currentMedia.baseUrl && !currentMedia.localPath) {
-          await ensureEncryptedMediaUrl(currentMedia);
+      if (targetMedia.isEncryptedMedia || (targetMedia._type === "PHOTO" && targetMedia.baseUrl) || (targetMedia._type === "VIDEO" && !targetMedia.videoId && targetMedia.baseUrl)) {
+        if (!targetMedia.baseUrl && !targetMedia.localPath) {
+          await ensureEncryptedMediaUrl(targetMedia);
         }
-        const defaultName = currentMedia.name || (currentMedia._type === "PHOTO" ? `photo_${Date.now()}.jpg` : `video_${Date.now()}.mp4`);
-        const target = currentMedia.localPath || currentMedia.baseUrl;
+        const defaultName = targetMedia.name || (targetMedia._type === "PHOTO" ? `photo_${Date.now()}.jpg` : `video_${Date.now()}.mp4`);
+        const target = targetMedia.localPath || targetMedia.baseUrl;
         if (target) {
           await downloadRemoteFile({
             url: target,
             defaultName,
-            filters: currentMedia._type === "PHOTO"
+            filters: targetMedia._type === "PHOTO"
               ? [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }]
               : [{ name: "Videos", extensions: ["mp4", "webm", "mov"] }],
           });
         }
         return;
       }
-      if (currentMedia._type === "PHOTO") {
-        const url = currentMedia.baseUrl;
+      if (targetMedia._type === "PHOTO") {
+        const url = targetMedia.baseUrl;
         if (!url) return;
         await downloadRemoteFile({
           url,
-          defaultName: currentMedia.name || `photo_${Date.now()}.jpg`,
+          defaultName: targetMedia.name || `photo_${Date.now()}.jpg`,
           filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
         });
-      } else if (currentMedia._type === "VIDEO") {
-        let videoUrl = videoCache[currentMedia.videoId] || currentMedia.baseUrl;
-        if (!videoUrl && currentMedia.videoId) {
-          const targetChatId = currentMedia?.chatId || chatId;
-          const targetToken = currentMedia?.videoToken || currentMedia?.token || null;
+      } else if (targetMedia._type === "VIDEO") {
+        let videoUrl = videoCache[targetMedia.videoId] || targetMedia.baseUrl;
+        if (!videoUrl && targetMedia.videoId) {
+          const targetChatId = targetMedia?.chatId || chatId;
+          const targetToken = targetMedia?.videoToken || targetMedia?.token || null;
           const response = await $API.getVideoById(
             targetChatId,
-            currentMedia.messageId,
-            currentMedia.videoId,
+            targetMedia.messageId,
+            targetMedia.videoId,
             targetToken,
           );
           const qualityPriority = ["MP4_1080", "MP4_720", "MP4_480", "MP4_360"];
@@ -1150,7 +1153,7 @@
         if (!videoUrl) return;
         await downloadRemoteFile({
           url: videoUrl,
-          defaultName: currentMedia.name || `video_${Date.now()}.mp4`,
+          defaultName: targetMedia.name || `video_${Date.now()}.mp4`,
           filters: [{ name: "Videos", extensions: ["mp4", "webm", "mov"] }],
         });
       }
@@ -1162,36 +1165,48 @@
   }
 
   async function openCurrentPhotoEditor() {
-    if (!currentMedia || currentMedia._type !== "PHOTO") return;
-    const key = getMediaKey(currentMedia);
-    const src = resolvedMediaMap[key] || (await loadMediaUrl(currentMedia));
+    const media = currentMedia;
+    if (!media || media._type !== "PHOTO") return;
+    const key = getMediaKey(media);
+    const src = resolvedMediaMap[key] || (await loadMediaUrl(media));
     if (!src) return;
     openStoryComposer({
       attach: {
-        path: currentMedia.localPath || src,
-        localPath: currentMedia.localPath || "",
+        path: media.localPath || src,
+        localPath: media.localPath || "",
         baseUrl: src,
         url: src,
         type: "PHOTO",
         _type: "PHOTO",
-        mime: currentMedia.mime || "image/jpeg",
-        name: currentMedia.name || "photo.jpg",
+        mime: media.mime || "image/jpeg",
+        name: media.name || "photo.jpg",
       },
       disableVideoSwitch: true,
       onSave: async ({ path, isVideo }) => {
         if (!path || !key) return;
         if (typeof onEditAndReply === "function") {
-          onEditAndReply(currentMedia, { path, isVideo });
+          onEditAndReply(media, { path, isVideo });
           return;
         }
+        if (typeof onUpdateUnsentMedia === "function") {
+          onUpdateUnsentMedia(media, { path, isVideo });
+        }
         const nextUrl = getProxiedMediaUrl(path) || path;
+        const nextType = isVideo ? "VIDEO" : "PHOTO";
         resolvedMediaMap = { ...resolvedMediaMap, [key]: nextUrl };
-        currentMedia = {
-          ...currentMedia,
-          localPath: path,
-          baseUrl: nextUrl,
-          _type: isVideo ? "VIDEO" : "PHOTO",
-        };
+        allMedia = allMedia.map((item) =>
+          getMediaKey(item) === key
+            ? { ...item, localPath: path, baseUrl: nextUrl, _type: nextType }
+            : item
+        );
+        if (currentMedia && getMediaKey(currentMedia) === key) {
+          currentMedia = {
+            ...currentMedia,
+            localPath: path,
+            baseUrl: nextUrl,
+            _type: nextType,
+          };
+        }
       },
     });
   }
@@ -1211,21 +1226,22 @@
   }
 
   async function handleShare() {
-    if (!currentMedia) return;
-    const key = getMediaKey(currentMedia);
+    const media = currentMedia;
+    if (!media) return;
+    const key = getMediaKey(media);
     const resolvedUrl =
-      currentMedia._type === "VIDEO"
-        ? (videoCache[currentMedia.videoId] || currentMedia.baseUrl || resolvedMediaMap[key])
-        : (resolvedMediaMap[key] || currentMedia.baseUrl || (await loadMediaUrl(currentMedia)));
+      media._type === "VIDEO"
+        ? (videoCache[media.videoId] || media.baseUrl || resolvedMediaMap[key])
+        : (resolvedMediaMap[key] || media.baseUrl || (await loadMediaUrl(media)));
 
     if (typeof navigator !== "undefined" && navigator.share && resolvedUrl) {
       try {
         const res = await fetch(resolvedUrl);
         if (res.ok) {
           const blob = await res.blob();
-          const fallbackName = currentMedia._type === "VIDEO" ? "video.mp4" : "photo.jpg";
-          const file = new File([blob], currentMedia.name || fallbackName, {
-            type: blob.type || (currentMedia._type === "VIDEO" ? "video/mp4" : "image/jpeg"),
+          const fallbackName = media._type === "VIDEO" ? "video.mp4" : "photo.jpg";
+          const file = new File([blob], media.name || fallbackName, {
+            type: blob.type || (media._type === "VIDEO" ? "video/mp4" : "image/jpeg"),
           });
           if (navigator.canShare?.({ files: [file] })) {
             await navigator.share({ files: [file] });
@@ -1245,10 +1261,11 @@
       }
     }
 
-    await downloadCurrentMedia();
+    await downloadCurrentMedia(media);
   }
 
   function handlePointerCancelAll() {
+    handlePressEnd();
     if (activePointers.size === 0 && !isDragging) return;
     activePointers.clear();
     isDragging = false;
@@ -1282,6 +1299,9 @@
   }
 
   function handleKeydown(e) {
+    const stack = get(layerStack);
+    const top = stack[stack.length - 1];
+    if (top && top.type !== "viewer") return;
     if (e.key === "Escape") {
       requestClose();
     } else if (e.key === "ArrowLeft" && index > 0) {
@@ -2138,7 +2158,7 @@
     position: absolute;
     inset: 0;
     display: flex;
-    z-index: var(--z-base);
+    z-index: var(--z-chat);
   }
   .tap-zone {
     flex: 1;

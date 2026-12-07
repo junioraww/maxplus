@@ -55,7 +55,7 @@
       ? Boolean(chat.isPinned)
       : Boolean(currentChat?.favIndex || currentChat?.pinned || chat?.favIndex || chat?.pinned));
 
-  $: title = getChatDisplayTitle(currentChat || chat, $contact, "Без названия");
+  $: title = getChatDisplayTitle({ ...chat, ...currentChat }, $contact, "Без названия");
 
   $: isOfficial = Boolean(
     currentChat?.official ||

@@ -6,15 +6,16 @@
   import { formatMs } from "$lib/utils/time";
   import { getAssetUrl, getProxiedMediaUrl } from "$lib/utils/images";
   import { activeChatMessages, playMedia } from "$lib/stores/mediaPlayback";
-  import { getChat, getChatSettings } from "$lib/stores/messages";
+  import { getChatSettings } from "$lib/stores/messages";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { batchDecrypt } from "$lib/crypto/messages";
   import { autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
-  import { openMediaViewer, closeMediaViewer, openChat } from "$lib/stores/session";
+  import { openMediaViewer, closeMediaViewer, openChat, closeChat } from "$lib/stores/session";
   import { setForwardDraft } from "$lib/stores/forwardDraft";
   import FileTypeIcon from "$components/common/FileTypeIcon.svelte";
 
   export let chat;
+  export let onCloseParent = null;
 
   const TABS = [
     { id: "media", label: "Медиа", types: ["PHOTO", "VIDEO"] },
@@ -618,15 +619,41 @@
         originRadius: 8,
         onForward: (media) => {
           const msgId = media?.messageId;
-          if (msgId) {
-            setForwardDraft([{ id: msgId }], chat?.id);
-            closeMediaViewer();
+          if (!msgId) return;
+          let fullMsg = null;
+          if (chat?.id) {
+            const list = get(activeChatMessages) || [];
+            fullMsg = list.find((m) => String(m?.id) === String(msgId)) || null;
           }
+          if (!fullMsg) {
+            fullMsg = {
+              id: msgId,
+              time: media.time,
+              sender: media.senderId,
+              attaches: media.encryptedAttach
+                ? [media.encryptedAttach]
+                : [{
+                    _type: media._type || media.type,
+                    photoId: media.photoId,
+                    videoId: media.videoId,
+                    token: media.token || media.videoToken,
+                    baseUrl: media.url || media.baseUrl,
+                    width: media.width,
+                    height: media.height,
+                    duration: media.duration,
+                  }],
+            };
+          }
+          setForwardDraft([fullMsg], chat?.id);
+          closeMediaViewer();
+          onCloseParent?.();
+          if (chat?.id != null) closeChat(chat.id);
         },
         onGoToMessage: (media) => {
           if (!media?.messageId) return;
           closeMediaViewer();
-          openChat(chat?.id, media.messageId);
+          onCloseParent?.();
+          openChat(chat?.id, { messageId: media.messageId, time: media.time });
         },
         onClose: () => {
           viewerOriginEl = null;

@@ -41,13 +41,24 @@ export function closePluginImportModal() {
   }
 }
 
+export class BackgroundReloadError extends Error {
+  constructor(cause) {
+    super(cause?.message || String(cause || 'Не удалось перезагрузить фоновые плагины'));
+    this.name = 'BackgroundReloadError';
+    this.cause = cause;
+    this.saved = true;
+  }
+}
+
 function createPluginStore() {
   const { subscribe, set, update } = writable({
     plugins: new Map(),
     loaded: false,
   });
 
-  async function persist(state) {
+  let persistQueue = Promise.resolve();
+
+  function persist(state) {
     const serializable = {
       plugins: [...state.plugins.entries()].map(([id, entry]) => ({
         id,
@@ -62,12 +73,27 @@ function createPluginStore() {
         sourceHash: entry.sourceHash,
       })),
     };
-    try {
-      await invoke('common_store_save', { store: 'plugin_meta', data: serializable });
-      invoke('reload_background_plugins').catch(() => {});
-    } catch (e) {
-      console.error('[plugins] persist error:', e);
-    }
+    const run = persistQueue.then(async () => {
+      try {
+        await invoke('common_store_save', { store: 'plugin_meta', data: serializable });
+      } catch (saveErr) {
+        console.error('[plugins] persist save error:', saveErr);
+        throw saveErr;
+      }
+      try {
+        await invoke('reload_background_plugins');
+      } catch (reloadErr) {
+        console.warn('[plugins] background reload failed, retrying once:', reloadErr);
+        try {
+          await invoke('reload_background_plugins');
+        } catch (retryErr) {
+          console.error('[plugins] background reload retry failed:', retryErr);
+          throw new BackgroundReloadError(retryErr);
+        }
+      }
+    });
+    persistQueue = run.catch(() => {});
+    return run;
   }
 
   async function load() {
@@ -94,6 +120,7 @@ function createPluginStore() {
   }
 
   function install(entry) {
+    let p = Promise.resolve();
     update(state => {
       const plugins = new Map(state.plugins);
       const maxOrder = plugins.size > 0
@@ -104,46 +131,55 @@ function createPluginStore() {
         : new Map(Object.entries(entry.files || {}));
       plugins.set(entry.id, { ...entry, files, order: maxOrder + 10 });
       const next = { ...state, plugins };
-      persist(next);
+      p = persist(next);
       return next;
     });
+    return p;
   }
 
   function uninstall(pluginId) {
+    let p = Promise.resolve();
     update(state => {
       const plugins = new Map(state.plugins);
+      if (!plugins.has(pluginId)) return state;
       plugins.delete(pluginId);
       const next = { ...state, plugins };
-      persist(next);
+      p = persist(next);
       return next;
     });
+    return p;
   }
 
   function setEnabled(pluginId, enabled) {
+    let p = Promise.resolve();
     update(state => {
       const plugins = new Map(state.plugins);
       const entry = plugins.get(pluginId);
       if (!entry) return state;
       plugins.set(pluginId, { ...entry, enabled });
       const next = { ...state, plugins };
-      persist(next);
+      p = persist(next);
       return next;
     });
+    return p;
   }
 
   function setOrder(pluginId, order) {
+    let p = Promise.resolve();
     update(state => {
       const plugins = new Map(state.plugins);
       const entry = plugins.get(pluginId);
       if (!entry) return state;
       plugins.set(pluginId, { ...entry, order });
       const next = { ...state, plugins };
-      persist(next);
+      p = persist(next);
       return next;
     });
+    return p;
   }
 
   function reorder(orderedIds) {
+    let p = Promise.resolve();
     update(state => {
       const plugins = new Map(state.plugins);
       orderedIds.forEach((id, idx) => {
@@ -151,9 +187,14 @@ function createPluginStore() {
         if (entry) plugins.set(id, { ...entry, order: (idx + 1) * 10 });
       });
       const next = { ...state, plugins };
-      persist(next);
+      p = persist(next);
       return next;
     });
+    return p;
+  }
+
+  function retryBackgroundReload() {
+    return invoke('reload_background_plugins');
   }
 
   return {
@@ -164,6 +205,7 @@ function createPluginStore() {
     setEnabled,
     setOrder,
     reorder,
+    retryBackgroundReload,
   };
 }
 
