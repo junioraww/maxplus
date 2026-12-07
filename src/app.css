@@ -161,6 +161,11 @@ img {
   --sheet-border-radius: 20px;
   --card-border-radius: 16px;
   --topbar-height: 64px;
+  --panel-height: 68px;
+  --panel-icon-inactive: #7d7d7f;
+  --panel-label-inactive: rgba(255, 255, 255, 0.64);
+  --panel-badge-stroke: #1e1f24;
+  --panel-shadow: none;
 
   --pill-bg: rgba(40, 44, 66, 0.70);
   --pill-border-radius: 12px;
@@ -389,6 +394,11 @@ img {
   --sheet-border-radius: 20px;
   --card-border-radius: 16px;
   --topbar-height: 64px;
+  --panel-height: 68px;
+  --panel-icon-inactive: #7d7d7f;
+  --panel-label-inactive: rgba(255, 255, 255, 0.64);
+  --panel-badge-stroke: #1e1f24;
+  --panel-shadow: none;
 
   --pill-bg: rgba(40, 44, 66, 0.70);
   --pill-border-radius: 12px;
@@ -573,6 +583,11 @@ body.light {
   --sheet-border-radius: 20px;
   --card-border-radius: 16px;
   --topbar-height: 64px;
+  --panel-height: 68px;
+  --panel-icon-inactive: #969699;
+  --panel-label-inactive: rgba(6, 7, 8, 0.52);
+  --panel-badge-stroke: #ffffff;
+  --panel-shadow: none;
 
   --pill-bg: rgba(19, 57, 67, 0.45);
   --pill-border-radius: 12px;
