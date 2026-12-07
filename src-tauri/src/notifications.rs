@@ -580,12 +580,13 @@ pub fn resolve_contact_info_internal(
                 let target_file = cached_file.clone();
                 let account_proxy = crate::proxy_manager::resolve_effective_proxy_at(&root, Some(local_id));
                 let downloaded = std::thread::spawn(move || {
-                    rumax::ensure_tls_provider();
                     let builder = reqwest::blocking::Client::builder()
+                        .user_agent(crate::proxy_manager::active_http_user_agent())
                         .timeout(Duration::from_secs(4));
-                    let client = crate::proxy_manager::apply_blocking_proxy(builder, account_proxy.as_ref())
-                        .build()
-                        .ok()?;
+                    let client = crate::proxy_manager::build_blocking_http_client(
+                        account_proxy.as_ref(),
+                        builder,
+                    );
                     let resp = client.get(&url_clone).send().ok()?;
                     if resp.status().is_success() {
                         let bytes = resp.bytes().ok()?;

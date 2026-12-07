@@ -587,6 +587,11 @@ pub fn run() {
             webrtc_engine::commands::webrtc_listen_data_channel,
             webrtc_engine::commands::webrtc_close,
             webrtc_engine::commands::webrtc_set_encryption_keys,
+            webrtc_engine::call_ws::call_ws_connect,
+            webrtc_engine::call_ws::call_ws_send,
+            webrtc_engine::call_ws::call_ws_close,
+            webrtc_engine::turn_relay::turn_relay_start,
+            webrtc_engine::turn_relay::turn_relay_stop,
         ])
         .run(tauri::generate_context!())
     {

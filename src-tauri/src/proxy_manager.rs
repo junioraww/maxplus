@@ -11,6 +11,7 @@ use crate::vpn_bypass;
 use rumax::{ProxyConfig, ProxyProtocol};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 use std::time::Instant;
 use tauri::{AppHandle, Manager, State};
@@ -24,12 +25,20 @@ pub enum AccountProxyMode {
     Custom,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppNetworkSettings {
     #[serde(flatten)]
     pub proxy: ProxyConfig,
     #[serde(default)]
     pub vpn_bypass_enabled: bool,
+    #[serde(default = "default_true")]
+    pub proxy_webapps: bool,
+    #[serde(default = "default_true")]
+    pub proxy_calls: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +78,8 @@ impl Default for AppNetworkSettings {
         Self {
             proxy,
             vpn_bypass_enabled: false,
+            proxy_webapps: true,
+            proxy_calls: true,
         }
     }
 }
@@ -113,6 +124,8 @@ pub struct ProxyConfigResponse {
     #[serde(flatten)]
     pub proxy: ProxyConfig,
     pub vpn_bypass_enabled: bool,
+    pub proxy_webapps: bool,
+    pub proxy_calls: bool,
     pub global_proxy: ProxySummary,
     pub effective: ProxySummary,
 }
@@ -129,6 +142,10 @@ pub struct ProxyUpdatePayload {
     pub proxy: ProxyConfig,
     #[serde(default)]
     pub vpn_bypass_enabled: Option<bool>,
+    #[serde(default)]
+    pub proxy_webapps: Option<bool>,
+    #[serde(default)]
+    pub proxy_calls: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,7 +174,18 @@ pub struct VpnStatusResult {
 
 static CURRENT_SETTINGS: RwLock<Option<AppNetworkSettings>> = RwLock::new(None);
 static ACTIVE_HTTP_PROXY: RwLock<(u64, Option<ProxyConfig>)> = RwLock::new((1, None));
+static ACTIVE_HTTP_USER_AGENT: RwLock<Option<String>> = RwLock::new(None);
 static CACHED_ASYNC_HTTP_CLIENT: RwLock<(u64, Option<reqwest::Client>)> = RwLock::new((0, None));
+static PROXY_WEBAPPS_ENABLED: AtomicBool = AtomicBool::new(true);
+static PROXY_CALLS_ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub fn is_webapp_proxy_enabled() -> bool {
+    PROXY_WEBAPPS_ENABLED.load(Ordering::SeqCst)
+}
+
+pub fn is_calls_proxy_enabled() -> bool {
+    PROXY_CALLS_ENABLED.load(Ordering::SeqCst)
+}
 
 pub fn active_account_id_at(root: &Path) -> Option<u64> {
     Storage::new(None)
@@ -175,9 +203,19 @@ pub fn load_global_network_settings_at(root: &Path) -> AppNetworkSettings {
             .get("vpn_bypass_enabled")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let proxy_webapps = global
+            .get("proxy_webapps")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let proxy_calls = global
+            .get("proxy_calls")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         return AppNetworkSettings {
             proxy,
             vpn_bypass_enabled,
+            proxy_webapps,
+            proxy_calls,
         };
     }
 
@@ -198,9 +236,13 @@ pub fn save_global_network_settings_at(
 ) -> Result<(), String> {
     let proxy_val = serde_json::to_value(&settings.proxy).map_err(|e| e.to_string())?;
     let vpn_enabled = settings.vpn_bypass_enabled;
+    let proxy_webapps = settings.proxy_webapps;
+    let proxy_calls = settings.proxy_calls;
     update_global_settings_root(root, |obj| {
         obj.insert("proxy".to_string(), proxy_val);
         obj.insert("vpn_bypass_enabled".to_string(), serde_json::json!(vpn_enabled));
+        obj.insert("proxy_webapps".to_string(), serde_json::json!(proxy_webapps));
+        obj.insert("proxy_calls".to_string(), serde_json::json!(proxy_calls));
     })
 }
 
@@ -289,6 +331,48 @@ pub fn active_http_proxy_state() -> (u64, Option<ProxyConfig>) {
         .clone()
 }
 
+pub fn active_calls_proxy_state() -> (u64, Option<ProxyConfig>) {
+    let (ver, cfg) = active_http_proxy_state();
+    if is_calls_proxy_enabled() {
+        (ver, cfg)
+    } else {
+        (ver, None)
+    }
+}
+
+pub fn set_active_http_user_agent(ua: Option<String>) {
+    let normalized = ua.filter(|s| !s.trim().is_empty());
+    let changed = {
+        let mut lock = ACTIVE_HTTP_USER_AGENT
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if *lock != normalized {
+            *lock = normalized;
+            true
+        } else {
+            false
+        }
+    };
+    if changed {
+        if let Ok(mut cache) = CACHED_ASYNC_HTTP_CLIENT.write() {
+            *cache = (0, None);
+        }
+    }
+}
+
+pub fn active_http_user_agent() -> String {
+    ACTIVE_HTTP_USER_AGENT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| rumax::constants::Constants::MOBILE_HTTP_USER_AGENT.to_string())
+}
+
+pub fn build_async_http_client(proxy_cfg: Option<&ProxyConfig>) -> reqwest::Client {
+    let builder = rumax::http_client_builder_for(proxy_cfg).user_agent(active_http_user_agent());
+    rumax::build_safe_http_client(builder)
+}
+
 pub fn active_http_client() -> reqwest::Client {
     let (ver, effective) = active_http_proxy_state();
     if let Ok(lock) = CACHED_ASYNC_HTTP_CLIENT.read() {
@@ -298,9 +382,7 @@ pub fn active_http_client() -> reqwest::Client {
             }
         }
     }
-    let built = rumax::http_client_builder_for(effective.as_ref())
-        .build()
-        .unwrap_or_else(|_| rumax::shared_http_client());
+    let built = build_async_http_client(effective.as_ref());
     if let Ok(mut lock) = CACHED_ASYNC_HTTP_CLIENT.write() {
         if ACTIVE_HTTP_PROXY.read().map(|g| g.0).unwrap_or(ver) == ver {
             *lock = (ver, Some(built.clone()));
@@ -315,9 +397,7 @@ pub fn http_client_for_account_at(root: Option<&Path>, account_id: Option<u64>) 
             return active_http_client();
         }
         let effective = resolve_effective_proxy_at(r, Some(lid));
-        return rumax::http_client_builder_for(effective.as_ref())
-            .build()
-            .unwrap_or_else(|_| rumax::shared_http_client());
+        return build_async_http_client(effective.as_ref());
     }
     active_http_client()
 }
@@ -348,6 +428,47 @@ pub fn apply_blocking_proxy(
         return builder.proxy(blackhole);
     }
     builder.no_proxy()
+}
+
+pub fn build_blocking_client_fail_closed(
+    builder: reqwest::blocking::ClientBuilder,
+    proxy_cfg: Option<&ProxyConfig>,
+) -> reqwest::blocking::Client {
+    match apply_blocking_proxy(builder, proxy_cfg).build() {
+        Ok(client) => client,
+        Err(err) => {
+            let needs_proxy = proxy_cfg
+                .is_some_and(|cfg| cfg.protocol != ProxyProtocol::Direct && !cfg.bypasses_all());
+            if needs_proxy {
+                eprintln!(
+                    "[proxy] Failed to build blocking HTTP client ({}); failing closed to blackhole proxy",
+                    err
+                );
+                let mut blackhole = reqwest::Proxy::all("http://127.0.0.1:0")
+                    .expect("static blackhole URL is always valid");
+                if let Some(np) = proxy_cfg.and_then(|cfg| cfg.no_proxy()) {
+                    blackhole = blackhole.no_proxy(Some(np));
+                }
+                reqwest::blocking::Client::builder()
+                    .proxy(blackhole)
+                    .build()
+                    .expect("blackhole blocking HTTP client must build")
+            } else {
+                reqwest::blocking::Client::new()
+            }
+        }
+    }
+}
+
+pub fn build_blocking_http_client(
+    proxy_cfg: Option<&ProxyConfig>,
+    mut builder: reqwest::blocking::ClientBuilder,
+) -> reqwest::blocking::Client {
+    rumax::ensure_tls_provider();
+    if let Ok(cert) = reqwest::Certificate::from_pem(rumax::MINTSIFRY_ROOT_CA) {
+        builder = builder.add_root_certificate(cert);
+    }
+    build_blocking_client_fail_closed(builder, proxy_cfg)
 }
 
 pub struct BlockingHttpCache {
@@ -382,6 +503,8 @@ impl BlockingHttpCache {
 }
 
 pub fn apply_network_settings(settings: &AppNetworkSettings) {
+    PROXY_WEBAPPS_ENABLED.store(settings.proxy_webapps, Ordering::SeqCst);
+    PROXY_CALLS_ENABLED.store(settings.proxy_calls, Ordering::SeqCst);
     if settings.proxy.is_enabled() {
         rumax::set_global_proxy_config(Some(settings.proxy.clone()));
     } else {
@@ -460,6 +583,8 @@ pub async fn fetch_proxy_config(
             mode,
             proxy: global.proxy.clone(),
             vpn_bypass_enabled: global.vpn_bypass_enabled,
+            proxy_webapps: global.proxy_webapps,
+            proxy_calls: global.proxy_calls,
             effective: ProxySummary::from_config(&global.proxy),
             global_proxy: global_summary,
         });
@@ -475,6 +600,8 @@ pub async fn fetch_proxy_config(
         mode: acc_settings.mode,
         proxy: acc_settings.proxy,
         vpn_bypass_enabled: global.vpn_bypass_enabled,
+        proxy_webapps: global.proxy_webapps,
+        proxy_calls: global.proxy_calls,
         global_proxy: global_summary,
         effective: ProxySummary::from_config(&effective_cfg),
     })
@@ -500,9 +627,24 @@ pub async fn update_proxy_config(
         .vpn_bypass_enabled
         .map(|v| v != prev_vpn)
         .unwrap_or(false);
+    let webapps_changed = settings
+        .proxy_webapps
+        .map(|v| v != global.proxy_webapps)
+        .unwrap_or(false);
+    let calls_changed = settings
+        .proxy_calls
+        .map(|v| v != global.proxy_calls)
+        .unwrap_or(false);
+    let global_flags_changed = vpn_changed || webapps_changed || calls_changed;
 
     if let Some(vpn) = settings.vpn_bypass_enabled {
         global.vpn_bypass_enabled = vpn;
+    }
+    if let Some(pw) = settings.proxy_webapps {
+        global.proxy_webapps = pw;
+    }
+    if let Some(pc) = settings.proxy_calls {
+        global.proxy_calls = pc;
     }
 
     if is_global_scope {
@@ -548,7 +690,7 @@ pub async fn update_proxy_config(
         .await
         .map_err(|e| e.to_string())??;
 
-    if vpn_changed {
+    if global_flags_changed {
         let root_global = root.clone();
         let global_save = global.clone();
         tokio::task::spawn_blocking(move || save_global_network_settings_at(&root_global, &global_save))

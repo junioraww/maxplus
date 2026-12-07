@@ -1,49 +1,138 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export async function proxyFetch(url, options = {}) {
-  const method = (options.method || "GET").toUpperCase();
-  const headers = {};
-  if (options.headers) {
-    if (options.headers instanceof Headers) {
-      options.headers.forEach((v, k) => {
-        headers[k] = v;
-      });
-    } else if (Array.isArray(options.headers)) {
-      for (const [k, v] of options.headers) {
-        headers[k] = v;
-      }
-    } else {
-      Object.assign(headers, options.headers);
+function isTauriRuntime() {
+  return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__);
+}
+
+function isLocalHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
+    const host = parsed.hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return true;
+  }
+}
+
+function mergeHeaders(target, source) {
+  if (!source) return;
+  if (source instanceof Headers) {
+    source.forEach((v, k) => {
+      target[k] = v;
+    });
+  } else if (Array.isArray(source)) {
+    for (const [k, v] of source) {
+      target[k] = v;
+    }
+  } else if (typeof source === "object") {
+    for (const [k, v] of Object.entries(source)) {
+      if (v !== undefined && v !== null) target[k] = String(v);
     }
   }
+}
 
-  let bodyBytes = null;
-  if (options.body) {
-    if (typeof options.body === "string") {
-      bodyBytes = Array.from(new TextEncoder().encode(options.body));
-    } else if (options.body instanceof Uint8Array || options.body instanceof ArrayBuffer) {
-      bodyBytes = Array.from(new Uint8Array(options.body));
-    }
+function hasHeaderCaseInsensitive(headers, name) {
+  const lower = name.toLowerCase();
+  return Object.keys(headers).some((k) => k.toLowerCase() === lower);
+}
+
+async function serializeBody(body, method, headers) {
+  if (body === undefined || body === null) return null;
+  if (typeof body === "string") {
+    return Array.from(new TextEncoder().encode(body));
   }
-
-  const res = await invoke("proxy_http_request", {
-    url: String(url),
-    method,
-    headers: Object.keys(headers).length > 0 ? headers : null,
-    body: bodyBytes,
+  if (body instanceof Uint8Array) {
+    return Array.from(body);
+  }
+  if (body instanceof ArrayBuffer) {
+    return Array.from(new Uint8Array(body));
+  }
+  if (ArrayBuffer.isView(body)) {
+    return Array.from(new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
+  }
+  const tmpReq = new Request("http://localhost", {
+    method: method === "GET" || method === "HEAD" ? "POST" : method,
+    body,
   });
+  const computedCt = tmpReq.headers.get("content-type");
+  if (computedCt && !hasHeaderCaseInsensitive(headers, "content-type")) {
+    headers["content-type"] = computedCt;
+  }
+  return Array.from(new Uint8Array(await tmpReq.arrayBuffer()));
+}
 
-  const binaryString = atob(res.body_base64 || "");
+function decodeBase64Bytes(b64) {
+  if (!b64) return new Uint8Array(0);
+  const binaryString = atob(b64);
   const bytes = new Uint8Array(binaryString.length);
   for (let i = 0; i < binaryString.length; i++) {
     bytes[i] = binaryString.charCodeAt(i);
   }
+  return bytes;
+}
 
-  return new Response(bytes, {
-    status: res.status,
-    statusText: res.status_text,
-    headers: new Headers(res.headers),
-  });
+export async function proxyFetch(input, init = {}) {
+  const isReq = typeof Request !== "undefined" && input instanceof Request;
+  const url = isReq ? input.url : String(input);
+  const method = (init?.method || (isReq ? input.method : "GET")).toUpperCase();
+  const signal = init?.signal || (isReq ? input.signal : undefined);
+
+  if (signal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
+
+  const headers = {};
+  if (isReq) mergeHeaders(headers, input.headers);
+  if (init?.headers) mergeHeaders(headers, init.headers);
+
+  let rawBody = init?.body;
+  if (rawBody === undefined && isReq && method !== "GET" && method !== "HEAD") {
+    rawBody = await input.clone().arrayBuffer();
+  }
+  const bodyBytes = await serializeBody(rawBody, method, headers);
+
+  let abortPromise = null;
+  let onAbort = null;
+  if (signal) {
+    abortPromise = new Promise((_, reject) => {
+      onAbort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  try {
+    const reqPromise = invoke("proxy_http_request", {
+      url,
+      method,
+      headers: Object.keys(headers).length > 0 ? headers : null,
+      body: bodyBytes,
+    });
+    const res = abortPromise ? await Promise.race([reqPromise, abortPromise]) : await reqPromise;
+    const isNullBody =
+      method === "HEAD" ||
+      res.status === 204 ||
+      res.status === 205 ||
+      res.status === 304;
+    const responseBody = isNullBody ? null : decodeBase64Bytes(res.body_base64);
+    const respHeaders = new Headers();
+    if (res.headers) {
+      for (const [k, v] of Object.entries(res.headers)) {
+        try {
+          respHeaders.append(k, v);
+        } catch {}
+      }
+    }
+    return new Response(responseBody, {
+      status: res.status,
+      statusText: res.status_text || "",
+      headers: respHeaders,
+    });
+  } finally {
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
 }
 
 export function setupFetchProxyInterceptor() {
@@ -52,19 +141,9 @@ export function setupFetchProxyInterceptor() {
 
   const originalFetch = window.fetch;
   window.fetch = async function (input, init) {
-    const url = typeof input === "string" ? input : (input?.url || "");
-    if (url.startsWith("https://") || url.startsWith("http://")) {
-      const isLocal =
-        url.includes("127.0.0.1") ||
-        url.includes("localhost") ||
-        url.startsWith("asset://");
-      if (!isLocal) {
-        try {
-          return await proxyFetch(url, init);
-        } catch (_) {
-          return await originalFetch.apply(this, arguments);
-        }
-      }
+    const url = typeof input === "string" ? input : (input?.url || String(input));
+    if (isTauriRuntime() && !isLocalHttpUrl(url)) {
+      return await proxyFetch(input, init);
     }
     return originalFetch.apply(this, arguments);
   };

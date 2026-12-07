@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { get } from 'svelte/store';
+import { proxyFetch } from '$lib/utils/network';
 import { pluginOn, pluginOff, pluginEmit } from './events';
 import {
   mountedContent,
@@ -48,9 +49,6 @@ import { authenticateHardware, checkHardwareBiometry } from '$lib/services/hardw
 
 async function fetchAsset(url, options = {}) {
   const { sha256, type = 'text', headers, mode } = options;
-  if (type === 'script' && !sha256 && /^https:\/\//i.test(url)) {
-    return await import(/* @vite-ignore */ url);
-  }
   const res = await fetch(url, { headers, mode, cache: 'force-cache' });
   if (!res.ok) throw new Error(`Failed to fetch asset (${res.status} ${res.statusText})`);
   const buffer = await res.arrayBuffer();
@@ -137,49 +135,6 @@ function makeVault(pluginId) {
     },
     async clear() {
       await invoke('plugin_vault_clear', { pluginId });
-    },
-  };
-}
-
-function base64ToUint8Array(b64) {
-  const binary = atob(b64);
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-async function proxyFetch(url, options = {}) {
-  let bodyBytes = null;
-  if (options.body !== undefined && options.body !== null) {
-    if (typeof options.body === 'string') {
-      bodyBytes = Array.from(new TextEncoder().encode(options.body));
-    } else if (options.body instanceof Uint8Array) {
-      bodyBytes = Array.from(options.body);
-    } else if (options.body instanceof ArrayBuffer) {
-      bodyBytes = Array.from(new Uint8Array(options.body));
-    }
-  }
-  const res = await invoke('proxy_http_request', {
-    url: String(url),
-    method: options.method || 'GET',
-    headers: options.headers || null,
-    body: bodyBytes,
-  });
-  const bytes = res.body_base64 ? base64ToUint8Array(res.body_base64) : new Uint8Array(0);
-  return {
-    ok: Boolean(res.ok),
-    status: res.status,
-    statusText: res.status_text || '',
-    headers: res.headers || {},
-    async arrayBuffer() {
-      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    },
-    async text() {
-      return new TextDecoder().decode(bytes);
-    },
-    async json() {
-      return JSON.parse(new TextDecoder().decode(bytes));
     },
   };
 }

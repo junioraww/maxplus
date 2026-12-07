@@ -59,6 +59,8 @@ const defaultSettings = {
   password: "",
   bypass_hosts: [...DEFAULT_BYPASS_HOSTS],
   vpn_bypass_enabled: false,
+  proxy_webapps: true,
+  proxy_calls: true,
   global_proxy: { ...defaultSummary },
   effective: { ...defaultSummary },
 };
@@ -93,6 +95,8 @@ export async function loadProxyConfig(scope = null, accountId = null) {
         password: settings.password || "",
         bypass_hosts: sanitizeBypassHosts(settings.bypass_hosts),
         vpn_bypass_enabled: Boolean(settings.vpn_bypass_enabled),
+        proxy_webapps: settings.proxy_webapps !== false,
+        proxy_calls: settings.proxy_calls !== false,
         global_proxy: normalizeSummary(settings.global_proxy),
         effective: normalizeSummary(settings.effective),
       };
@@ -132,6 +136,14 @@ export async function saveProxyConfig(newSettings) {
       vpn_bypass_enabled:
         typeof newSettings.vpn_bypass_enabled === "boolean"
           ? newSettings.vpn_bypass_enabled
+          : undefined,
+      proxy_webapps:
+        typeof newSettings.proxy_webapps === "boolean"
+          ? newSettings.proxy_webapps
+          : undefined,
+      proxy_calls:
+        typeof newSettings.proxy_calls === "boolean"
+          ? newSettings.proxy_calls
           : undefined,
     };
     await invoke("update_proxy_config", { settings: payload });

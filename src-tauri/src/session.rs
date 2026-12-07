@@ -1368,6 +1368,9 @@ impl SessionManager {
             .ensure_session_for_account(root, account_id, true)
             .await?;
 
+        let effective_ua = self.active_client().get_effective_http_user_agent().await;
+        crate::proxy_manager::set_active_http_user_agent(Some(effective_ua));
+
         let bg_root = root.clone();
         spawn_bg(async move {
             manager().sync_background_accounts(&bg_root).await;

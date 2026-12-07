@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { fade } from "svelte/transition";
   import { registerBackHandler } from "$lib/utils/backButton";
+  import { getProxiedMediaUrl } from "$lib/utils/images";
 
   const dispatch = createEventDispatcher();
 
@@ -105,8 +106,8 @@
         const top = Math.round(ty * 256 - minY);
         tiles.push({
           key: `${zoom}-${normTx}-${ty}`,
-          url: `https://tile.openstreetmap.org/${zoom}/${normTx}/${ty}.png`,
-          fallbackUrl: `https://a.tile.openstreetmap.fr/hot/${zoom}/${normTx}/${ty}.png`,
+          url: getProxiedMediaUrl(`https://tile.openstreetmap.org/${zoom}/${normTx}/${ty}.png`),
+          fallbackUrl: getProxiedMediaUrl(`https://a.tile.openstreetmap.fr/hot/${zoom}/${normTx}/${ty}.png`),
           left,
           top,
         });
