@@ -5,6 +5,7 @@
   import FileTypeIcon from "$components/common/FileTypeIcon.svelte";
   import { openStoryComposer } from "$lib/stores/stories";
   import { getAttachType } from "$lib/utils/mediaUtils";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
 
   export let attaches = [];
 
@@ -42,7 +43,7 @@
 </script>
 
 {#if attaches && attaches.length > 0}
-  <div class="selected-attaches">
+  <div class="selected-attaches" use:horizontalWheel>
     {#each attaches as attach, i}
       {@const attachType = attach.type || attach._type}
       <div class="attach-card">

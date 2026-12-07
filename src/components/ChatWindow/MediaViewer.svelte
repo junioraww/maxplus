@@ -9,6 +9,9 @@
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { getChatSettings } from "$lib/stores/messages";
   import { resolveSenderDisplayName, fetchSenderDisplayName } from "$lib/stores/mediaPlayback";
+  import { openStoryComposer } from "$lib/stores/stories";
+  import { openDropout } from "$lib/services/layerManager";
+  import MediaViewerMoreMenu from "$components/ChatWindow/MediaViewerMoreMenu.svelte";
   import API from "$lib/stores/api";
 
   export let index = 0;
@@ -16,6 +19,12 @@
   export let chatId;
   export let originEl = null;
   export let originRadius = 12;
+  export let close = null;
+  export let setBackHandler = null;
+  export let onForward = null;
+  export let onGoToMessage = null;
+  export let onEditAndReply = null;
+  export let onIndexChange = null;
 
   const dispatch = createEventDispatcher();
 
@@ -68,10 +77,22 @@
   $: nextMedia = index < allMedia.length - 1 ? allMedia[index + 1] : null;
   $: effectiveVideoSrc = (currentMedia?.videoId ? videoCache[currentMedia.videoId] : null) || (currentMedia?._type === "VIDEO" ? (getProxiedMediaUrl(currentMedia.localPath || currentMedia.baseUrl) || encryptedVideoSrc) : null);
 
-  const unregisterBack = registerBackHandler(() => {
-    requestClose();
-    return false;
-  });
+  let unregisterBack = null;
+  if (typeof setBackHandler === "function") {
+    setBackHandler(() => {
+      requestClose();
+      return true;
+    });
+  } else {
+    unregisterBack = registerBackHandler(() => {
+      requestClose();
+      return false;
+    });
+  }
+
+  $: if (typeof onIndexChange === "function" && index !== undefined) {
+    onIndexChange(index);
+  }
 
   function restoreHiddenOrigin(smooth = false) {
     if (!hiddenOriginEl || !hiddenOriginEl.style) return;
@@ -95,7 +116,7 @@
     restoreHiddenOrigin(false);
     stopAnim();
     stopSlideAnim();
-    unregisterBack();
+    unregisterBack?.();
   });
 
   function findElementForSlide(targetIndex) {
@@ -322,7 +343,8 @@
         setTimeout(() => {
           heroOverlayClipStyle = "";
           restoreHiddenOrigin(false);
-          dispatch("close");
+          if (typeof close === "function") close();
+          else dispatch("close");
         }, 270);
       });
     } else {
@@ -332,7 +354,8 @@
       uiOpacity = 0;
       heroStyle = `transform: translate3d(calc(-50% + ${x}px), calc(-50% + ${y}px), 0) scale(${scale}); opacity: 0; border-radius: 0px; transition: opacity 210ms ease-out;`;
       setTimeout(() => {
-        dispatch("close");
+        if (typeof close === "function") close();
+        else dispatch("close");
       }, 215);
     }
   }
@@ -785,8 +808,7 @@
     isSlideAnimating = true;
 
     const vw = window.innerWidth || 400;
-    const gap = 28;
-    const targetOffset = dir > 0 ? -(vw + gap) : (vw + gap);
+    const targetOffset = dir > 0 ? -vw : vw;
     const startOffset = fromOffset;
     const startY = y;
     const startTime = performance.now();
@@ -853,13 +875,21 @@
 
   function handlePointerDown(e) {
     if (isClosing || heroPhase !== "idle") return;
-    if (e.target.closest(".video-controls-bar") || e.target.closest(".nav-btn") || e.target.closest(".viewer-header")) {
+    if (
+      e.target.closest(".video-controls-bar") ||
+      e.target.closest(".nav-btn") ||
+      e.target.closest(".viewer-header") ||
+      e.target.closest(".viewer-info-panel")
+    ) {
       return;
     }
     stopAnim();
     if (isSlideAnimating) {
       stopSlideAnim();
     }
+    try {
+      e.currentTarget?.setPointerCapture?.(e.pointerId);
+    } catch {}
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointers.size === 1) {
@@ -1131,6 +1161,126 @@
     }
   }
 
+  async function openCurrentPhotoEditor() {
+    if (!currentMedia || currentMedia._type !== "PHOTO") return;
+    const key = getMediaKey(currentMedia);
+    const src = resolvedMediaMap[key] || (await loadMediaUrl(currentMedia));
+    if (!src) return;
+    openStoryComposer({
+      attach: {
+        path: currentMedia.localPath || src,
+        localPath: currentMedia.localPath || "",
+        baseUrl: src,
+        url: src,
+        type: "PHOTO",
+        _type: "PHOTO",
+        mime: currentMedia.mime || "image/jpeg",
+        name: currentMedia.name || "photo.jpg",
+      },
+      disableVideoSwitch: true,
+      onSave: async ({ path, isVideo }) => {
+        if (!path || !key) return;
+        if (typeof onEditAndReply === "function") {
+          onEditAndReply(currentMedia, { path, isVideo });
+          return;
+        }
+        const nextUrl = getProxiedMediaUrl(path) || path;
+        resolvedMediaMap = { ...resolvedMediaMap, [key]: nextUrl };
+        currentMedia = {
+          ...currentMedia,
+          localPath: path,
+          baseUrl: nextUrl,
+          _type: isVideo ? "VIDEO" : "PHOTO",
+        };
+      },
+    });
+  }
+
+  function handleForward() {
+    if (!currentMedia) return;
+    if (typeof onForward === "function") {
+      onForward(currentMedia);
+    }
+  }
+
+  function handleGoToMessage() {
+    if (!currentMedia?.messageId) return;
+    if (typeof onGoToMessage === "function") {
+      onGoToMessage(currentMedia);
+    }
+  }
+
+  async function handleShare() {
+    if (!currentMedia) return;
+    const key = getMediaKey(currentMedia);
+    const resolvedUrl =
+      currentMedia._type === "VIDEO"
+        ? (videoCache[currentMedia.videoId] || currentMedia.baseUrl || resolvedMediaMap[key])
+        : (resolvedMediaMap[key] || currentMedia.baseUrl || (await loadMediaUrl(currentMedia)));
+
+    if (typeof navigator !== "undefined" && navigator.share && resolvedUrl) {
+      try {
+        const res = await fetch(resolvedUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          const fallbackName = currentMedia._type === "VIDEO" ? "video.mp4" : "photo.jpg";
+          const file = new File([blob], currentMedia.name || fallbackName, {
+            type: blob.type || (currentMedia._type === "VIDEO" ? "video/mp4" : "image/jpeg"),
+          });
+          if (navigator.canShare?.({ files: [file] })) {
+            await navigator.share({ files: [file] });
+            return;
+          }
+        }
+      } catch (e) {
+        if (e?.name === "AbortError") return;
+      }
+      if (resolvedUrl.startsWith("http")) {
+        try {
+          await navigator.share({ url: resolvedUrl });
+          return;
+        } catch (e) {
+          if (e?.name === "AbortError") return;
+        }
+      }
+    }
+
+    await downloadCurrentMedia();
+  }
+
+  function handlePointerCancelAll() {
+    if (activePointers.size === 0 && !isDragging) return;
+    activePointers.clear();
+    isDragging = false;
+    if (wasGestureMoved) {
+      checkDismiss();
+    }
+    dragAxis = null;
+  }
+
+  function openMoreMenu(e) {
+    const rect = e?.currentTarget?.getBoundingClientRect?.();
+    const vw = typeof window !== "undefined" ? window.innerWidth : 360;
+    const x = rect ? Math.max(12, Math.min(rect.right - 210, vw - 216)) : vw - 216;
+    const y = rect ? rect.bottom + 6 : 62;
+    openDropout(
+      MediaViewerMoreMenu,
+      {
+        mediaType: currentMedia?._type,
+        hasMessageId: Boolean(currentMedia?.messageId),
+        canGoToMessage: typeof onGoToMessage === "function",
+        canForward: typeof onForward === "function",
+        onShare: handleShare,
+        onGoToMessage: handleGoToMessage,
+        onForward: handleForward,
+      },
+      {
+        coords: { x, y },
+        dimOpacity: 0.15,
+      }
+    );
+  }
+
   function handleKeydown(e) {
     if (e.key === "Escape") {
       requestClose();
@@ -1142,56 +1292,64 @@
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} bind:innerWidth={windowWidth} />
+<svelte:window
+  on:keydown={handleKeydown}
+  on:pointerup={handlePointerUp}
+  on:pointercancel={handlePointerUp}
+  on:blur={handlePointerCancelAll}
+  bind:innerWidth={windowWidth}
+/>
 
 <div
   class="media-viewer-overlay"
-  style="background: rgba(0, 0, 0, {0.96 * effectiveBackdropOpacity}); {heroOverlayClipStyle}"
+  style="background: rgba(var(--viewer-bg-rgb), {effectiveBackdropOpacity}); {heroOverlayClipStyle}"
   on:click|self={() => requestClose()}
 >
   <div class="viewer-header" style="opacity: {effectiveUiOpacity};">
     <div class="header-left">
-      <button class="viewer-icon-btn back" on:click={() => requestClose()} title="Назад">
-        <svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" /></svg>
+      <button class="viewer-icon-btn back" on:click={() => requestClose()} title="Назад" aria-label="Назад">
+        <img src="/icons/arrow-left.svg" alt="" width="22" height="22" />
       </button>
-      <div class="header-titles">
-        <div class="header-title-line">
-          <span class="counter-pill">{index + 1} из {allMedia.length}</span>
-          <span class="media-type-badge">{getMediaTypeName(currentMedia)}</span>
-        </div>
-      </div>
     </div>
+
     <div class="header-actions">
-      {#if currentMedia?._type === "PHOTO"}
-        <button
-          class="viewer-icon-btn rotate"
-          on:click|stopPropagation={() => { rotationDeg = (rotationDeg + 90) % 360; }}
-          title="Повернуть"
-        >
-          <svg viewBox="0 0 24 24">
-            <path d="M15.55 5.55L11 1v3.07C7.06 4.56 4 7.92 4 12s3.05 7.44 7 7.93v-2.02c-2.84-.48-5-2.94-5-5.91s2.16-5.43 5-5.91V10l4.55-4.45zM19.93 11c-.17-1.39-.72-2.73-1.62-3.89l-1.42 1.42c.54.75.88 1.6 1.02 2.47h2.02zM13 17.9v2.02c1.39-.17 2.74-.71 3.9-1.61l-1.44-1.44c-.75.54-1.59.89-2.46 1.03zm3.89-2.42l1.42 1.41c.9-1.16 1.45-2.5 1.62-3.89h-2.02c-.14.87-.48 1.72-1.02 2.48z" />
-          </svg>
-        </button>
-      {/if}
       <button
         class="viewer-icon-btn download"
         on:click|stopPropagation={downloadCurrentMedia}
         title={currentMedia?._type === "PHOTO" ? "Скачать фото" : "Скачать видео"}
+        aria-label="Скачать"
         disabled={isDownloadingMedia}
       >
-        <svg viewBox="0 0 24 24">
-          <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
-        </svg>
+        <img src="/icons/download.svg" alt="" width="22" height="22" />
       </button>
-      <button class="viewer-icon-btn close" on:click={() => requestClose()}>
-        <svg viewBox="0 0 24 24"
-          ><path
-            d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
-          /></svg
+
+      {#if currentMedia?._type === "PHOTO"}
+        <button
+          class="viewer-icon-btn edit"
+          on:click|stopPropagation={openCurrentPhotoEditor}
+          title="Редактировать"
+          aria-label="Редактировать"
         >
+          <img src="/icons/edit.svg" alt="" width="20" height="20" />
+        </button>
+      {/if}
+
+      <button
+        class="viewer-icon-btn more"
+        on:click|stopPropagation={openMoreMenu}
+        title="Ещё"
+        aria-label="Ещё"
+      >
+        <img src="/icons/more-vertical.svg" alt="" width="22" height="22" />
       </button>
     </div>
   </div>
+
+  {#if allMedia.length > 1}
+    <div class="counter-bubble" style="opacity: {effectiveUiOpacity};">
+      {index + 1} из {allMedia.length}
+    </div>
+  {/if}
 
   <div class="viewer-content" on:mousemove={resetControlsTimeout}>
     <button
@@ -1219,7 +1377,7 @@
         {#if prevSrc}
           <img
             class="adjacent-slide"
-            style="transform: translate3d(calc(-50% - {windowWidth + 28}px + {slideOffset}px), -50%, 0) scale(1);"
+            style="transform: translate3d(calc(-50% - {windowWidth}px + {slideOffset}px), -50%, 0) scale(1);"
             src={prevSrc}
             alt=""
             draggable="false"
@@ -1446,7 +1604,7 @@
         {#if nextSrc}
           <img
             class="adjacent-slide"
-            style="transform: translate3d(calc(-50% + {windowWidth + 28}px + {slideOffset}px), -50%, 0) scale(1);"
+            style="transform: translate3d(calc(-50% + {windowWidth}px + {slideOffset}px), -50%, 0) scale(1);"
             src={nextSrc}
             alt=""
             draggable="false"
@@ -1467,21 +1625,45 @@
     </button>
   </div>
 
+  {#if currentMedia?._type === "PHOTO"}
+    <button
+      type="button"
+      class="viewer-rotate-fab"
+      style="opacity: {effectiveUiOpacity};"
+      on:click|stopPropagation={() => { rotationDeg = (rotationDeg + 90) % 360; }}
+      title="Повернуть"
+      aria-label="Повернуть"
+    >
+      <img src="/icons/rotate-screen.svg" alt="" width="24" height="24" />
+    </button>
+  {/if}
+
   {#if currentMedia?._type !== "VIDEO" && (currentSenderName || currentMedia?.time || currentMedia?.text || currentMedia?.caption)}
     <div class="viewer-info-panel" style="opacity: {effectiveUiOpacity};">
       {#if currentMedia?.text || currentMedia?.caption}
         <div class="viewer-caption">{currentMedia.text || currentMedia.caption}</div>
       {/if}
-      <div class="viewer-info-meta">
-        {#if currentSenderName}
-          <span class="sender-name">{currentSenderName}</span>
-        {/if}
-        {#if currentSenderName && currentMedia?.time}
-          <span class="header-dot">·</span>
-        {/if}
-        {#if currentMedia?.time}
-          <span class="media-date">{formatMediaDate(currentMedia.time)}</span>
-        {/if}
+      <div class="viewer-info-row">
+        <div class="viewer-info-spacer"></div>
+        <div class="viewer-info-meta">
+          {#if currentSenderName}
+            <span class="sender-name">{currentSenderName}</span>
+          {/if}
+          {#if currentMedia?.time}
+            <span class="media-date">{formatMediaDate(currentMedia.time)}</span>
+          {/if}
+        </div>
+        <div class="viewer-info-actions">
+          <button
+            type="button"
+            class="viewer-icon-btn forward"
+            on:click|stopPropagation={handleForward}
+            title="Переслать"
+            aria-label="Переслать"
+          >
+            <img src="/icons/forward.svg" alt="" width="22" height="22" />
+          </button>
+        </div>
       </div>
     </div>
   {/if}
@@ -1493,8 +1675,8 @@
     inset: 0;
     width: 100vw;
     height: 100dvh;
-    background: rgba(0, 0, 0, 0.96);
-    z-index: var(--z-viewer, 100);
+    background: var(--viewer-bg);
+    z-index: var(--z-viewer);
     display: flex;
     flex-direction: column;
     user-select: none;
@@ -1508,62 +1690,58 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    height: calc(64px + var(--safe-top, 0px));
-    padding: var(--safe-top, 0px) 16px 0;
+    height: calc(var(--viewer-header-height) + var(--safe-top, 0px));
+    padding: var(--safe-top, 0px) calc(12px + var(--safe-right, 0px)) 0 calc(12px + var(--safe-left, 0px));
     box-sizing: border-box;
-    background: rgba(0, 0, 0, 0.84);
-    color: white;
-    z-index: var(--z-header, 4);
+    background: var(--viewer-bar-bg);
+    color: var(--viewer-text);
+    z-index: var(--z-header);
     transition: opacity 200ms ease;
-    gap: 16px;
+    gap: 12px;
+    flex-shrink: 0;
   }
 
   .header-left {
     display: flex;
     align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
-
-  .header-titles {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-
-  .header-title-line {
-    display: flex;
-    align-items: center;
     gap: 8px;
-    font-size: 14px;
-    font-weight: 600;
     min-width: 0;
   }
 
-  .media-type-badge {
-    background: rgba(255, 255, 255, 0.16);
-    padding: 2px 7px;
-    border-radius: 6px;
-    font-size: 12px;
+  .counter-bubble {
+    position: fixed;
+    top: calc(var(--viewer-header-height) + var(--safe-top, 0px) + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--viewer-pill-bg);
+    color: var(--viewer-text);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.2px;
+    line-height: 1.2;
+    white-space: nowrap;
     flex-shrink: 0;
+    z-index: var(--z-header);
+    pointer-events: none;
+    transition: opacity 200ms ease;
   }
 
   .sender-name {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    opacity: 0.95;
+    color: var(--viewer-text);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.25;
   }
 
-  .counter-pill {
-    background: rgba(255, 255, 255, 0.14);
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 13px;
-    font-weight: 600;
+  .media-date {
+    font-size: 12px;
+    line-height: 1.25;
+    color: var(--viewer-text-muted);
+    white-space: nowrap;
   }
 
   .viewer-info-panel {
@@ -1571,13 +1749,13 @@
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 12px 18px calc(14px + var(--safe-bottom, 0px));
-    background: rgba(0, 0, 0, 0.84);
-    color: #ffffff;
-    z-index: var(--z-header, 4);
+    padding: 9px calc(14px + var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) calc(14px + var(--safe-left, 0px));
+    background: var(--viewer-bar-bg);
+    color: var(--viewer-text);
+    z-index: var(--z-header);
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     transition: opacity 200ms ease;
     pointer-events: auto;
   }
@@ -1585,22 +1763,39 @@
   .viewer-caption {
     font-size: 14px;
     line-height: 1.35;
-    color: #ffffff;
+    color: var(--viewer-text);
     max-height: 96px;
     overflow-y: auto;
     word-break: break-word;
+    text-align: center;
+  }
+
+  .viewer-info-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 36px;
+  }
+
+  .viewer-info-spacer,
+  .viewer-info-actions {
+    width: 40px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
   }
 
   .viewer-info-meta {
+    flex: 1;
+    min-width: 0;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: rgba(255, 255, 255, 0.72);
-  }
-
-  .header-dot {
-    opacity: 0.5;
+    justify-content: center;
+    gap: 2px;
+    text-align: center;
   }
 
   .viewer-content {
@@ -1608,14 +1803,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 10px 40px 10px;
+    padding: 34px 0 64px;
+    box-sizing: border-box;
     position: relative;
     touch-action: none;
-    overflow: visible;
+    overflow: hidden;
   }
 
   .media-container {
     flex: 1;
+    width: 100%;
     height: 100%;
     box-sizing: border-box;
     display: flex;
@@ -1633,44 +1830,72 @@
     left: 50%;
     transform: translate3d(-50%, -50%, 0) scale(1);
     object-fit: contain;
-    max-width: 95vw;
-    max-height: 80vh;
+    max-width: 100vw;
+    max-height: 100%;
     will-change: transform, clip-path, border-radius, opacity;
     touch-action: none;
     -webkit-user-drag: none;
     user-select: none;
   }
 
-  .adjacent-slide {
-    pointer-events: none;
-    opacity: 0.92;
-  }
-
-  .nav-btn {
+  .viewer-rotate-fab {
+    position: fixed;
+    right: calc(12px + var(--safe-right, 0px));
+    bottom: calc(74px + var(--safe-bottom, 0px));
     width: 52px;
     height: 52px;
     border-radius: 50%;
-    background: rgba(30, 32, 40, 0.75);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: white;
+    border: none;
+    background: var(--viewer-control-bg);
+    color: var(--viewer-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: var(--z-floating);
+    transition: background 0.15s ease, transform 0.12s ease, opacity 200ms ease;
+  }
+  .viewer-rotate-fab:hover {
+    background: var(--viewer-control-hover);
+  }
+  .viewer-rotate-fab:active {
+    transform: scale(0.93);
+  }
+  .viewer-rotate-fab img {
+    display: block;
+    pointer-events: none;
+  }
+
+  .adjacent-slide {
+    pointer-events: none;
+    opacity: 1;
+  }
+
+  .nav-btn {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--viewer-control-bg);
+    border: 1px solid var(--viewer-control-border);
+    color: var(--viewer-text);
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     transition: background 0.2s, opacity 0.2s, transform 0.15s;
     flex-shrink: 0;
-    margin: 0 15px;
-    z-index: 100;
+    margin: 0 14px;
+    z-index: var(--z-floating);
   }
   .nav-btn:hover {
-    background: rgba(255, 255, 255, 0.22);
+    background: var(--viewer-control-hover);
   }
   .nav-btn:active {
     transform: scale(0.93);
   }
   .nav-btn svg {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     fill: currentColor;
   }
   .nav-btn.hidden {
@@ -1681,15 +1906,17 @@
   .header-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
   }
 
   .viewer-icon-btn {
+    width: 40px;
+    height: 40px;
     background: none;
     border: none;
-    color: white;
+    color: var(--viewer-text);
     cursor: pointer;
-    padding: 6px;
+    padding: 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1697,31 +1924,30 @@
     transition: background 0.15s, opacity 0.15s;
   }
   .viewer-icon-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--viewer-control-hover);
   }
   .viewer-icon-btn:disabled {
     opacity: 0.4;
     cursor: not-allowed;
   }
-  .viewer-icon-btn svg {
-    width: 26px;
-    height: 26px;
-    fill: currentColor;
+  .viewer-icon-btn img {
+    display: block;
+    pointer-events: none;
   }
 
   .media-shimmer {
     background: linear-gradient(
       90deg,
-      rgba(255, 255, 255, 0.04) 0%,
-      rgba(255, 255, 255, 0.12) 35%,
-      rgba(79, 195, 247, 0.16) 50%,
-      rgba(255, 255, 255, 0.12) 65%,
-      rgba(255, 255, 255, 0.04) 100%
+      var(--viewer-shimmer-base) 0%,
+      var(--viewer-shimmer-mid) 35%,
+      var(--viewer-shimmer-accent) 50%,
+      var(--viewer-shimmer-mid) 65%,
+      var(--viewer-shimmer-base) 100%
     );
     background-size: 200% 100%;
     animation: shimmer 1.6s infinite linear;
-    max-width: 95vw;
-    max-height: 80vh;
+    max-width: 100vw;
+    max-height: calc(100dvh - var(--viewer-header-height) - 72px);
   }
 
   @keyframes shimmer {
@@ -1756,12 +1982,12 @@
   .play-button {
     width: 80px;
     height: 80px;
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--viewer-control-bg);
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: white;
+    color: var(--viewer-text);
     transition: transform 0.2s;
   }
   .play-button svg {
@@ -1773,9 +1999,9 @@
   .loader {
     width: 50px;
     height: 50px;
-    border: 3px solid rgba(255, 255, 255, 0.3);
+    border: 3px solid var(--viewer-text-muted);
     border-radius: 50%;
-    border-top-color: #fff;
+    border-top-color: var(--viewer-text);
     animation: spin 1s ease-in-out infinite;
   }
   @keyframes spin {
@@ -1789,7 +2015,7 @@
   }
 
   .video-player {
-    z-index: 2;
+    z-index: var(--z-panel);
     display: block;
     opacity: 0;
     transition: opacity 0.3s;
@@ -1813,7 +2039,7 @@
     transition:
       opacity 0.3s,
       transform 0.3s;
-    z-index: 20;
+    z-index: var(--z-header);
     cursor: default;
   }
   .video-controls-bar.hidden {
@@ -1833,13 +2059,13 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    color: white;
+    color: var(--viewer-text);
   }
 
   .icon-btn {
     background: none;
     border: none;
-    color: white;
+    color: var(--viewer-text);
     cursor: pointer;
     padding: 0;
     display: flex;
@@ -1852,7 +2078,7 @@
     opacity: 1;
   }
   .icon-btn.active {
-    color: #3390ec;
+    color: var(--accent-primary);
     opacity: 1;
   }
   .icon-btn svg {
@@ -1880,7 +2106,7 @@
   input[type="range"] {
     -webkit-appearance: none;
     appearance: none;
-    background: rgba(255, 255, 255, 0.3);
+    background: var(--viewer-text-muted);
     height: 4px;
     border-radius: 2px;
     cursor: pointer;
@@ -1894,7 +2120,7 @@
     height: 12px;
     width: 12px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--viewer-text);
   }
   input[type="range"]:disabled {
     opacity: 0.5;
@@ -1912,7 +2138,7 @@
     position: absolute;
     inset: 0;
     display: flex;
-    z-index: 10;
+    z-index: var(--z-base);
   }
   .tap-zone {
     flex: 1;
@@ -1923,7 +2149,7 @@
     position: absolute;
     top: 50%;
     transform: translateY(-50%);
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--viewer-control-bg);
     border-radius: 50%;
     width: 70px;
     height: 70px;
@@ -1931,8 +2157,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    color: white;
-    z-index: 15;
+    color: var(--viewer-text);
+    z-index: var(--z-chat);
     pointer-events: none;
   }
   .skip-anim.left {
@@ -1955,37 +2181,18 @@
     top: 15px;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(0, 0, 0, 0.7);
-    color: white;
+    background: var(--viewer-control-bg);
+    color: var(--viewer-text);
     padding: 4px 10px;
     border-radius: 12px;
     font-size: 12px;
-    z-index: 15;
+    z-index: var(--z-chat);
     pointer-events: none;
   }
 
-  @media (max-width: 768px) {
+  @media (hover: none), (max-width: 768px) {
     .nav-btn {
-      position: absolute;
-      width: 44px;
-      height: 44px;
-      margin: 0;
-      background: rgba(0, 0, 0, 0.35);
-      top: 50%;
-      transform: translateY(-50%);
-    }
-    .nav-btn:active {
-      transform: translateY(-50%) scale(0.93);
-    }
-    .nav-btn.prev {
-      left: 10px;
-    }
-    .nav-btn.next {
-      right: 10px;
-    }
-    .nav-btn svg {
-      width: 28px;
-      height: 28px;
+      display: none;
     }
   }
 </style>

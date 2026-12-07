@@ -137,11 +137,11 @@
         : layer.type === "viewer"
         ? 20
         : 25;
-    return `calc(var(--z-modal) + ${idx * 10 + offset})`;
+    return `calc(var(--z-modal) + ${idx * 30 + offset})`;
   }
 
   $: scrimZIndex = topDimLayerIndex >= 0
-    ? `calc(var(--z-modal) + ${topDimLayerIndex * 10})`
+    ? `calc(var(--z-modal) + ${topDimLayerIndex * 30})`
     : "var(--z-modal-backdrop)";
 
   let activeSwipeLayerId = null;

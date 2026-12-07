@@ -326,6 +326,27 @@ img {
   --settings-input-border: rgba(255, 255, 255, 0.09);
   --settings-font-body: var(--font-family-base);
   --settings-font-title: var(--font-family-title);
+
+  /* Media Viewer & Photo Editor tokens */
+  --viewer-bg: #0f0f12;
+  --viewer-bg-rgb: 15, 15, 18;
+  --viewer-bar-bg: rgba(15, 15, 18, 0.84);
+  --viewer-pill-bg: rgba(15, 15, 18, 0.64);
+  --viewer-control-bg: rgba(0, 0, 0, 0.6);
+  --viewer-control-hover: rgba(255, 255, 255, 0.16);
+  --viewer-control-border: rgba(255, 255, 255, 0.1);
+  --viewer-text: #ffffff;
+  --viewer-text-muted: rgba(255, 255, 255, 0.72);
+  --viewer-header-height: 56px;
+  --viewer-shimmer-base: rgba(255, 255, 255, 0.04);
+  --viewer-shimmer-mid: rgba(255, 255, 255, 0.12);
+  --viewer-shimmer-accent: rgba(0, 122, 255, 0.16);
+  --editor-bg: #141518;
+  --editor-pill-bg: rgba(12, 13, 14, 0.8);
+  --editor-pill-border: rgba(255, 255, 255, 0.12);
+  --editor-overlay-bg: rgba(0, 0, 0, 0.45);
+  --editor-tool-active-bg: #ffffff;
+  --editor-tool-active-fg: #0c0d0e;
 }
 
 [data-theme="dark"] {

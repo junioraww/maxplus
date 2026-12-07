@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from "svelte";
   import { slide, fade, fly } from "svelte/transition";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
 
   export let activeDrawer = "none";
   export let hasTrimmer = false;
@@ -21,11 +22,18 @@
 
   export let doodleColor = "#ff4444";
   export let doodleSize = 6;
+  export let doodleTool = "line";
+  export let canUndoDoodle = false;
   export let doodleCanvas = null;
 
   export let cropModified = false;
 
   let bgDropdownOpen = false;
+  let widthPopoverOpen = false;
+
+  $: if (activeDrawer !== "drawing") {
+    widthPopoverOpen = false;
+  }
 
   const dispatch = createEventDispatcher();
 </script>
@@ -37,43 +45,113 @@
     transition:slide={{ duration: 180 }}
   >
     {#if activeDrawer === "drawing"}
-      <div class="drawing-action-row" transition:fly={{ y: 20, duration: 160 }}>
-        <button
-          type="button"
-          class="color-preview-circle"
-          style="background: {doodleColor};"
-          on:click={() => dispatch("openColorPicker", "doodle")}
-          title="Выбрать цвет"
-        ></button>
-        <input
-          type="range"
-          min="2"
-          max="30"
-          bind:value={doodleSize}
-          class="brush-slider"
-          title="Толщина кисти"
-        />
-        <button
-          type="button"
-          class="action-text-btn danger"
-          on:click={() => doodleCanvas?.clear()}
-          title="Очистить"
-        >
-          Очистить
-        </button>
-        <button
-          type="button"
-          class="drawer-done-btn"
-          on:click={() => dispatch("close")}
-          title="Готово"
-        >
-          <img src="/icons/check.svg" alt="" width="18" height="18" />
-        </button>
+      <div class="drawing-drawer-wrap" transition:fly={{ y: 20, duration: 160 }}>
+        {#if widthPopoverOpen}
+          <div class="drawing-width-popover">
+            <span
+              class="width-dot-preview"
+              style="width: {Math.max(4, Math.min(24, doodleSize))}px; height: {Math.max(4, Math.min(24, doodleSize))}px; background: {doodleColor};"
+            ></span>
+            <input
+              type="range"
+              min="2"
+              max="36"
+              bind:value={doodleSize}
+              class="brush-slider"
+              title="Толщина кисти"
+            />
+          </div>
+        {/if}
+        <div class="drawing-pill-row" use:horizontalWheel>
+          <button
+            type="button"
+            class="pill-tool-btn"
+            class:is-active={doodleTool === "line"}
+            on:click={() => {
+              doodleTool = "line";
+              widthPopoverOpen = false;
+            }}
+            title="Кисть"
+          >
+            <img src="/icons/stories/brush-line.svg" alt="" width="20" height="20" />
+          </button>
+
+          <button
+            type="button"
+            class="pill-tool-btn"
+            class:is-active={doodleTool === "arrow"}
+            on:click={() => {
+              doodleTool = "arrow";
+              widthPopoverOpen = false;
+            }}
+            title="Стрелка"
+          >
+            <img src="/icons/stories/draw-arrow.svg" alt="" width="20" height="20" />
+          </button>
+
+          <button
+            type="button"
+            class="pill-tool-btn"
+            class:is-active={widthPopoverOpen}
+            on:click={() => (widthPopoverOpen = !widthPopoverOpen)}
+            title="Толщина"
+          >
+            <img src="/icons/stories/stroke-width.svg" alt="" width="20" height="20" />
+          </button>
+
+          <button
+            type="button"
+            class="pill-tool-btn color-wheel-btn"
+            on:click={() => {
+              widthPopoverOpen = false;
+              dispatch("openColorPicker", "doodle");
+            }}
+            title="Выбрать цвет"
+          >
+            <span class="color-wheel-ring">
+              <span class="color-wheel-dot" style="background: {doodleColor};"></span>
+            </span>
+          </button>
+
+          <div class="pill-divider"></div>
+
+          <button
+            type="button"
+            class="pill-tool-btn"
+            disabled={!canUndoDoodle}
+            on:click={() => doodleCanvas?.undo()}
+            title="Отменить"
+          >
+            <img src="/icons/stories/undo.svg" alt="" width="18" height="18" />
+          </button>
+
+          <button
+            type="button"
+            class="action-text-btn"
+            disabled={!canUndoDoodle}
+            on:click={() => doodleCanvas?.clear()}
+            title="Сбросить"
+          >
+            СБРОСИТЬ
+          </button>
+
+          <button
+            type="button"
+            class="drawer-done-btn"
+            on:click={() => {
+              widthPopoverOpen = false;
+              dispatch("close");
+            }}
+            title="Готово"
+          >
+            <img src="/icons/check.svg" alt="" width="18" height="18" />
+          </button>
+        </div>
       </div>
 
     {:else if activeDrawer === "filters"}
       <div class="filters-drawer-row">
-        <div class="filters-scroll-row">
+        <div class="filters-scroll-row" use:horizontalWheel>
           {#each filters as f}
             <button
               type="button"
@@ -140,7 +218,7 @@
           {/if}
         </div>
 
-        <div class="text-drawer-scrollable">
+        <div class="text-drawer-scrollable" use:horizontalWheel>
           <div class="color-swatches-group">
             {#each presetColors as c}
               <button
@@ -172,7 +250,7 @@
             }}
           >
             <span style="font-family: {selectedFontFamily};">
-              {availableFonts.find((f) => f.family === selectedFontFamily)?.name || "Шрифт"}
+              {availableFonts.find((f) => f.family === selectedFontFamily)?.label || availableFonts.find((f) => f.family === selectedFontFamily)?.name || "Шрифт"}
             </span>
             <img src="/icons/chevron-down.svg" alt="" width="14" height="14" />
           </button>
@@ -189,7 +267,7 @@
                     fontDropdownOpen = false;
                   }}
                 >
-                  <span style="font-family: {font.family};">{font.name}</span>
+                  <span style="font-family: {font.family};">{font.label || font.name}</span>
                 </button>
               {/each}
             </div>
@@ -245,37 +323,114 @@
     box-sizing: border-box;
   }
 
-  .drawing-action-row {
+  .drawing-drawer-wrap {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: flex-start;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
-    flex-wrap: nowrap;
   }
 
-  .color-preview-circle {
-    width: 26px;
-    height: 26px;
+  .drawing-width-popover {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--editor-pill-bg);
+    border: 1px solid var(--editor-pill-border);
+    min-width: 200px;
+  }
+
+  .width-dot-preview {
     border-radius: 50%;
-    border: 2px solid #ffffff;
+    flex-shrink: 0;
+  }
+
+  .drawing-pill-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 999px;
+    background: var(--editor-pill-bg);
+    border: 1px solid var(--editor-pill-border);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .drawing-pill-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pill-tool-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--viewer-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
     flex-shrink: 0;
+    transition: background 0.14s ease, transform 0.12s ease, opacity 0.14s ease;
+  }
+  .pill-tool-btn:hover:not(:disabled) {
+    background: var(--viewer-control-hover);
+  }
+  .pill-tool-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .pill-tool-btn.is-active {
+    background: var(--editor-tool-active-bg);
+  }
+  .pill-tool-btn.is-active img {
+    filter: brightness(0);
+  }
+
+  .pill-divider {
+    width: 1px;
+    height: 20px;
+    background: var(--editor-pill-border);
+    flex-shrink: 0;
+  }
+
+  .color-wheel-ring {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    padding: 2.5px;
+    box-sizing: border-box;
+    background: conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #5856d6, #ff2d55, #ff3b30);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .color-wheel-dot {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    border: 2px solid var(--editor-bg);
+    box-sizing: border-box;
   }
 
   .brush-slider {
-    width: 90px;
-    min-width: 60px;
-    flex-shrink: 0;
-    accent-color: #3b82f6;
+    flex: 1;
+    min-width: 110px;
+    accent-color: var(--accent-primary);
   }
 
   .action-text-btn {
     padding: 6px 12px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--viewer-pill-bg);
     border: none;
-    color: #ffffff;
+    color: var(--viewer-text);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
@@ -284,29 +439,26 @@
     white-space: nowrap;
   }
   .action-text-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.2);
+    background: var(--viewer-control-hover);
   }
   .action-text-btn:disabled {
     opacity: 0.35;
     cursor: default;
-  }
-  .action-text-btn.danger {
-    color: #f87171;
   }
 
   .drawer-done-btn {
     width: 34px;
     height: 34px;
     border-radius: 50%;
-    background: #10b981;
+    background: var(--accent-primary);
     border: none;
-    color: #ffffff;
+    color: var(--accent-contrast);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     flex-shrink: 0;
-    margin-left: auto;
+    margin-left: 2px;
     transition: transform 0.14s ease, background 0.14s ease;
   }
   .drawer-done-btn:active {
@@ -343,7 +495,7 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--viewer-text-muted);
     font-size: 11px;
     padding: 2px;
     border-radius: 8px;
@@ -351,11 +503,11 @@
     flex-shrink: 0;
   }
   .filter-card:hover {
-    color: #ffffff;
+    color: var(--viewer-text);
     transform: translateY(-2px);
   }
   .filter-card.active {
-    color: #3b82f6;
+    color: var(--accent-primary);
   }
 
   .filter-sample {
@@ -365,10 +517,10 @@
     overflow: hidden;
     border: 2px solid transparent;
     transition: border-color 0.15s;
-    background: #111;
+    background: var(--editor-bg);
   }
   .filter-card.active .filter-sample {
-    border-color: #3b82f6;
+    border-color: var(--accent-primary);
   }
   .filter-sample img,
   .filter-sample-fallback {
@@ -409,9 +561,9 @@
   }
 
   .drawer-dropdown-btn {
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    color: #ffffff;
+    background: var(--viewer-pill-bg);
+    border: 1px solid var(--viewer-control-border);
+    color: var(--viewer-text);
     font-size: 12px;
     font-weight: 500;
     padding: 6px 10px;
@@ -428,8 +580,8 @@
     bottom: 100%;
     left: 0;
     margin-bottom: 8px;
-    background: rgba(22, 23, 28, 0.98);
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: var(--dropout-bg);
+    border: 1px solid var(--viewer-control-border);
     border-radius: 10px;
     padding: 6px;
     display: flex;
@@ -438,7 +590,7 @@
     min-width: 130px;
     max-height: 200px;
     overflow-y: auto;
-    z-index: var(--z-dropdown, 6);
+    z-index: var(--z-dropdown);
   }
 
   .drawer-dropdown-list.font-list {
@@ -450,7 +602,7 @@
     width: 100%;
     background: transparent;
     border: none;
-    color: rgba(255, 255, 255, 0.8);
+    color: var(--viewer-text-muted);
     font-size: 12px;
     padding: 6px 12px;
     border-radius: 6px;
@@ -459,8 +611,44 @@
     white-space: nowrap;
   }
   .dropdown-item:hover, .dropdown-item.active {
-    background: rgba(255, 255, 255, 0.12);
-    color: #ffffff;
+    background: var(--viewer-control-hover);
+    color: var(--viewer-text);
+  }
+
+  .crop-drawer-row .drawer-done-btn,
+  .filters-drawer-row .drawer-done-btn,
+  .text-drawer-row .drawer-done-btn {
+    margin-left: auto;
+  }
+
+  .color-swatches-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 4px;
+  }
+
+  .preset-color-dot {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px solid var(--viewer-control-border, rgba(255, 255, 255, 0.25));
+    padding: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.14s ease, border-color 0.14s ease;
+  }
+
+  .preset-color-dot.active {
+    transform: scale(1.14);
+    border-color: var(--viewer-text);
+  }
+
+  .custom-picker-dot {
+    background: var(--viewer-pill-bg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .crop-drawer-row {

@@ -277,6 +277,40 @@ export function closeAvatarGallery() {
   }
 }
 
+let activeMediaViewerLayerId = null;
+export const mediaViewerOpen = writable(false);
+
+export async function openMediaViewer(config = {}) {
+  const mod = await import("$components/ChatWindow/MediaViewer.svelte");
+  if (activeMediaViewerLayerId) {
+    dismissLayer(activeMediaViewerLayerId);
+    activeMediaViewerLayerId = null;
+  }
+  const userOnClose = config.onClose;
+  const props = { ...config };
+  delete props.onClose;
+
+  mediaViewerOpen.set(true);
+  const res = openViewer(mod.default || mod, props, {
+    onClose: (result) => {
+      activeMediaViewerLayerId = null;
+      mediaViewerOpen.set(false);
+      if (typeof userOnClose === "function") userOnClose(result);
+    },
+  });
+  activeMediaViewerLayerId = res.id;
+  return res;
+}
+
+export function closeMediaViewer() {
+  if (activeMediaViewerLayerId) {
+    const id = activeMediaViewerLayerId;
+    activeMediaViewerLayerId = null;
+    mediaViewerOpen.set(false);
+    dismissLayer(id);
+  }
+}
+
 export async function openStartConversation() {
   const mod = await import("$components/main/StartConversationScreen.svelte");
   return openScreen(mod.default || mod);

@@ -6,6 +6,7 @@
   import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { openDropout } from "$lib/services/layerManager";
   import FolderTabContextMenu from "$components/chats/FolderTabContextMenu.svelte";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
 
   export let folders = [];
   export let activeFolder = null;
@@ -258,6 +259,7 @@
 <div class="tabs-container">
   <div
     class="tabs"
+    use:horizontalWheel
     bind:this={tabsEl}
     on:mousedown={handleTabsMouseDown}
   >

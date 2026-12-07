@@ -3,6 +3,7 @@
   import { openStoryComposer } from "$lib/stores/stories";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { sanitizeAndBakeWallpaper } from "$lib/utils/wallpaperImage";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
 
   export let close = null;
   export let items = [];
@@ -62,6 +63,32 @@
     }
   }
 
+  function applyEditedResult(item, { path, isVideo }) {
+    const editedItem = {
+      ...item,
+      path,
+      thumb_path: path,
+      is_video: Boolean(isVideo),
+      mime_type: isVideo ? "video/mp4" : item.mime_type || "image/jpeg",
+    };
+    localItems = localItems.map((m) => (m.path === item.path ? editedItem : m));
+    if (typeof onItemEdited === "function") {
+      onItemEdited(item.path, editedItem);
+    }
+    const wasSelected = localSelected.some(
+      (s) => s.path === item.path || s.path === editedItem.path,
+    );
+    if (wasSelected) {
+      syncSelection(
+        localSelected.map((s) =>
+          s.path === item.path || s.path === editedItem.path ? editedItem : s,
+        ),
+      );
+    } else {
+      syncSelection([...localSelected, editedItem]);
+    }
+  }
+
   function openToolEditor(initialDrawer = "none") {
     if (!currentItem) return;
     const item = currentItem;
@@ -76,31 +103,7 @@
         size: item.size,
       },
       initialDrawer,
-      onSave: ({ path, isVideo }) => {
-        const editedItem = {
-          ...item,
-          path,
-          thumb_path: path,
-          is_video: Boolean(isVideo),
-          mime_type: isVideo ? "video/mp4" : item.mime_type || "image/jpeg",
-        };
-        localItems = localItems.map((m) => (m.path === item.path ? editedItem : m));
-        if (typeof onItemEdited === "function") {
-          onItemEdited(item.path, editedItem);
-        }
-        const wasSelected = localSelected.some(
-          (s) => s.path === item.path || s.path === editedItem.path,
-        );
-        if (wasSelected) {
-          syncSelection(
-            localSelected.map((s) =>
-              s.path === item.path || s.path === editedItem.path ? editedItem : s,
-            ),
-          );
-        } else {
-          syncSelection([...localSelected, editedItem]);
-        }
-      },
+      onSave: ({ path, isVideo }) => applyEditedResult(item, { path, isVideo }),
     });
   }
 
@@ -386,7 +389,7 @@
           </svg>
         </button>
 
-        <div class="selected-strip-scroll">
+        <div class="selected-strip-scroll" use:horizontalWheel>
           {#each localSelected as sel (sel.path)}
             <button
               type="button"
