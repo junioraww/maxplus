@@ -381,7 +381,7 @@
     top: 0;
     left: 0;
     width: 100%;
-    height: calc(100% - 60px - var(--safe-bottom, 0px));
+    height: calc(100% - var(--panel-height, 68px) - var(--safe-bottom, 0px));
     overflow: hidden;
     touch-action: pan-y;
   }

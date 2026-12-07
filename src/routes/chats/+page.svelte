@@ -786,7 +786,7 @@
     height: 100%;
     width: 100%;
     overflow: hidden;
-    background: transparent;
+    background: var(--bg-panel);
   }
 
   .header-container {
@@ -861,7 +861,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--bg-app, #17181c);
+    background: var(--bg-panel);
     overflow: hidden;
   }
 
@@ -940,7 +940,7 @@
     padding: var(--safe-top, 0px) 12px 0 16px;
     box-sizing: border-box;
     border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
-    background: var(--bg-app, #17181c);
+    background: var(--bg-panel);
   }
 
   .action-left {

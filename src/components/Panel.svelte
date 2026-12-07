@@ -4,6 +4,8 @@
   import { quintOut, cubicOut } from "svelte/easing";
   import { fade, fly } from "svelte/transition";
   import { panelConfig, CATALOG, pluginPanelItems } from "$lib/stores/panel";
+  import { openSheet } from "$lib/services/layerManager";
+  import PanelAddSheet from "$components/PanelAddSheet.svelte";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { currentRealChats } from "$lib/stores/api";
@@ -19,13 +21,16 @@
 
   let isEditing = false;
   let draggingIndex = null;
-  let showAddModal = false;
+  let dragOriginX = 0;
+  let dragOriginY = 0;
+  let dragOffsetX = 0;
+  let dragOffsetY = 0;
   let longPressTimer = null;
   let startX = 0;
   let startY = 0;
   let isLongPressTriggered = false;
   let lastReorderTime = 0;
-  const REORDER_COOLDOWN = 180;
+  const REORDER_COOLDOWN = 110;
 
   $: currentDefault = $panelConfig.defaultItem;
   $: unreadChatsCount = ($currentRealChats || []).filter((c) => (c?.newMessages || 0) > 0).length;
@@ -39,13 +44,21 @@
     dispatch("open", { index, page });
   }
 
+  function beginDrag(index, pt) {
+    draggingIndex = index;
+    dragOriginX = pt.clientX;
+    dragOriginY = pt.clientY;
+    dragOffsetX = 0;
+    dragOffsetY = 0;
+  }
+
   function startLongPress(index, e) {
+    const pt = e.touches ? e.touches[0] : e;
     if (isEditing) {
-      draggingIndex = index;
+      beginDrag(index, pt);
       return;
     }
     isLongPressTriggered = false;
-    const pt = e.touches ? e.touches[0] : e;
     startX = pt.clientX;
     startY = pt.clientY;
 
@@ -53,7 +66,7 @@
     longPressTimer = setTimeout(() => {
       isEditing = true;
       isLongPressTriggered = true;
-      draggingIndex = index;
+      beginDrag(index, pt);
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         try {
           navigator.vibrate(35);
@@ -70,9 +83,11 @@
   }
 
   function handlePointerMove(e) {
+    const pt = e.touches ? e.touches[0] : e;
+    if (!pt) return;
+
     if (!isEditing) {
       if (longPressTimer) {
-        const pt = e.touches ? e.touches[0] : e;
         if (Math.abs(pt.clientX - startX) > 10 || Math.abs(pt.clientY - startY) > 10) {
           clearTimeout(longPressTimer);
           longPressTimer = null;
@@ -82,37 +97,45 @@
     }
 
     if (draggingIndex === null) return;
-    if (Date.now() - lastReorderTime < REORDER_COOLDOWN) return;
-
-    let clientX;
-    if (e.type.startsWith("touch")) {
-      clientX = e.touches[0].clientX;
-      if (e.cancelable) e.preventDefault();
-    } else {
-      clientX = e.clientX;
+    if (e.type.startsWith("touch") && e.cancelable) {
+      e.preventDefault();
     }
 
-    let hoverIndex = -1;
-    const wrappers = document.querySelectorAll(".panel .option-wrapper");
-    if (wrappers.length > 0) {
-      const firstRect = wrappers[0].getBoundingClientRect();
-      const lastRect = wrappers[wrappers.length - 1].getBoundingClientRect();
-      if (clientX <= firstRect.left) {
-        hoverIndex = 0;
-      } else if (clientX >= lastRect.right) {
-        hoverIndex = wrappers.length - 1;
-      } else {
-        for (let i = 0; i < wrappers.length; i++) {
-          const rect = wrappers[i].getBoundingClientRect();
-          if (clientX >= rect.left && clientX <= rect.right) {
-            hoverIndex = parseInt(wrappers[i].dataset.index, 10);
-            break;
-          }
-        }
+    const clientX = pt.clientX;
+    dragOffsetX = clientX - dragOriginX;
+    const rawY = pt.clientY - dragOriginY;
+    dragOffsetY = Math.max(-36, Math.min(18, rawY));
+
+    if (Date.now() - lastReorderTime < REORDER_COOLDOWN) return;
+
+    const wrappers = Array.from(document.querySelectorAll(".panel .option-wrapper"));
+    if (wrappers.length === 0 || draggingIndex < 0 || draggingIndex >= wrappers.length) return;
+
+    const currentWrapper = wrappers[draggingIndex];
+    const currentSlotLeft = currentWrapper.offsetLeft;
+    const currentSlotWidth = currentWrapper.offsetWidth;
+    const draggedCenterX = currentSlotLeft + currentSlotWidth / 2 + dragOffsetX;
+
+    let hoverIndex = draggingIndex;
+    if (draggingIndex > 0) {
+      const prevWrapper = wrappers[draggingIndex - 1];
+      if (draggedCenterX < prevWrapper.offsetLeft + prevWrapper.offsetWidth * 0.55) {
+        hoverIndex = draggingIndex - 1;
+      }
+    }
+    if (hoverIndex === draggingIndex && draggingIndex < wrappers.length - 1) {
+      const nextWrapper = wrappers[draggingIndex + 1];
+      if (draggedCenterX > nextWrapper.offsetLeft + nextWrapper.offsetWidth * 0.45) {
+        hoverIndex = draggingIndex + 1;
       }
     }
 
-    if (hoverIndex !== -1 && hoverIndex !== draggingIndex && hoverIndex >= 0 && hoverIndex < pages.length) {
+    if (hoverIndex !== draggingIndex && hoverIndex >= 0 && hoverIndex < pages.length) {
+      const targetWrapper = wrappers[hoverIndex];
+      const slotShiftX = targetWrapper.offsetLeft - currentSlotLeft;
+      dragOriginX += slotShiftX;
+      dragOffsetX = clientX - dragOriginX;
+
       const nextIds = pages.map((p) => p.id);
       const [moved] = nextIds.splice(draggingIndex, 1);
       nextIds.splice(hoverIndex, 0, moved);
@@ -125,6 +148,8 @@
   function handlePointerEnd() {
     cancelLongPress();
     draggingIndex = null;
+    dragOffsetX = 0;
+    dragOffsetY = 0;
     setTimeout(() => {
       isLongPressTriggered = false;
     }, 100);
@@ -132,7 +157,6 @@
 
   function exitEditing() {
     isEditing = false;
-    showAddModal = false;
     draggingIndex = null;
   }
 
@@ -149,7 +173,10 @@
 
   function handleAddItem(catalogId) {
     panelConfig.addItem(catalogId);
-    showAddModal = false;
+  }
+
+  function openAddSheet() {
+    openSheet(PanelAddSheet, { onAdd: handleAddItem });
   }
 </script>
 
@@ -170,12 +197,9 @@
       <button
         class="toolbar-btn add-btn"
         disabled={availableCatalogItems.length === 0}
-        on:click|stopPropagation={() => (showAddModal = true)}
+        on:click|stopPropagation={openAddSheet}
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
+        <span class="toolbar-plus-icon" aria-hidden="true" style="--icon-src: url('icons/plus.svg');"></span>
         <span>Добавить</span>
       </button>
 
@@ -194,10 +218,13 @@
 
     {#each pages as page, index (page.id || page.name)}
       <div
-        animate:flip={{ duration: 220, easing: quintOut }}
+        animate:flip={{ duration: draggingIndex === index ? 0 : 220, easing: quintOut }}
         class="option-wrapper"
-        class:shaking={isEditing}
+        class:shaking={isEditing && draggingIndex !== index}
         class:dragging={draggingIndex === index}
+        style={draggingIndex === index
+          ? `transform: translate3d(${dragOffsetX}px, ${dragOffsetY}px, 0) scale(1.08);`
+          : ""}
         data-index={index}
         on:mousedown={(e) => startLongPress(index, e)}
         on:touchstart|passive={(e) => startLongPress(index, e)}
@@ -219,8 +246,8 @@
                 width="12"
                 height="12"
                 viewBox="0 0 24 24"
-                fill={currentDefault === page.id ? "#ffd700" : "none"}
-                stroke={currentDefault === page.id ? "#ffd700" : "#bbb"}
+                fill={currentDefault === page.id ? "var(--status-warning)" : "none"}
+                stroke={currentDefault === page.id ? "var(--status-warning)" : "var(--text-muted)"}
                 stroke-width="2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
@@ -254,7 +281,12 @@
             {#if page.iconSvg}
               <span class="plugin-tab-svg">{@html page.iconSvg}</span>
             {:else}
-              <img src={"icons/" + page.icon + ".svg"} alt={page.name} />
+              <span
+                class="nav-icon"
+                role="img"
+                aria-label={page.name}
+                style="--icon-src: url('icons/{page.icon}.svg');"
+              ></span>
             {/if}
             {#if page.id === "chats" && unreadChatsCount > 0}
               <span class="nav-badge font-title">{unreadChatsCount > 999 ? "999+" : unreadChatsCount}</span>
@@ -275,54 +307,12 @@
   </div>
 </div>
 
-{#if showAddModal}
-  <div class="modal-backdrop" on:click={() => (showAddModal = false)} transition:fade={{ duration: 180 }}>
-    <div class="modal-sheet" on:click|stopPropagation transition:fly={{ y: 260, duration: 240, easing: cubicOut }}>
-      <div class="sheet-top">
-        <span class="sheet-title">Добавить в меню</span>
-        <button class="sheet-close" on:click={() => (showAddModal = false)}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
-
-      <div class="catalog-list">
-        {#each availableCatalogItems as item}
-          <div class="catalog-item" on:click={() => handleAddItem(item.id)}>
-            <div class="catalog-icon">
-              {#if item.iconSvg}
-                <span class="plugin-tab-svg">{@html item.iconSvg}</span>
-              {:else}
-                <img src={"icons/" + item.icon + ".svg"} alt={item.name} />
-              {/if}
-            </div>
-            <div class="catalog-info">
-              <span class="catalog-name">{item.name}</span>
-            </div>
-            <button class="add-action-btn">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-            </button>
-          </div>
-        {/each}
-        {#if availableCatalogItems.length === 0}
-          <div class="empty-hint">Все доступные пункты уже добавлены в меню</div>
-        {/if}
-      </div>
-    </div>
-  </div>
-{/if}
-
 <style>
   .edit-backdrop {
     position: fixed;
     inset: 0;
-    z-index: var(--z-modal-backdrop, 6);
-    background: rgba(0, 0, 0, 0.45);
+    z-index: var(--z-sheet-backdrop, 6);
+    background: var(--bg-overlay);
   }
 
   .panel-container {
@@ -337,7 +327,7 @@
   }
 
   .panel-container.editing {
-    z-index: var(--z-dropdown, 6);
+    z-index: var(--z-sheet, 7);
   }
 
   .edit-toolbar {
@@ -348,15 +338,16 @@
     max-width: 500px;
     margin-bottom: 8px;
     padding: 6px 12px;
-    background: #25262c;
-    border: 1px solid #383a45;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-subtle);
     border-radius: 14px;
     box-sizing: border-box;
+    box-shadow: var(--shadow-card);
   }
 
   .toolbar-hint {
     font-size: 12px;
-    color: #9ca3af;
+    color: var(--text-muted);
   }
 
   .toolbar-btn {
@@ -373,12 +364,27 @@
   }
 
   .add-btn {
-    background: #374151;
-    color: #f3f4f6;
+    background: var(--bg-pill);
+    color: var(--text-primary);
+  }
+
+  .toolbar-plus-icon {
+    width: 16px;
+    height: 16px;
+    display: block;
+    background-color: currentColor;
+    -webkit-mask-image: var(--icon-src);
+    mask-image: var(--icon-src);
+    -webkit-mask-size: contain;
+    mask-size: contain;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
   }
 
   .add-btn:hover:not(:disabled) {
-    background: #4b5563;
+    background: var(--bg-active);
   }
 
   .add-btn:disabled {
@@ -388,7 +394,7 @@
 
   .done-btn {
     background: var(--accent-primary);
-    color: #fff;
+    color: var(--accent-contrast);
     font-weight: 600;
   }
 
@@ -398,15 +404,14 @@
 
   .panel {
     background-color: var(--bg-panel);
-    height: calc(60px + var(--safe-bottom, 0px));
+    height: calc(var(--panel-height, 68px) + var(--safe-bottom, 0px));
     width: 100%;
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    color: #999;
-    padding-top: 0;
-    padding-bottom: var(--safe-bottom, 0px);
-    border-top: 1px solid var(--border-subtle);
+    color: var(--panel-label-inactive, var(--text-muted));
+    padding: 0 4px var(--safe-bottom, 0px);
+    box-shadow: var(--panel-shadow);
     box-sizing: border-box;
     user-select: none;
     -webkit-user-select: none;
@@ -414,28 +419,35 @@
 
   .panel-container.editing .panel {
     background-color: var(--bg-panel);
-    border-top: 1px solid var(--border-subtle);
+    box-shadow: var(--panel-shadow);
   }
 
   .option-wrapper {
     flex: 1 1 0;
     min-width: 0;
     max-width: 110px;
-    height: 60px;
+    height: var(--panel-height, 68px);
     display: flex;
     align-items: center;
     justify-content: center;
     position: relative;
     box-sizing: border-box;
-    padding: 2px 4px;
+    padding: 0;
     touch-action: pan-y;
     transform-origin: 50% 50%;
+    transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .panel-container.editing .option-wrapper {
+    padding: 6px 4px;
+    touch-action: none;
   }
 
   .option-wrapper.dragging {
-    opacity: 0.5;
-    transform: scale(1.08);
-    z-index: var(--z-dropdown, 6);
+    opacity: 0.96;
+    z-index: var(--z-dropdown, 90);
+    transition: none;
+    cursor: grabbing;
   }
 
   @keyframes shake {
@@ -454,7 +466,6 @@
     transform-origin: 50% 50%;
     animation: shake 0.5s infinite ease-in-out;
     cursor: grab;
-    touch-action: none;
   }
 
   .option-wrapper:nth-child(even).shaking {
@@ -469,30 +480,31 @@
     justify-content: center;
     width: 100%;
     height: 100%;
-    font-size: 11px;
-    gap: 3px;
+    padding-top: 0;
+    gap: 2px;
     cursor: pointer;
     position: relative;
     box-sizing: border-box;
-    border-radius: 12px;
+    border-radius: 14px;
     border: 1px solid transparent;
     transition: background 0.15s, border-color 0.15s, transform 0.1s;
     transform-origin: 50% 50%;
   }
 
   .option.editing-item {
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: var(--bg-surface-secondary);
+    border: 1px solid var(--border-subtle);
   }
 
   .option.editing-item:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.26);
+    background: var(--bg-active);
+    border-color: var(--checkbox-border);
   }
 
   .option-wrapper.dragging .option {
-    background: rgba(0, 119, 255, 0.18);
-    border-color: rgba(0, 119, 255, 0.55);
+    background: var(--bg-surface-elevated);
+    border-color: var(--accent-primary);
+    box-shadow: var(--shadow-elevated);
   }
 
   .star-badge {
@@ -502,8 +514,8 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    background: #25262c;
-    border: 1px solid #4a4d5e;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -511,14 +523,14 @@
     margin: 0;
     box-sizing: border-box;
     cursor: pointer;
-    z-index: var(--z-floating);
+    z-index: var(--z-floating, 5);
     line-height: 0;
     transition: transform 0.15s, background-color 0.15s, border-color 0.15s;
   }
 
   .star-badge.is-default {
-    background: #2b2612;
-    border-color: #ffd700;
+    background: var(--status-warning-subtle);
+    border-color: var(--status-warning);
   }
 
   .star-badge:hover {
@@ -539,9 +551,9 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    background: #ef4444;
-    color: #fff;
-    border: 1px solid #b91c1c;
+    background: var(--status-danger);
+    color: var(--accent-contrast);
+    border: 1px solid var(--status-danger);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -549,14 +561,14 @@
     margin: 0;
     box-sizing: border-box;
     cursor: pointer;
-    z-index: var(--z-floating);
+    z-index: var(--z-floating, 5);
     line-height: 0;
-    transition: transform 0.15s;
+    transition: transform 0.15s, opacity 0.15s;
   }
 
   .remove-badge:hover {
     transform: scale(1.15);
-    background: #dc2626;
+    opacity: 0.9;
   }
 
   .remove-badge svg {
@@ -572,16 +584,16 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    background: #374151;
-    color: #9ca3af;
-    border: 1px solid #4b5563;
+    background: var(--bg-pill);
+    color: var(--text-muted);
+    border: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 0;
     margin: 0;
     box-sizing: border-box;
-    z-index: var(--z-floating);
+    z-index: var(--z-floating, 5);
     line-height: 0;
   }
 
@@ -596,45 +608,59 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 24px;
+    width: 28px;
+    height: 28px;
   }
 
   .nav-badge {
     position: absolute;
-    top: -5px;
-    right: -8px;
-    background: #ef4444;
-    color: #ffffff;
-    font-size: 11px;
+    top: -4px;
+    left: 14px;
+    background: var(--status-danger);
+    color: var(--accent-contrast);
+    font-size: 13px;
+    font-weight: 400;
     font-feature-settings: "tnum";
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    border-radius: 9px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
     display: flex;
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    line-height: 1;
-    border: 2px solid var(--bg-panel, #1c1d1f);
-    z-index: var(--z-panel);
+    line-height: 16px;
+    border: 1.5px solid var(--panel-badge-stroke, var(--bg-panel));
+    z-index: var(--z-panel, 2);
   }
 
-  .icon-box img {
-    height: 22px;
-    max-width: 24px;
-    filter: invert(50%);
+  .nav-icon {
+    width: 28px;
+    height: 28px;
+    display: block;
+    background-color: currentColor;
+    -webkit-mask-image: var(--icon-src);
+    mask-image: var(--icon-src);
+    -webkit-mask-size: contain;
+    mask-size: contain;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    color: var(--panel-icon-inactive, var(--icon-muted));
     pointer-events: none;
+    transition: color 0.15s ease;
   }
 
   .plugin-tab-svg {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
-    color: var(--text-secondary, #8b929e);
+    width: 28px;
+    height: 28px;
+    color: var(--panel-icon-inactive, var(--icon-muted));
     pointer-events: none;
+    transition: color 0.15s ease;
   }
 
   .plugin-tab-svg :global(svg) {
@@ -643,8 +669,9 @@
     display: block;
   }
 
+  .option.active .nav-icon,
   .option.active .plugin-tab-svg {
-    color: var(--accent-primary, #248bfe);
+    color: var(--accent-primary);
   }
 
   .label {
@@ -652,142 +679,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;
-    padding: 0 4px;
+    padding: 0 1px;
     box-sizing: border-box;
     text-align: center;
-    font-size: 11px;
-    line-height: 1.2;
-    color: #999;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 12px;
+    letter-spacing: 0.01em;
+    color: var(--panel-label-inactive, var(--text-muted));
+    transition: color 0.15s ease;
   }
 
   .option.active .label {
-    color: var(--accent-primary, #248bfe);
-  }
-
-  .option.active .icon-box img {
-    filter: invert(45%) sepia(98%) saturate(1450%) hue-rotate(195deg) brightness(101%) contrast(102%);
-  }
-
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.65);
-    z-index: var(--z-modal, 7);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-  }
-
-  .modal-sheet {
-    background: var(--bg-sheet);
-    width: 100%;
-    max-width: 480px;
-    border-top-left-radius: 18px;
-    border-top-right-radius: 18px;
-    border: 1px solid #32343e;
-    border-bottom: none;
-    display: flex;
-    flex-direction: column;
-    max-height: 70vh;
-    padding-bottom: max(16px, var(--safe-bottom, 0px));
-  }
-
-  .sheet-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
-  .sheet-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: #fff;
-  }
-
-  .sheet-close {
-    background: transparent;
-    border: none;
-    color: #9ca3af;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 4px;
-    border-radius: 50%;
-  }
-
-  .catalog-list {
-    padding: 12px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    overflow-y: auto;
-  }
-
-  .catalog-item {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 10px 14px;
-    background: #272830;
-    border: 1px solid #363844;
-    border-radius: 12px;
-    cursor: pointer;
-    transition: background 0.15s, border-color 0.15s;
-  }
-
-  .catalog-item:hover {
-    background: #2e303a;
-    border-color: var(--accent-primary);
-  }
-
-  .catalog-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.06);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .catalog-icon img {
-    width: 20px;
-    height: 20px;
-    filter: invert(70%);
-  }
-
-  .catalog-info {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .catalog-name {
-    font-size: 14px;
-    font-weight: 500;
-    color: #fff;
-  }
-
-  .add-action-btn {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--accent-primary);
-    color: #fff;
-    border: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-  }
-
-  .empty-hint {
-    padding: 24px;
-    text-align: center;
-    color: #9ca3af;
-    font-size: 14px;
+    color: var(--accent-primary);
   }
 </style>
