@@ -2,6 +2,7 @@
   import { onMount, createEventDispatcher } from "svelte";
 
   export let isEnabled = false;
+  export let tool = "line"; // "line" | "arrow"
   export let brushColor = "#ff4444";
   export let brushSize = 6;
   export let width = 360;
@@ -13,6 +14,7 @@
   let ctx;
   let isDrawing = false;
   let currentStroke = [];
+  let arrowEnd = null;
   let strokes = [];
   let redoStack = [];
 
@@ -43,12 +45,18 @@
   function handlePointerDown(e) {
     if (!isEnabled) return;
     e.stopPropagation();
+    try {
+      e.currentTarget?.setPointerCapture?.(e.pointerId);
+    } catch {}
     isDrawing = true;
     const rect = canvasEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     currentStroke = [{ x, y }];
-    drawPoint(x, y, brushColor, brushSize);
+    arrowEnd = { x, y };
+    if (tool === "line") {
+      drawPoint(x, y, brushColor, brushSize);
+    }
   }
 
   function handlePointerMove(e) {
@@ -56,24 +64,72 @@
     const rect = canvasEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    currentStroke.push({ x, y });
-    drawSegment(currentStroke, brushColor, brushSize);
+    if (tool === "arrow") {
+      arrowEnd = { x, y };
+      redrawAll();
+      drawArrowStroke(currentStroke[0], arrowEnd, brushColor, brushSize);
+    } else {
+      currentStroke.push({ x, y });
+      drawSegment(currentStroke, brushColor, brushSize);
+    }
   }
 
   function handlePointerUp() {
     if (!isDrawing) return;
     isDrawing = false;
+    if (tool === "arrow" && currentStroke.length > 0 && arrowEnd) {
+      const start = currentStroke[0];
+      if (Math.hypot(arrowEnd.x - start.x, arrowEnd.y - start.y) >= 4) {
+        strokes.push({
+          type: "arrow",
+          color: brushColor,
+          size: brushSize,
+          points: [start, { ...arrowEnd }],
+        });
+        redoStack = [];
+      }
+      currentStroke = [];
+      arrowEnd = null;
+      redrawAll();
+      dispatch("historyChange", { canUndo: strokes.length > 0, canRedo: redoStack.length > 0 });
+      return;
+    }
     if (currentStroke.length > 0) {
       strokes.push({
+        type: "line",
         color: brushColor,
         size: brushSize,
         points: [...currentStroke]
       });
       currentStroke = [];
+      arrowEnd = null;
       redoStack = [];
       redrawAll();
       dispatch("historyChange", { canUndo: strokes.length > 0, canRedo: redoStack.length > 0 });
     }
+  }
+
+  function drawArrowStroke(start, end, color, size) {
+    if (!ctx || !start || !end) return;
+    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    const headLen = Math.max(12, size * 3);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(end.x, end.y);
+    ctx.lineTo(end.x - headLen * Math.cos(angle - Math.PI / 6), end.y - headLen * Math.sin(angle - Math.PI / 6));
+    ctx.moveTo(end.x, end.y);
+    ctx.lineTo(end.x - headLen * Math.cos(angle + Math.PI / 6), end.y - headLen * Math.sin(angle + Math.PI / 6));
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawPoint(x, y, color, size) {
@@ -108,7 +164,9 @@
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
     for (const stroke of strokes) {
-      if (stroke.points.length === 1) {
+      if (stroke.type === "arrow" && stroke.points.length >= 2) {
+        drawArrowStroke(stroke.points[0], stroke.points[1], stroke.color, stroke.size);
+      } else if (stroke.points.length === 1) {
         drawPoint(stroke.points[0].x, stroke.points[0].y, stroke.color, stroke.size);
       } else if (stroke.points.length > 1) {
         ctx.save();
@@ -161,6 +219,8 @@
     return strokes.length > 0;
   }
 </script>
+
+<svelte:window on:pointerup={handlePointerUp} on:pointercancel={handlePointerUp} on:blur={handlePointerUp} />
 
 <canvas
   bind:this={canvasEl}

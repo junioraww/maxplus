@@ -1,5 +1,6 @@
 <script>
   import { createEventDispatcher } from "svelte";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
 
   export let mode = "camera";
   export let canUndoOverlay = false;
@@ -8,6 +9,7 @@
   export let canRedoDoodle = false;
   export let activeDrawer = "none";
   export let isAttachmentMode = false;
+  export let canResetAll = false;
   export let mediaType = null;
   export let isAudioMuted = false;
 
@@ -25,19 +27,56 @@
   }
 </script>
 
-<div class="composer-header">
-  <button
-    type="button"
-    class="header-icon-btn close-btn"
-    on:click={() => dispatch("close")}
-    title="Закрыть"
-    aria-label="Закрыть редактор"
-  >
-    <img src="/icons/close.svg" alt="" width="20" height="20" />
-  </button>
+<div class="composer-header" class:is-edit-mode={mode === "edit"}>
+  {#if mode === "camera" || !isAttachmentMode}
+    <button
+      type="button"
+      class="header-icon-btn close-btn"
+      on:click={() => dispatch("close")}
+      title="Закрыть"
+      aria-label="Закрыть редактор"
+    >
+      <img src="/icons/close.svg" alt="" width="20" height="20" />
+    </button>
+  {/if}
 
-  {#if mode === "edit"}
-    <div class="header-action-group">
+  {#if mode === "edit" && isAttachmentMode}
+    <div class="attachment-topbar">
+      <div class="attachment-topbar-left">
+        <button
+          type="button"
+          class="header-icon-btn"
+          disabled={!effectiveCanUndo}
+          on:click={() => dispatch(isDrawing ? "undoDoodle" : "undo")}
+          title="Отменить"
+          aria-label="Отменить"
+        >
+          <img src="/icons/stories/undo.svg" alt="" width="20" height="20" />
+        </button>
+
+        <button
+          type="button"
+          class="header-icon-btn"
+          disabled={!effectiveCanRedo}
+          on:click={() => dispatch(isDrawing ? "redoDoodle" : "redo")}
+          title="Повторить"
+          aria-label="Повторить"
+        >
+          <img class="icon-flip-h" src="/icons/stories/undo.svg" alt="" width="20" height="20" />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="header-reset-btn"
+        disabled={!canResetAll}
+        on:click={() => dispatch("resetAll")}
+      >
+        СБРОСИТЬ
+      </button>
+    </div>
+  {:else if mode === "edit"}
+    <div class="header-action-group" use:horizontalWheel>
       <button
         type="button"
         class="header-icon-btn"
@@ -169,27 +208,89 @@
     left: 0;
     right: 0;
     height: calc(56px + var(--safe-area-top, var(--safe-top, 0px)));
-    padding: var(--safe-area-top, var(--safe-top, 0px)) 12px 0 12px;
+    padding: var(--safe-area-top, var(--safe-top, 0px)) calc(12px + var(--safe-right, 0px)) 0 calc(12px + var(--safe-left, 0px));
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: linear-gradient(180deg, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 100%);
-    z-index: 20;
+    background: linear-gradient(180deg, var(--viewer-bar-bg) 0%, transparent 100%);
+    z-index: var(--z-header);
     pointer-events: none;
     box-sizing: border-box;
   }
 
+  .composer-header.is-edit-mode {
+    position: relative;
+    flex-shrink: 0;
+    background: var(--editor-bg);
+    justify-content: flex-end;
+    pointer-events: auto;
+  }
+
+  .composer-header.is-edit-mode .header-action-group {
+    max-width: 100%;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .composer-header.is-edit-mode .header-icon-btn {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .composer-header.is-edit-mode .header-icon-btn:hover:not(:disabled) {
+    background: var(--viewer-control-hover);
+  }
+
+  .composer-header.is-edit-mode .header-icon-btn.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+  }
+
+  .attachment-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    pointer-events: auto;
+  }
+
+  .attachment-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .header-reset-btn {
+    background: transparent;
+    border: none;
+    color: var(--viewer-text);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+  .header-reset-btn:hover:not(:disabled) {
+    background: var(--viewer-control-hover);
+  }
+  .header-reset-btn:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+
   .header-icon-btn.close-btn {
     margin-right: 12px;
-    background: rgba(0, 0, 0, 0.45);
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: var(--viewer-control-bg);
+    border: 1px solid var(--viewer-control-border);
     pointer-events: auto;
   }
 
   .header-tools-divider {
     width: 1px;
     height: 18px;
-    background: rgba(255, 255, 255, 0.18);
+    background: var(--viewer-control-border);
     margin: 0 4px;
     flex-shrink: 0;
   }
@@ -198,9 +299,9 @@
     width: 38px;
     height: 38px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #ffffff;
+    background: var(--viewer-pill-bg);
+    border: 1px solid var(--viewer-control-border);
+    color: var(--viewer-text);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -211,7 +312,7 @@
     box-sizing: border-box;
   }
   .header-icon-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.22);
+    background: var(--viewer-control-hover);
     transform: scale(1.05);
   }
   .header-icon-btn:disabled {
@@ -219,9 +320,9 @@
     cursor: default;
   }
   .header-icon-btn.active {
-    background: var(--accent-primary, #3b82f6);
-    border-color: var(--accent-primary, #3b82f6);
-    color: var(--accent-contrast, #ffffff);
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--accent-contrast);
   }
 
   .header-action-group {

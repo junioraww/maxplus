@@ -10,7 +10,8 @@
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { batchDecrypt } from "$lib/crypto/messages";
   import { autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
-  import MediaViewer from "$components/ChatWindow/MediaViewer.svelte";
+  import { openMediaViewer, closeMediaViewer, openChat } from "$lib/stores/session";
+  import { setForwardDraft } from "$lib/stores/forwardDraft";
   import FileTypeIcon from "$components/common/FileTypeIcon.svelte";
 
   export let chat;
@@ -34,7 +35,6 @@
   let currentChatId = null;
   let currentTab = null;
 
-  let viewerOpen = false;
   let viewerIndex = 0;
   let viewerOriginEl = null;
 
@@ -606,11 +606,32 @@
   }
 
   async function openItem(item, idx, e = null) {
-    if (activeTab === "media") {
+    if (activeTab === "media" && viewerMediaList.length > 0) {
       const mediaIdx = viewerMediaList.findIndex(m => String(m.uid) === String(item.id));
       viewerIndex = mediaIdx >= 0 ? mediaIdx : (idx >= 0 ? idx : 0);
       viewerOriginEl = e?.currentTarget || null;
-      viewerOpen = true;
+      openMediaViewer({
+        chatId: chat?.id,
+        index: viewerIndex,
+        allMedia: viewerMediaList,
+        originEl: viewerOriginEl,
+        originRadius: 8,
+        onForward: (media) => {
+          const msgId = media?.messageId;
+          if (msgId) {
+            setForwardDraft([{ id: msgId }], chat?.id);
+            closeMediaViewer();
+          }
+        },
+        onGoToMessage: (media) => {
+          if (!media?.messageId) return;
+          closeMediaViewer();
+          openChat(chat?.id, media.messageId);
+        },
+        onClose: () => {
+          viewerOriginEl = null;
+        },
+      });
       return;
     }
 
@@ -662,13 +683,6 @@
     }
   }
 
-  function handleKeyDown(e) {
-    if (e.key === "Escape" && viewerOpen) {
-      viewerOpen = false;
-      e.stopPropagation();
-    }
-  }
-
   function observeSentinel(node) {
     if (typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
@@ -684,8 +698,6 @@
     };
   }
 </script>
-
-<svelte:window on:keydown={handleKeyDown} />
 
 <div class="shared-media-block">
   <div class="media-tabs-bar">
@@ -839,20 +851,6 @@
     {/if}
   </div>
 </div>
-
-{#if viewerOpen && viewerMediaList.length > 0}
-  <MediaViewer
-    chatId={chat?.id}
-    bind:index={viewerIndex}
-    allMedia={viewerMediaList}
-    originEl={viewerOriginEl}
-    originRadius={8}
-    on:close={() => {
-      viewerOpen = false;
-      viewerOriginEl = null;
-    }}
-  />
-{/if}
 
 <style>
   .shared-media-block {

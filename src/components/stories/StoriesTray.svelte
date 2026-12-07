@@ -1,6 +1,7 @@
 <script>
   import { onMount, createEventDispatcher } from "svelte";
   import { slide } from "svelte/transition";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
   import {
     sortedStoriesFeed,
     selfStoryPreview,
@@ -66,7 +67,7 @@
     transition:slide={{ duration: 220 }}
   >
     <div class="stories-tray-content">
-      <div class="stories-scroll-row">
+      <div class="stories-scroll-row" use:horizontalWheel>
         <div class="story-item-col" on:click={handleSelfClick} role="button" tabindex="0">
           <div class="ring-container self-ring-wrap">
             <StoryRing

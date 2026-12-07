@@ -445,6 +445,7 @@ pub async fn pick(
             match r#type.as_deref() {
                 Some("PHOTO") => vec!["image/*"],
                 Some("VIDEO") => vec!["video/*"],
+                Some("MEDIA") => vec!["image/*", "video/*"],
                 Some("AUDIO") => vec!["audio/*"],
                 Some("JSON") => vec!["application/json"],
                 _ => vec!["*/*"],
@@ -537,6 +538,7 @@ pub async fn pick(
             dialog = match r#type.as_deref() {
                 Some("PHOTO") => dialog.add_filter("Изображения", &["png", "jpeg", "jpg", "gif", "webp", "bmp"]),
                 Some("VIDEO") => dialog.add_filter("Видео", &["mp4", "avi", "mov", "mkv", "webm", "3gp", "ts"]),
+                Some("MEDIA") => dialog.add_filter("Фото и видео", &["png", "jpeg", "jpg", "gif", "webp", "bmp", "mp4", "avi", "mov", "mkv", "webm", "3gp", "ts"]),
                 Some("AUDIO") => dialog.add_filter("Аудио", &["mp3", "ogg", "wav", "m4a", "aac", "flac", "opus", "wma"]),
                 Some("JSON") => dialog.add_filter("Конфиг", &["json"]),
                 Some(other) => dialog.add_filter(name.as_deref().unwrap_or("Файлы"), &[other]),

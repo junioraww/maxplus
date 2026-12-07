@@ -25,8 +25,10 @@
   import StoryOverlayItem from "./StoryOverlayItem.svelte";
   import StoryDoodleCanvas from "./StoryDoodleCanvas.svelte";
   import ColorPicker from "$components/ChatWindow/input/ColorPicker.svelte";
-  import StickerPanel from "$components/ChatWindow/Stickers/StickerPanel.svelte";
+  import StoryStickerSheet from "./StoryStickerSheet.svelte";
+  import { openSheet } from "$lib/services/layerManager";
   import { getAvailableFonts } from "$lib/utils/fontDetector";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
   import { showAlert } from "$lib/utils/alert";
   import { extractMediaSource } from "$lib/utils/mediaUtils";
   import { mediaPipeline } from "$lib/services/MediaPipelineHost";
@@ -38,7 +40,8 @@
     renderStoryLayersToCanvas
   } from "$lib/utils/storyCompositor";
 
-  export let isOpen = false;
+  export let isOpen = true;
+  export let close = null;
 
   const pluginStoryActions = getMountStore("story:action");
   const dispatch = createEventDispatcher();
@@ -150,6 +153,7 @@
   let doodleCanvas;
   let doodleColor = "#ff4444";
   let doodleSize = 6;
+  let doodleTool = "line";
   let canUndoDoodle = false;
   let canRedoDoodle = false;
   let isColorPickerOpen = false;
@@ -369,6 +373,9 @@
     stopCamera();
     stopVideoRecording();
     stopPlaybackLoop();
+    if (mediaUrl && mediaUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(mediaUrl);
+    }
     if (unregLayerBack) {
       unregLayerBack();
       unregLayerBack = null;
@@ -1090,7 +1097,8 @@
     mediaPointerDownX = e.clientX;
     mediaPointerDownY = e.clientY;
 
-    if (isNon916 || mediaZoom > 1.0) {
+    const canPan = isAttachmentMode ? mediaZoom > 1.02 : (isNon916 || mediaZoom > 1.0);
+    if (canPan) {
       isPanningMedia = true;
       mediaPanStartX = e.clientX;
       mediaPanStartY = e.clientY;
@@ -1106,8 +1114,9 @@
     const dx = e.clientX - mediaPanStartX;
     const dy = e.clientY - mediaPanStartY;
 
-    const maxPanX = Math.max(0, ((previewWidth * mediaZoom) - previewWidth) / 2 + (isNon916 ? 120 : 0));
-    const maxPanY = Math.max(0, ((previewHeight * mediaZoom) - previewHeight) / 2 + (isNon916 ? 120 : 0));
+    const extraPan = !isAttachmentMode && isNon916 ? 120 : 0;
+    const maxPanX = Math.max(0, ((previewWidth * mediaZoom) - previewWidth) / 2 + extraPan);
+    const maxPanY = Math.max(0, ((previewHeight * mediaZoom) - previewHeight) / 2 + extraPan);
 
     mediaPanX = Math.max(-maxPanX, Math.min(maxPanX, initialMediaPanX + dx));
     mediaPanY = Math.max(-maxPanY, Math.min(maxPanY, initialMediaPanY + dy));
@@ -1140,7 +1149,12 @@
     }
     e.preventDefault();
     const delta = e.deltaY * -0.0015;
-    mediaZoom = Math.max(0.65, Math.min(3.0, mediaZoom + delta));
+    const minZoom = isAttachmentMode ? 1.0 : 0.65;
+    mediaZoom = Math.max(minZoom, Math.min(3.0, mediaZoom + delta));
+    if (mediaZoom <= 1.001) {
+      mediaPanX = 0;
+      mediaPanY = 0;
+    }
   }
 
   function recordHistorySnapshot() {
@@ -1196,6 +1210,15 @@
   }
 
   function toggleDrawer(name) {
+    if (name === "stickers") {
+      if (activeDrawer === "text") finishTextEditing();
+      activeDrawer = "none";
+      openSheet(StoryStickerSheet, {
+        onSelectSticker: (detail) => handleStickerSelect({ detail }),
+        onSelectEmoji: (detail) => handleEmojiSelect({ detail }),
+      });
+      return;
+    }
     if (activeDrawer === name) {
       if (name === "text") finishTextEditing();
       else activeDrawer = "none";
@@ -1697,29 +1720,51 @@
     }
   }
 
+  $: canResetAll =
+    canUndoDoodle ||
+    layers.length > 0 ||
+    selectedFilter !== "none" ||
+    isCropApplied ||
+    Boolean(audioTrackFile) ||
+    mediaZoom > 1.01 ||
+    Math.abs(mediaPanX) > 1 ||
+    Math.abs(mediaPanY) > 1;
+
+  function resetAllEdits() {
+    doodleCanvas?.clear?.();
+    layers = [];
+    selectedLayerId = null;
+    editingLayerId = null;
+    selectedFilter = "none";
+    cropRect = { x: 0, y: 0, w: 1, h: 1 };
+    currentCropDraft = { ...cropRect };
+    isCropModified = false;
+    cropOverlayRef?.reset?.();
+    audioTrackFile = null;
+    audioTrackName = "";
+    mediaZoom = 1.0;
+    mediaPanX = 0;
+    mediaPanY = 0;
+    activeDrawer = "none";
+  }
+
   function handleClose() {
     stopCamera();
     stopVideoRecording();
     stopPlaybackLoop();
-    if (videoMainEl) {
-      try {
-        videoMainEl.pause();
-        videoMainEl.removeAttribute("src");
-        videoMainEl.load();
-      } catch (_) {}
-    }
     if (mediaUrl && mediaUrl.startsWith("blob:")) {
       URL.revokeObjectURL(mediaUrl);
     }
-    mediaUrl = null;
-    capturedMedia = null;
-    mediaFile = null;
-    gifDecoder = null;
-    isGif = false;
-    audioTrackFile = null;
-    audioTrackName = "";
-    isOpen = false;
-    closeStoryComposer();
+    if (videoMainEl) {
+      try {
+        videoMainEl.pause();
+      } catch (_) {}
+    }
+    if (typeof close === "function") {
+      close();
+    } else {
+      closeStoryComposer();
+    }
     dispatch("close");
   }
 </script>
@@ -1729,7 +1774,6 @@
     class="composer-overlay"
     role="dialog"
     aria-modal="true"
-    transition:fade={{ duration: 180 }}
   >
     <StoryComposerHeader
       {mode}
@@ -1739,6 +1783,7 @@
       {canRedoDoodle}
       {activeDrawer}
       {isAttachmentMode}
+      {canResetAll}
       {mediaType}
       {isAudioMuted}
       on:close={handleClose}
@@ -1746,6 +1791,7 @@
       on:redo={redoOverlay}
       on:undoDoodle={() => doodleCanvas?.undo()}
       on:redoDoodle={() => doodleCanvas?.redo()}
+      on:resetAll={resetAllEdits}
       on:toggleDrawer={(e) => toggleDrawer(e.detail)}
       on:toggleMute={() => {
         isAudioMuted = !isAudioMuted;
@@ -1760,9 +1806,9 @@
     <div
       class="composer-middle-workspace"
       class:has-trimmer={hasTrimmer}
+      class:is-edit-mode={mode === "edit"}
       use:observeWorkspaceSize
       on:pointerdown={handleMediaPointerDown}
-      on:mousedown={handleMediaPointerDown}
       role="presentation"
     >
       {#if mode === "camera"}
@@ -1869,7 +1915,8 @@
         <div
           class="story-preview-wrapper"
           class:attachment-fitted={isAttachmentMode}
-          style={fittedPreviewStyle}
+          class:is-cropping={activeDrawer === "crop"}
+          style="{fittedPreviewStyle}{isAttachmentMode ? ` transform: translate(${mediaPanX}px, ${mediaPanY}px) scale(${mediaZoom});` : ''}"
           use:observeCanvasSize
           on:pointerdown={handleMediaPointerDown}
           on:mousedown={handleMediaPointerDown}
@@ -1877,19 +1924,9 @@
           on:wheel={handleMediaWheel}
           role="presentation"
         >
-          {#if isNon916 && !isAttachmentMode && (filterThumbnailUrl || mediaType !== "video")}
-            <div class="story-blurred-bg" aria-hidden="true">
-              <img
-                src={filterThumbnailUrl || mediaUrl}
-                alt=""
-                class="blurred-bg-media"
-              />
-            </div>
-          {/if}
-
           <div
             class="story-transform-stage"
-            style="transform: translate({mediaPanX}px, {mediaPanY}px) scale({mediaZoom});"
+            style={isAttachmentMode ? "" : `transform: translate(${mediaPanX}px, ${mediaPanY}px) scale(${mediaZoom});`}
           >
             {#if isGif}
               <canvas
@@ -1931,6 +1968,7 @@
             <StoryDoodleCanvas
               bind:this={doodleCanvas}
               isEnabled={isDrawingMode}
+              tool={doodleTool}
               brushColor={doodleColor}
               brushSize={doodleSize}
               width={previewWidth}
@@ -2014,6 +2052,96 @@
     </div>
 
     {#if mode === "edit"}
+      {#if isAttachmentMode && activeDrawer === "none"}
+        <div class="attachment-bottom-tools">
+          <div class="attachment-tools-pill" use:horizontalWheel>
+            <button
+              type="button"
+              class="att-tool-btn"
+              on:click={() => toggleDrawer("drawing")}
+              title="Рисование"
+              aria-label="Рисование"
+            >
+              <img src="/icons/stories/pencil.svg" alt="" width="20" height="20" />
+            </button>
+
+            <button
+              type="button"
+              class="att-tool-btn"
+              on:click={() => toggleDrawer("crop")}
+              title="Кадрирование"
+              aria-label="Кадрирование"
+            >
+              <img src="/icons/stories/crop.svg" alt="" width="20" height="20" />
+            </button>
+
+            <button
+              type="button"
+              class="att-tool-btn"
+              on:click={() => toggleDrawer("text")}
+              title="Текст"
+              aria-label="Текст"
+            >
+              <img src="/icons/stories/text.svg" alt="" width="20" height="20" />
+            </button>
+
+            <button
+              type="button"
+              class="att-tool-btn"
+              on:click={() => toggleDrawer("stickers")}
+              title="Стикеры"
+              aria-label="Стикеры"
+            >
+              <img src="/icons/smile.svg" alt="" width="20" height="20" />
+            </button>
+
+            <button
+              type="button"
+              class="att-tool-btn"
+              on:click={() => toggleDrawer("filters")}
+              title="Фильтры"
+              aria-label="Фильтры"
+            >
+              <img src="/icons/stories/filters.svg" alt="" width="20" height="20" />
+            </button>
+
+            {#if mediaType === "video"}
+              <button
+                type="button"
+                class="att-tool-btn"
+                class:is-active={isAudioMuted}
+                on:click={() => {
+                  isAudioMuted = !isAudioMuted;
+                  if (videoMainEl) videoMainEl.muted = isAudioMuted;
+                }}
+                title={isAudioMuted ? "Включить звук" : "Выключить звук"}
+                aria-label="Звук"
+              >
+                <img src={isAudioMuted ? "/icons/stories/sound-off.svg" : "/icons/stories/sound-on.svg"} alt="" width="20" height="20" />
+              </button>
+            {/if}
+
+            {#if mediaType === "photo"}
+              <label class="att-tool-btn" title="Музыка" aria-label="Добавить музыку">
+                <img src="/icons/stories/music.svg" alt="" width="20" height="20" />
+                <input
+                  type="file"
+                  accept="audio/*"
+                  on:change={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      audioTrackFile = file;
+                      audioTrackName = file.name || "";
+                    }
+                  }}
+                  style="display: none;"
+                />
+              </label>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
       {#if activeDrawer !== "none" && activeDrawer !== "stickers" && activeDrawer !== "link"}
         <div class="composer-drawer-dock" transition:fly={{ y: 24, duration: 150 }}>
           <StoryDrawer
@@ -2033,6 +2161,8 @@
             bind:fontDropdownOpen
             {doodleColor}
             bind:doodleSize
+            bind:doodleTool
+            {canUndoDoodle}
             {doodleCanvas}
             cropModified={isCropModified}
             on:selectFilter={(e) => (selectedFilter = e.detail)}
@@ -2060,41 +2190,100 @@
         </div>
       {/if}
 
-      <div class="composer-dedicated-footer">
-        <div class="footer-control-row">
-          {#if mediaType === "photo"}
-            <div class="sliding-switch-container">
-              <div
-                class="sliding-switch-pill"
-                style="transform: translateX({isPhotoToVideo ? '100%' : '0%'});"
-              ></div>
-              <button
-                type="button"
-                class="switch-tab-btn"
-                class:active={!isPhotoToVideo}
-                on:click={() => (isPhotoToVideo = false)}
-              >
-                Фото
-              </button>
-              <button
-                type="button"
-                class="switch-tab-btn"
-                class:active={isPhotoToVideo}
-                on:click={() => {
-                  isPhotoToVideo = true;
-                  if (!videoDuration || videoDuration <= 0) {
-                    videoDuration = photoVideoDuration || 5;
-                    trimStart = 0;
-                    trimEnd = videoDuration;
-                  }
-                }}
-              >
-                Видео
-              </button>
-            </div>
-          {/if}
+      <div class="composer-dedicated-footer" class:is-attachment-footer={Boolean(composerState?.onSave)}>
+        {#if composerState?.onSave}
+          <button
+            type="button"
+            class="footer-circle-btn cancel"
+            on:click={handleClose}
+            title="Отмена"
+            aria-label="Отмена"
+          >
+            <img src="/icons/close.svg" alt="" width="18" height="18" />
+          </button>
 
-          {#if !composerState?.onSave}
+          <div class="footer-center-slot">
+            {#if mediaType === "photo" && !composerState?.disableVideoSwitch}
+              <div class="sliding-switch-container">
+                <div
+                  class="sliding-switch-pill"
+                  style="transform: translateX({isPhotoToVideo ? '100%' : '0%'});"
+                ></div>
+                <button
+                  type="button"
+                  class="switch-tab-btn"
+                  class:active={!isPhotoToVideo}
+                  on:click={() => (isPhotoToVideo = false)}
+                >
+                  Фото
+                </button>
+                <button
+                  type="button"
+                  class="switch-tab-btn"
+                  class:active={isPhotoToVideo}
+                  on:click={() => {
+                    isPhotoToVideo = true;
+                    if (!videoDuration || videoDuration <= 0) {
+                      videoDuration = photoVideoDuration || 5;
+                      trimStart = 0;
+                      trimEnd = videoDuration;
+                    }
+                  }}
+                >
+                  Видео
+                </button>
+              </div>
+            {/if}
+          </div>
+
+          <button
+            type="button"
+            class="footer-circle-btn done"
+            disabled={isPublishing}
+            on:click|stopPropagation={handlePublish}
+            title="Готово"
+            aria-label="Готово"
+          >
+            {#if isPublishing}
+              <div class="btn-spinner"></div>
+            {:else}
+              <img src="/icons/check.svg" alt="" width="19" height="19" />
+            {/if}
+          </button>
+        {:else}
+          <div class="footer-control-row">
+            {#if mediaType === "photo"}
+              <div class="sliding-switch-container">
+                <div
+                  class="sliding-switch-pill"
+                  style="transform: translateX({isPhotoToVideo ? '100%' : '0%'});"
+                ></div>
+                <button
+                  type="button"
+                  class="switch-tab-btn"
+                  class:active={!isPhotoToVideo}
+                  on:click={() => (isPhotoToVideo = false)}
+                >
+                  Фото
+                </button>
+                <button
+                  type="button"
+                  class="switch-tab-btn"
+                  class:active={isPhotoToVideo}
+                  on:click={() => {
+                    isPhotoToVideo = true;
+                    if (!videoDuration || videoDuration <= 0) {
+                      videoDuration = photoVideoDuration || 5;
+                      trimStart = 0;
+                      trimEnd = videoDuration;
+                    }
+                  }}
+                >
+                  Видео
+                </button>
+              </div>
+            {/if}
+
             <div class="sliding-switch-container">
               <div
                 class="sliding-switch-pill"
@@ -2117,23 +2306,23 @@
                 Контакты
               </button>
             </div>
-          {/if}
-        </div>
+          </div>
 
-        <button
-          type="button"
-          class="composer-send-btn"
-          disabled={isPublishing}
-          on:click={handlePublish}
-        >
-          {#if isPublishing}
-            <div class="btn-spinner"></div>
-            <span>{composerState?.onSave ? "Сохранить" : "Залить"}</span>
-          {:else}
-            <span>{composerState?.onSave ? "Сохранить" : "Залить"}</span>
-            <img src="/icons/send.svg" alt="" width="18" height="18" />
-          {/if}
-        </button>
+          <button
+            type="button"
+            class="composer-send-btn"
+            disabled={isPublishing}
+            on:click={handlePublish}
+          >
+            {#if isPublishing}
+              <div class="btn-spinner"></div>
+              <span>Залить</span>
+            {:else}
+              <span>Залить</span>
+              <img src="/icons/send.svg" alt="" width="18" height="18" />
+            {/if}
+          </button>
+        {/if}
       </div>
     {/if}
 
@@ -2154,29 +2343,6 @@
             <button type="button" class="sub-modal-confirm" on:click={addLinkLayer}>
               {editingLayerId ? "Обновить" : "Добавить"}
             </button>
-          </div>
-        </div>
-      </div>
-    {/if}
-
-    {#if activeDrawer === "stickers"}
-      <div
-        class="sub-modal-backdrop"
-        transition:fade={{ duration: 150 }}
-        on:click|self={() => (activeDrawer = "none")}
-      >
-        <div class="sticker-sheet-panel" transition:fly={{ y: 80, duration: 200 }}>
-          <div class="sticker-sheet-header">
-            <h3>Стикеры и эмодзи</h3>
-            <button type="button" class="sheet-close-btn" on:click={() => (activeDrawer = "none")}>✕</button>
-          </div>
-          <div class="sticker-sheet-content">
-            <StickerPanel
-              on:sendSticker={handleStickerSelect}
-              on:insertEmoji={handleEmojiSelect}
-              on:stickerSelect={handleStickerSelect}
-              on:emojiSelect={handleEmojiSelect}
-            />
           </div>
         </div>
       </div>
@@ -2209,10 +2375,11 @@
     position: fixed;
     inset: 0;
     z-index: var(--z-modal, 7);
-    background: #000000;
+    background: var(--editor-bg);
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100%;
+    height: 100dvh;
     overflow: hidden;
     user-select: none;
     touch-action: none;
@@ -2225,9 +2392,14 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #000000;
+    background: var(--editor-bg);
     overflow: hidden;
     transition: padding-bottom 0.2s ease;
+  }
+
+  .composer-middle-workspace.is-edit-mode {
+    padding: 8px 16px 64px;
+    box-sizing: border-box;
   }
 
   .composer-middle-workspace.has-trimmer {
@@ -2247,8 +2419,7 @@
   .camera-freeze-frame {
     position: absolute;
     inset: 0;
-    filter: blur(14px) brightness(0.9);
-    transform: scale(1.05);
+    opacity: 0.72;
     z-index: 1;
     pointer-events: none;
   }
@@ -2461,6 +2632,12 @@
   .story-preview-wrapper.attachment-fitted {
     max-width: 100%;
     max-height: 100%;
+    border-radius: 12px;
+    background: var(--editor-bg);
+  }
+  .story-preview-wrapper.attachment-fitted.is-cropping {
+    border-radius: 0;
+    overflow: visible;
   }
 
   @media (max-width: 768px) {
@@ -2470,25 +2647,6 @@
       max-width: 100%;
       border-radius: 0 !important;
     }
-  }
-
-  .story-blurred-bg {
-    position: absolute;
-    inset: -32px;
-    z-index: var(--z-base, 1);
-    overflow: hidden;
-    pointer-events: none;
-    background: #000000;
-  }
-
-  .blurred-bg-media {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transform: scale(1.25);
-    -webkit-filter: blur(28px) brightness(0.65);
-    filter: blur(28px) brightness(0.65);
-    opacity: 0.85;
   }
 
   .composer-play-badge {
@@ -2610,27 +2768,118 @@
     position: absolute;
     left: 0;
     right: 0;
-    bottom: 0;
-    min-height: calc(58px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
-    background: #0d0e12;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-    padding: 8px 12px calc(10px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
-    z-index: var(--z-modal, 12);
+    bottom: calc(64px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
+    background: transparent;
+    padding: 6px 12px 8px;
+    z-index: var(--z-floating, 5);
     box-sizing: border-box;
+    pointer-events: none;
+  }
+  .composer-drawer-dock > :global(*) {
+    pointer-events: auto;
+  }
+
+  .attachment-bottom-tools {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(64px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
+    display: flex;
+    justify-content: center;
+    padding: 4px 12px 8px;
+    background: transparent;
+    z-index: var(--z-floating, 5);
+    pointer-events: none;
+  }
+  .attachment-bottom-tools > :global(*) {
+    pointer-events: auto;
+  }
+
+  .attachment-tools-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--editor-pill-bg);
+    border: 1px solid var(--editor-pill-border);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .attachment-tools-pill::-webkit-scrollbar {
+    display: none;
+  }
+
+  .att-tool-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--viewer-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, transform 0.12s ease;
+  }
+  .att-tool-btn:hover {
+    background: var(--viewer-control-hover);
+  }
+  .att-tool-btn.is-active {
+    background: var(--accent-primary);
   }
 
   .composer-dedicated-footer {
-    height: calc(58px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
-    background: #000000;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    height: calc(64px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px))));
+    background: var(--editor-bg);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 12px calc(6px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px)))) 12px;
+    padding: 8px calc(14px + var(--safe-right, 0px)) calc(10px + var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px)))) calc(14px + var(--safe-left, 0px));
     z-index: var(--z-header, 4);
     flex-shrink: 0;
     gap: 8px;
     box-sizing: border-box;
+  }
+
+  .footer-center-slot {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+  }
+
+  .footer-circle-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: transform 0.14s ease, opacity 0.15s ease;
+  }
+  .footer-circle-btn:active {
+    transform: scale(0.92);
+  }
+  .footer-circle-btn.cancel {
+    background: transparent;
+    border: 2px solid var(--viewer-text);
+    color: var(--viewer-text);
+  }
+  .footer-circle-btn.done {
+    background: var(--accent-primary);
+    border: none;
+    color: var(--accent-contrast);
+  }
+  .footer-circle-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .footer-control-row {
@@ -2799,55 +3048,6 @@
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
-  }
-
-  .sticker-sheet-panel {
-    background: #181920;
-    border-top-left-radius: 20px;
-    border-top-right-radius: 20px;
-    width: 100%;
-    max-width: 500px;
-    height: 52vh;
-    max-height: 480px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    position: absolute;
-    bottom: 0;
-    padding-bottom: var(--safe-area-bottom, var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
-  }
-  .sticker-sheet-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 16px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  }
-  .sticker-sheet-header h3 {
-    margin: 0;
-    color: #ffffff;
-    font-size: 16px;
-    font-weight: 600;
-  }
-  .sheet-close-btn {
-    background: transparent;
-    border: none;
-    color: rgba(255, 255, 255, 0.6);
-    cursor: pointer;
-    font-size: 16px;
-  }
-  .sticker-sheet-content {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .sticker-sheet-content :global(.sticker-panel-wrapper) {
-    height: 100% !important;
-    max-height: 100% !important;
-    flex: 1;
-    border-top: none;
   }
 
   .color-picker-portal {

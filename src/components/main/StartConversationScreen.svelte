@@ -8,6 +8,7 @@
   import { getCachedContacts, getContact, getContactDisplayName } from "$lib/stores/contacts";
   import { openChat, openSafeAvatarPicker, openContactsImport } from "$lib/stores/session";
   import { openCallSheet } from "$lib/stores/calls";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
   import { installSafeAvatar } from "$lib/services/AvatarInstallService";
   import { isMobileAddressBookSupported } from "$lib/services/addressBook";
   import Avatar from "$components/main/Avatar.svelte";
@@ -412,7 +413,7 @@
       </div>
 
       {#if selectedObjects.length > 0}
-        <div class="chips-scroll" in:fade={{ duration: 150 }}>
+        <div class="chips-scroll" use:horizontalWheel in:fade={{ duration: 150 }}>
           {#each selectedObjects as sel (sel.id)}
             <div class="chip" on:click={() => toggleSelect(sel.id)} role="button" tabindex="0">
               <Avatar contactId={sel.id} size={24} />

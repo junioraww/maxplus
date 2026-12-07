@@ -23,9 +23,7 @@
   import MediaPlaylistModal from "$components/media/MediaPlaylistModal.svelte";
   import VideoCropModal from "$components/media/VideoCropModal.svelte";
   import TraceOverlay from "$components/main/dev/TraceOverlay.svelte";
-  import StoryViewerModal from "$components/stories/StoryViewerModal.svelte";
-  import StoryComposerModal from "$components/stories/StoryComposerModal.svelte";
-  import { isStoryComposerOpen, closeStoryComposer, activeStoryViewer } from "$lib/stores/stories";
+  import { isStoryComposerOpen, activeStoryViewer } from "$lib/stores/stories";
   import { videoCropState, closeVideoCropModal } from "$lib/stores/videoCrop";
   import { activeCall, CALL_PHASE } from '$lib/stores/calls';
   import CallScreen from '$components/calls/CallScreen.svelte';
@@ -372,10 +370,6 @@
       if (cb) cb();
     }}
   />
-{/if}
-<StoryViewerModal />
-{#if $isStoryComposerOpen}
-  <StoryComposerModal isOpen={$isStoryComposerOpen} on:close={() => closeStoryComposer()} />
 {/if}
 
 {#if $videoCropState.isOpen}

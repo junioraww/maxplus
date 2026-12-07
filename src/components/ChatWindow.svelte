@@ -80,7 +80,7 @@
   import Settings from "$components/ChatWindow/Settings.svelte";
   import E2eModal from "$components/ChatWindow/E2eModal.svelte";
   import Dropout from "$components/ChatWindow/Dropout.svelte";
-  import MediaViewer from "$components/ChatWindow/MediaViewer.svelte";
+  import { openMediaViewer, closeMediaViewer } from "$lib/stores/session";
   import MediaPlaybackHeader from "$components/media/MediaPlaybackHeader.svelte";
   import { activeMedia, activeChatMessages } from "$lib/stores/mediaPlayback";
   import DateSeparator from "$components/ChatWindow/DateSeparator.svelte";
@@ -1957,6 +1957,21 @@
     viewerOriginEl = originEl || null;
     isUnsentMediaViewer = true;
     viewerOpen = true;
+    openMediaViewer({
+      chatId: chat.id,
+      index: viewerIndex,
+      allMedia,
+      originEl: viewerOriginEl,
+      originRadius: 12,
+      onIndexChange: (i) => {
+        viewerIndex = i;
+      },
+      onClose: () => {
+        viewerOpen = false;
+        viewerOriginEl = null;
+        isUnsentMediaViewer = false;
+      },
+    });
   }
 
   function openMedia(attach, originEl = null) {
@@ -1976,6 +1991,49 @@
       viewerOriginEl = originEl || null;
       viewerIndex = index;
       viewerOpen = true;
+      openMediaViewer({
+        chatId: chat.id,
+        index: viewerIndex,
+        allMedia,
+        originEl: viewerOriginEl,
+        originRadius: 12,
+        onIndexChange: (i) => {
+          viewerIndex = i;
+        },
+        onForward: (media) => {
+          const msg = ($messages || []).find((m) => String(m.id) === String(media?.messageId));
+          if (msg) {
+            closeMediaViewer();
+            handleStartForward([msg]);
+          }
+        },
+        onGoToMessage: async (media) => {
+          if (!media?.messageId) return;
+          closeMediaViewer();
+          const ok = await scrollController?.jumpToMessage?.(media.messageId, media.time, { offset: 80 });
+          if (ok) {
+            highlightMessage(media.messageId);
+          }
+        },
+        onEditAndReply: (media, { path }) => {
+          if (!path) return;
+          closeMediaViewer();
+          if (media?.messageId) {
+            replyTo = media.messageId;
+          }
+          inputComponent?.addMediaAttachment?.({
+            path,
+            type: "PHOTO",
+            mime: "image/jpeg",
+            name: media?.name || "edited_photo.jpg",
+          });
+        },
+        onClose: () => {
+          viewerOpen = false;
+          viewerOriginEl = null;
+          isUnsentMediaViewer = false;
+        },
+      });
     }
   }
 
@@ -2246,20 +2304,6 @@
   on:click|capture={handleClick}
 >
   <ChatBackgroundLayer chatId={chat?.id} />
-  {#if viewerOpen}
-    <MediaViewer
-      chatId={chat.id}
-      bind:index={viewerIndex}
-      {allMedia}
-      originEl={viewerOriginEl}
-      originRadius={12}
-      on:close={() => {
-        viewerOpen = false;
-        viewerOriginEl = null;
-        isUnsentMediaViewer = false;
-      }}
-    />
-  {/if}
 
   <div class="chat-header-container">
     <ChatHeader

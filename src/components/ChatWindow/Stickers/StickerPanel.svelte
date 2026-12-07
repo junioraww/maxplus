@@ -1,6 +1,7 @@
 <script>
   import { onMount, onDestroy, tick, createEventDispatcher } from "svelte";
   import { registerBackHandler } from "$lib/utils/backButton";
+  import { horizontalWheel } from "$lib/utils/horizontalWheel";
   import {
     orderedSetIds,
     favoriteSetIds,
@@ -463,7 +464,7 @@
 <div class="sticker-panel-wrapper">
   {#if activeTab === "emoji"}
     <div class="emoji-view">
-      <div class="emoji-tabs-bar" bind:this={emojiTabsBarEl}>
+      <div class="emoji-tabs-bar" bind:this={emojiTabsBarEl} use:horizontalWheel>
         <div class="emoji-tabs-inner">
           {#each emojiCategories as cat (cat.id)}
             <button
@@ -521,7 +522,7 @@
       </div>
 
       {#if !query}
-        <div class="pack-tabs-bar">
+        <div class="pack-tabs-bar" use:horizontalWheel>
           <div class="pack-tabs-inner">
             {#if recentsSection}
               <button

@@ -1,44 +1,37 @@
 <script>
-  import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { getProxiedMediaUrl } from "$lib/utils/images";
 
   export let attach;
 
-  let thumb = null;
-  let loading = true;
-
-  /*async function getVideoFrame(fileUrl) {
-    const base64 = await invoke('thumbnail', { url: fileUrl })
-
-    return `data:image/jpeg;base64,${base64}`
-  }*/
-
-  onMount(async () => {
-    try {
-      //thumb = await getVideoFrame(attach.path)
-    } catch (e) {
-      console.error("thumbnail error:", e);
-    } finally {
-      loading = false;
-    }
-  });
+  $: thumbSrc = attach?.thumb_path ? getProxiedMediaUrl(attach.thumb_path) : null;
+  $: videoSrc = attach?.path ? getProxiedMediaUrl(attach.path) : null;
 </script>
 
 <div class="video-wrapper" title={attach?.name || attach?.path || ""}>
-  {#if loading}
-    <div class="loading">...</div>
-  {:else}
-    <img src={thumb} alt={attach?.name || "video"} />
+  {#if thumbSrc}
+    <img src={thumbSrc} alt={attach?.name || "video"} />
+  {:else if videoSrc}
+    <!-- svelte-ignore a11y-media-has-caption -->
+    <video
+      src={videoSrc}
+      poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"
+      preload="metadata"
+      muted
+      playsinline
+    ></video>
   {/if}
 
   <div class="overlay">▶</div>
 </div>
 
 <style>
-  img {
+  img,
+  video {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    display: block;
+    pointer-events: none;
   }
 
   .video-wrapper {

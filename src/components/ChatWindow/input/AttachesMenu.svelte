@@ -395,7 +395,7 @@
     }
 
     if (activeTab === tab) {
-      if (tab === "gallery") handleSelect(sendAsFiles ? "FILE" : "PHOTO");
+      if (tab === "gallery") handleSelect(sendAsFiles ? "FILE" : "MEDIA");
     } else {
       activeTab = tab;
     }
@@ -472,7 +472,7 @@
           <button
             type="button"
             class="toolbar-icon-btn"
-            on:click={() => handleSelect(sendAsFiles ? "FILE" : "PHOTO")}
+            on:click={() => handleSelect(sendAsFiles ? "FILE" : "MEDIA")}
             title="Открыть системный выбор файлов"
             aria-label="Открыть системный выбор файлов"
           >
@@ -596,7 +596,7 @@
               <button
                 type="button"
                 class="desktop-main-action-btn primary"
-                on:click={() => handleSelect("PHOTO")}
+                on:click={() => handleSelect(sendAsFiles ? "FILE" : "MEDIA")}
               >
                 <span class="mask-icon action-btn-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg'); width: 18px; height: 18px; background-color: #ffffff;"></span>
                 <span>Выбрать фото или видео</span>

@@ -1,5 +1,6 @@
 import { writable, derived, get } from "svelte/store";
 import { invoke } from "$lib/utils/invoke";
+import { openScreen, openViewer, dismissLayer } from "$lib/services/layerManager";
 
 const STORE_KEY = "stories_cache";
 
@@ -17,18 +18,44 @@ export const storyComposerState = writable({
   isOpen: false,
   file: null,
   attach: null,
-  onSave: null
+  onSave: null,
+  disableVideoSwitch: false
 });
 export const isStoryComposerOpen = derived(storyComposerState, ($s) => $s.isOpen);
 
-export function openStoryComposer(options = null) {
+let activeComposerLayerId = null;
+let activeViewerLayerId = null;
+
+export async function openStoryComposer(options = null) {
   storyComposerState.set({
     isOpen: true,
     file: options?.file || null,
     attach: options?.attach || null,
     onSave: options?.onSave || null,
-    initialDrawer: options?.initialDrawer || "none"
+    initialDrawer: options?.initialDrawer || "none",
+    disableVideoSwitch: Boolean(options?.disableVideoSwitch)
   });
+  if (activeComposerLayerId) return;
+  const mod = await import("$components/stories/StoryComposerModal.svelte");
+  if (!get(storyComposerState).isOpen || activeComposerLayerId) return;
+  const res = openScreen(
+    mod.default || mod,
+    { isOpen: true },
+    {
+      onClose: () => {
+        activeComposerLayerId = null;
+        storyComposerState.set({
+          isOpen: false,
+          file: null,
+          attach: null,
+          onSave: null,
+          initialDrawer: "none",
+          disableVideoSwitch: false
+        });
+      }
+    }
+  );
+  activeComposerLayerId = res.id;
 }
 
 export function closeStoryComposer() {
@@ -37,8 +64,14 @@ export function closeStoryComposer() {
     file: null,
     attach: null,
     onSave: null,
-    initialDrawer: "none"
+    initialDrawer: "none",
+    disableVideoSwitch: false
   });
+  if (activeComposerLayerId) {
+    const id = activeComposerLayerId;
+    activeComposerLayerId = null;
+    dismissLayer(id);
+  }
 }
 
 function normalizeMs(t) {
@@ -301,13 +334,32 @@ export function getStoryPreviewForUser(userId) {
   return list.find((p) => Number(p.owner?.ownerId) === id) || null;
 }
 
-export function openStoriesViewer(initialOwnerId, initialStoryId = null) {
+export async function openStoriesViewer(initialOwnerId, initialStoryId = null) {
   activeStoryViewer.set({
     ownerId: Number(initialOwnerId),
     storyId: initialStoryId ? Number(initialStoryId) : null
   });
+  if (activeViewerLayerId) return;
+  const mod = await import("$components/stories/StoryViewerModal.svelte");
+  if (!get(activeStoryViewer) || activeViewerLayerId) return;
+  const res = openViewer(
+    mod.default || mod,
+    {},
+    {
+      onClose: () => {
+        activeViewerLayerId = null;
+        activeStoryViewer.set(null);
+      }
+    }
+  );
+  activeViewerLayerId = res.id;
 }
 
 export function closeStoriesViewer() {
   activeStoryViewer.set(null);
+  if (activeViewerLayerId) {
+    const id = activeViewerLayerId;
+    activeViewerLayerId = null;
+    dismissLayer(id);
+  }
 }

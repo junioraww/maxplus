@@ -42,6 +42,7 @@
   import SelectedAttaches from "$components/ChatWindow/input/SelectedAttaches.svelte";
   import EditingBanner from "$components/ChatWindow/input/EditingBanner.svelte";
   import AttachesMenu from "$components/ChatWindow/input/AttachesMenu.svelte";
+  import ChatMediaEditorScreen from "$components/ChatWindow/input/ChatMediaEditorScreen.svelte";
   import PollCreateScreen from "$components/ChatWindow/PollCreateScreen.svelte";
   import LocationPickerScreen from "$components/ChatWindow/LocationPickerScreen.svelte";
   import ContactPickerScreen from "$components/ChatWindow/ContactPickerScreen.svelte";
@@ -745,8 +746,10 @@
     scrollToBottom(scrollElement, false);
   }
 
+  let suppressSendUntil = 0;
+
   async function onSend() {
-    if (isSending || isLockedOut) return;
+    if (isSending || isLockedOut || Date.now() < suppressSendUntil) return;
     if (!newMessage.trim() && !attaches.length && !($forwardDraft?.messages?.length)) return;
     clearTimeout(suggestionTimer);
     activeSearchQuery = "";
@@ -1357,6 +1360,20 @@
 
   let isPickingNativeFile = false;
 
+  export function addMediaAttachment(item) {
+    if (!item?.path) return;
+    suppressSendUntil = Date.now() + 450;
+    attaches = [
+      ...attaches,
+      {
+        path: item.path,
+        type: item.type || "PHOTO",
+        mime: item.mime || "image/jpeg",
+        ...(item.name ? { name: item.name } : {}),
+      },
+    ];
+  }
+
   async function handleAttachesSelect(detail) {
     let sendImmediately = false;
     if (detail && !Array.isArray(detail) && Array.isArray(detail.items)) {
@@ -1480,13 +1497,56 @@
       });
 
     if (!response || response === "CANCEL") return;
-    attachesDropout = null;
     const { uri, mime_type: mime, name } = response;
     const path = decodeURIComponent(uri);
 
+    let resolvedType = type;
+    if (type === "MEDIA") {
+      const isVid =
+        (mime && mime.startsWith("video/")) ||
+        /\.(mp4|avi|mov|mkv|webm|3gp|ts|m4v)$/i.test(name || path);
+      resolvedType = isVid ? "VIDEO" : "PHOTO";
+    }
+
+    if (type === "MEDIA" && (resolvedType === "PHOTO" || resolvedType === "VIDEO")) {
+      const pickedItem = {
+        path,
+        name: name || path.split("/").pop() || (resolvedType === "VIDEO" ? "video.mp4" : "photo.jpg"),
+        mime_type: mime || (resolvedType === "VIDEO" ? "video/mp4" : "image/jpeg"),
+        is_video: resolvedType === "VIDEO",
+        size: 0,
+      };
+      openScreen(ChatMediaEditorScreen, {
+        items: [pickedItem],
+        initialIndex: 0,
+        selectedItems: [pickedItem],
+        sendAsFiles: false,
+        getMediaUrl: (p) => getProxiedMediaUrl(p) || p,
+        onSend: ({ items: toSend, caption, sendAsFiles: asFiles, sendImmediately, setAsBackground, bgMeta }) => {
+          const mapped = (toSend || [pickedItem]).map((it) => ({
+            type: asFiles ? "FILE" : (it.is_video ? "VIDEO" : "PHOTO"),
+            path: it.path,
+            name: it.name,
+            size: it.size,
+            mime: it.mime_type,
+            is_video: it.is_video,
+          }));
+          handleAttachesSelect({
+            items: mapped,
+            ...(caption ? { caption } : {}),
+            sendImmediately: Boolean(sendImmediately),
+            ...(setAsBackground ? { setAsBackground: true, bgMeta } : {}),
+          });
+        },
+      });
+      return;
+    }
+
+    attachesDropout = null;
+    closeAttachesSheet();
     attaches.push({
       path,
-      type,
+      type: resolvedType,
       mime,
       ...(name ? { name } : {}),
     });
