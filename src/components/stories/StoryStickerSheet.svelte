@@ -7,14 +7,19 @@
 
   let isExpanded = false;
   let isDragging = false;
+  let activePointerId = null;
   let startY = 0;
   let currentDy = 0;
+  let suppressClick = false;
 
   function onHandlePointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
+    if (activePointerId !== null) return;
+    activePointerId = e.pointerId ?? null;
     isDragging = true;
     startY = e.clientY;
     currentDy = 0;
+    suppressClick = false;
     try {
       e.currentTarget?.setPointerCapture?.(e.pointerId);
     } catch {}
@@ -22,12 +27,16 @@
 
   function onHandlePointerMove(e) {
     if (!isDragging) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
     currentDy = e.clientY - startY;
   }
 
-  function onHandlePointerUp() {
+  function onHandlePointerUp(e) {
     if (!isDragging) return;
+    if (activePointerId !== null && e?.pointerId !== undefined && e.pointerId !== activePointerId) return;
+    activePointerId = null;
     isDragging = false;
+    suppressClick = currentDy < -60 || currentDy > 70;
     if (currentDy < -60) {
       isExpanded = true;
     } else if (currentDy > 70) {
@@ -37,6 +46,14 @@
         close();
       }
     }
+    currentDy = 0;
+  }
+
+  function onHandlePointerCancel(e) {
+    if (!isDragging) return;
+    if (activePointerId !== null && e?.pointerId !== undefined && e.pointerId !== activePointerId) return;
+    activePointerId = null;
+    isDragging = false;
     currentDy = 0;
   }
 </script>
@@ -51,8 +68,14 @@
     on:pointerdown={onHandlePointerDown}
     on:pointermove={onHandlePointerMove}
     on:pointerup={onHandlePointerUp}
-    on:pointercancel={onHandlePointerUp}
-    on:click={() => (isExpanded = !isExpanded)}
+    on:pointercancel={onHandlePointerCancel}
+    on:click={() => {
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
+      isExpanded = !isExpanded;
+    }}
     role="button"
     tabindex="0"
     aria-label="Изменить размер панели стикеров"

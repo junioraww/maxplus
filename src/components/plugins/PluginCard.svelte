@@ -3,7 +3,7 @@
   import { satisfies } from "$lib/plugins/semver";
   import { PERMISSION_LABELS, CATEGORY_LABELS } from "$lib/plugins/manifest";
   import { showAlert } from "$lib/utils/alert";
-  import { pluginSettingsStore } from "$lib/stores/plugins";
+  import { pluginStore, pluginSettingsStore, BackgroundReloadError } from "$lib/stores/plugins";
   import { pluginSettingsRegistry } from "$lib/plugins/mount-registry";
   import { applyPluginUpdate } from "$lib/plugins/updater";
   import { openDialog } from "$lib/services/layerManager";
@@ -34,16 +34,40 @@
     return author.name || '';
   }
 
-  function toggleEnabled() {
+  async function handlePersistError(err, fallbackMsg) {
+    if (err instanceof BackgroundReloadError || err?.name === "BackgroundReloadError") {
+      const retry = await openDialog(ConfirmModal, {
+        title: "Фоновый воркер не обновился",
+        message: "Изменение сохранено, но фоновый обработчик плагинов ещё не применил его. Повторить перезагрузку?",
+        confirmText: "Повторить",
+        cancelText: "Позже",
+      });
+      if (retry) {
+        try {
+          await pluginStore.retryBackgroundReload();
+        } catch (retryErr) {
+          showAlert(retryErr?.message || "Не удалось перезагрузить фоновые плагины");
+        }
+      }
+      return;
+    }
+    showAlert(err?.message || fallbackMsg);
+  }
+
+  async function toggleEnabled() {
     if (!isCompatible) {
       const required = plugin.manifest?.minAppVersion ? `требуется Max+ ${plugin.manifest.minAppVersion}` : "несовместимо";
       showAlert(`Неподдерживаемая версия: ${required} (у вас ${APP_VERSION})`);
       return;
     }
-    if (plugin.enabled) {
-      disablePlugin(plugin.id);
-    } else {
-      enablePlugin(plugin.id);
+    try {
+      if (plugin.enabled) {
+        await disablePlugin(plugin.id);
+      } else {
+        await enablePlugin(plugin.id);
+      }
+    } catch (err) {
+      await handlePersistError(err, "Не удалось сохранить состояние плагина");
     }
   }
 
@@ -56,7 +80,11 @@
       isDangerous: true,
     });
     if (confirmed) {
-      uninstallPlugin(plugin.id);
+      try {
+        await uninstallPlugin(plugin.id);
+      } catch (err) {
+        await handlePersistError(err, "Не удалось удалить плагин");
+      }
     }
   }
 

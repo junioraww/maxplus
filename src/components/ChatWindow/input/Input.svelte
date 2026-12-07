@@ -119,6 +119,10 @@
     formatRevision++;
   }
 
+  export function clearEdit() {
+    cancelEdit();
+  }
+
   function cancelEdit() {
     editingMessage = null;
     prevEditingId = null;
@@ -746,10 +750,8 @@
     scrollToBottom(scrollElement, false);
   }
 
-  let suppressSendUntil = 0;
-
   async function onSend() {
-    if (isSending || isLockedOut || Date.now() < suppressSendUntil) return;
+    if (isSending || isLockedOut) return;
     if (!newMessage.trim() && !attaches.length && !($forwardDraft?.messages?.length)) return;
     clearTimeout(suggestionTimer);
     activeSearchQuery = "";
@@ -1362,7 +1364,6 @@
 
   export function addMediaAttachment(item) {
     if (!item?.path) return;
-    suppressSendUntil = Date.now() + 450;
     attaches = [
       ...attaches,
       {
@@ -1372,6 +1373,36 @@
         ...(item.name ? { name: item.name } : {}),
       },
     ];
+  }
+
+  export function updateMediaAttachment(oldPath, item) {
+    if (!oldPath || !item?.path) return;
+    let updated = false;
+    attaches = attaches.map((a) => {
+      if (!updated && (a.path === oldPath || a.localPath === oldPath)) {
+        updated = true;
+        if (a._type) {
+          const { _type, photoId, token, baseUrl, ...rest } = a;
+          return {
+            ...rest,
+            path: item.path,
+            localPath: item.path,
+            type: item.type || a.type || "PHOTO",
+            mime: item.mime || a.mime || "image/jpeg",
+            ...(item.name ? { name: item.name } : {}),
+          };
+        }
+        return {
+          ...a,
+          path: item.path,
+          localPath: item.path,
+          type: item.type || a.type || "PHOTO",
+          mime: item.mime || a.mime || "image/jpeg",
+          ...(item.name ? { name: item.name } : {}),
+        };
+      }
+      return a;
+    });
   }
 
   async function handleAttachesSelect(detail) {

@@ -1904,7 +1904,11 @@
         if (!link || link.type !== "FORWARD") return [];
         const fwdMsg = link.message;
         if (!fwdMsg?.attaches?.length) return [];
-        return extractMediaFromAttaches(fwdMsg.attaches, fwdMsg, null);
+        return extractMediaFromAttaches(fwdMsg.attaches, fwdMsg, null).map((item) => ({
+          ...item,
+          containerMessageId: m.id,
+          containerTime: m.time,
+        }));
       })();
 
       return [...direct, ...forwarded];
@@ -1966,6 +1970,16 @@
       onIndexChange: (i) => {
         viewerIndex = i;
       },
+      onUpdateUnsentMedia: (media, { path, isVideo }) => {
+        const oldPath = media?.localPath || media?.path;
+        if (!oldPath || !path) return;
+        inputComponent?.updateMediaAttachment?.(oldPath, {
+          path,
+          type: isVideo ? "VIDEO" : "PHOTO",
+          mime: isVideo ? "video/mp4" : "image/jpeg",
+          name: media?.name,
+        });
+      },
       onClose: () => {
         viewerOpen = false;
         viewerOriginEl = null;
@@ -2001,25 +2015,33 @@
           viewerIndex = i;
         },
         onForward: (media) => {
-          const msg = ($messages || []).find((m) => String(m.id) === String(media?.messageId));
+          const targetId = media?.containerMessageId || media?.messageId;
+          const msg = ($messages || []).find((m) => String(m.id) === String(targetId));
           if (msg) {
             closeMediaViewer();
             handleStartForward([msg]);
           }
         },
         onGoToMessage: async (media) => {
-          if (!media?.messageId) return;
+          const targetId = media?.containerMessageId || media?.messageId;
+          const targetTime = media?.containerTime || media?.time;
+          if (!targetId) return;
           closeMediaViewer();
-          const ok = await scrollController?.jumpToMessage?.(media.messageId, media.time, { offset: 80 });
+          const ok = await scrollController?.jumpToMessage?.(targetId, targetTime, { offset: 80 });
           if (ok) {
-            highlightMessage(media.messageId);
+            highlightMessage(targetId);
           }
         },
         onEditAndReply: (media, { path }) => {
           if (!path) return;
           closeMediaViewer();
-          if (media?.messageId) {
-            replyTo = media.messageId;
+          if (editingMessage) {
+            inputComponent?.clearEdit?.();
+            editingMessage = null;
+          }
+          const targetId = media?.containerMessageId || media?.messageId;
+          if (targetId) {
+            replyTo = targetId;
           }
           inputComponent?.addMediaAttachment?.({
             path,

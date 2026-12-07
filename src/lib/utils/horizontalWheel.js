@@ -7,7 +7,14 @@ export function horizontalWheel(node) {
     if (node.scrollWidth <= node.clientWidth) return;
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
       e.preventDefault();
-      node.scrollLeft += e.deltaY;
+      let delta = e.deltaY;
+      if (e.deltaMode === 1) {
+        const lineHeight = parseFloat(getComputedStyle(node).lineHeight) || 16;
+        delta *= lineHeight;
+      } else if (e.deltaMode === 2) {
+        delta *= node.clientWidth || window.innerWidth;
+      }
+      node.scrollLeft += delta;
     }
   }
 

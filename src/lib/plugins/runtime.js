@@ -10,6 +10,7 @@ export { APP_VERSION };
 const MAXPLUS_API_BASE = 'https://maxplus.dev';
 
 const activePlugins = new Map();
+const loadingContexts = new Map();
 
 function resolveModuleGraph(files, entryName) {
   const createdUrls = [];
@@ -158,6 +159,8 @@ export async function loadPlugin(pluginId) {
   }
 
   const ctx = buildPluginContext(manifest, pluginId);
+  const loadingState = { ctx, cancelled: false };
+  loadingContexts.set(pluginId, loadingState);
 
   const styles = manifest.styles || [];
   const styleHandles = [];
@@ -173,6 +176,10 @@ export async function loadPlugin(pluginId) {
 
   const { entryUrl, createdUrls } = resolveModuleGraph(files, manifest.entry);
   if (!entryUrl) {
+    if (loadingContexts.get(pluginId) === loadingState) {
+      loadingContexts.delete(pluginId);
+    }
+    ctx._cleanup();
     console.error(`[plugins] entry script "${manifest.entry}" not found for ${pluginId}`);
     return;
   }
@@ -181,11 +188,29 @@ export async function loadPlugin(pluginId) {
   try {
     const mod = await import(/* @vite-ignore */ entryUrl);
     const setup = mod.setup || mod.default;
-    if (typeof setup === 'function') {
+    if (typeof setup === 'function' && !loadingState.cancelled) {
       cleanup = await setup(ctx);
     }
   } catch (e) {
     console.error(`[plugins] failed to run ${pluginId}:`, e);
+    for (const u of createdUrls) {
+      try { URL.revokeObjectURL(u); } catch {}
+    }
+    if (loadingContexts.get(pluginId) === loadingState) {
+      loadingContexts.delete(pluginId);
+    }
+    ctx._cleanup();
+    return;
+  }
+
+  if (loadingContexts.get(pluginId) === loadingState) {
+    loadingContexts.delete(pluginId);
+  }
+  const latestEntry = get(pluginStore).plugins.get(pluginId);
+  if (loadingState.cancelled || !latestEntry?.enabled || activePlugins.has(pluginId)) {
+    try {
+      if (typeof cleanup === 'function') await cleanup();
+    } catch {}
     for (const u of createdUrls) {
       try { URL.revokeObjectURL(u); } catch {}
     }
@@ -197,6 +222,12 @@ export async function loadPlugin(pluginId) {
 }
 
 export async function unloadPlugin(pluginId) {
+  const pending = loadingContexts.get(pluginId);
+  if (pending) {
+    pending.cancelled = true;
+    pending.ctx._cleanup();
+    loadingContexts.delete(pluginId);
+  }
   const active = activePlugins.get(pluginId);
   if (!active) return;
 
@@ -217,12 +248,12 @@ export async function unloadPlugin(pluginId) {
 }
 
 export async function enablePlugin(pluginId) {
-  pluginStore.setEnabled(pluginId, true);
+  await pluginStore.setEnabled(pluginId, true);
   await loadPlugin(pluginId);
 }
 
 export async function disablePlugin(pluginId) {
-  pluginStore.setEnabled(pluginId, false);
+  await pluginStore.setEnabled(pluginId, false);
   await unloadPlugin(pluginId);
 }
 
@@ -255,7 +286,7 @@ export async function installPlugin(arrayBuffer, options = {}) {
 
   const fileContents = Object.fromEntries(files.entries());
 
-  pluginStore.install({
+  await pluginStore.install({
     id: manifest.id,
     manifest,
     files: fileContents,
@@ -274,7 +305,7 @@ export async function installPlugin(arrayBuffer, options = {}) {
 
 export async function uninstallPlugin(pluginId) {
   await unloadPlugin(pluginId);
-  pluginStore.uninstall(pluginId);
+  await pluginStore.uninstall(pluginId);
   await invoke('plugin_storage_clear', { pluginId });
 }
 

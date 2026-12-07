@@ -166,7 +166,24 @@ impl Storage {
             bytes = Self::encrypt(&bytes, key)?;
         }
 
-        fs::write(path, bytes).map_err(|e| e.to_string())
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("store");
+        let tmp_name = format!(".{file_name}.{}.{seq}.tmp", std::process::id());
+        let tmp_path = path.with_file_name(tmp_name);
+
+        if let Err(e) = fs::write(&tmp_path, &bytes) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e.to_string());
+        }
+        if let Err(e) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e.to_string());
+        }
+        Ok(())
     }
 
     pub fn save(&self, path: impl AsRef<Path>, value: &Value) -> Result<(), String> {

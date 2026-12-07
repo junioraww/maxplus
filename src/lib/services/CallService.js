@@ -1,5 +1,5 @@
 import { invoke } from '$lib/utils/invoke';
-import { Channel } from '@tauri-apps/api/core';
+import { invoke as rawInvoke, Channel } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { get } from 'svelte/store';
 import { activeCall, patchCallState, resetCallState, CALL_PHASE, CALL_MODE, callUseStubs } from '$lib/stores/calls';
@@ -311,9 +311,9 @@ class TauriCallWebSocket {
       };
       this.#channel = channel;
 
-      const id = await invoke('call_ws_connect', { url, onEvent: channel });
+      const id = await rawInvoke('call_ws_connect', { url, onEvent: channel });
       if (this.#closed) {
-        await invoke('call_ws_close', { id }).catch(() => {});
+        await rawInvoke('call_ws_close', { id }).catch(() => {});
         return;
       }
       this.#id = id;
@@ -334,7 +334,7 @@ class TauriCallWebSocket {
 
   send(text) {
     if (this.readyState !== WebSocket.OPEN || this.#id == null) return;
-    invoke('call_ws_send', { id: this.#id, text: String(text) }).catch((err) => {
+    rawInvoke('call_ws_send', { id: this.#id, text: String(text) }).catch((err) => {
       log('[call:ws2:send-error]', err);
       this.onerror?.(err);
     });
@@ -344,7 +344,7 @@ class TauriCallWebSocket {
     const id = this.#id;
     this.#cleanup(1000, '');
     if (id != null) {
-      invoke('call_ws_close', { id }).catch(() => {});
+      rawInvoke('call_ws_close', { id }).catch(() => {});
     }
   }
 
@@ -572,6 +572,7 @@ function waitForFirstFrame(stream, timeoutMs = 700) {
 class MaxCallSession {
   #voiceChannel = null;
   #pc = null;
+  #pcBuildPromise = null;
   #turnRelayId = null;
   #sfuCommandChannel = null;
   #sfuNotificationChannel = null;
@@ -1427,7 +1428,6 @@ class MaxCallSession {
     const ch = new VoiceChannel();
     this.#voiceChannel = ch;
     const url = this.#buildWs2Url(endpoint);
-    await ch.connect(url, () => this.#onChannelLost());
 
     ch.on('connection', (msg) => this.#onConnection(msg));
     ch.on('producer-updated', (msg) => this.#onProducerUpdated(msg));
@@ -1458,6 +1458,8 @@ class MaxCallSession {
       log('closed-conversation');
       this.destroy();
     });
+
+    await ch.connect(url, () => this.#onChannelLost());
     ch.on('media-settings-changed', (msg) => this.#onPeerMedia(msg));
     ch.on('topology-changed', (msg) => this.#onTopologyChanged(msg));
 
@@ -1514,7 +1516,7 @@ class MaxCallSession {
     if (this.#turnRelayId != null) {
       const relayId = this.#turnRelayId;
       this.#turnRelayId = null;
-      invoke('turn_relay_stop', { id: relayId }).catch(() => {});
+      rawInvoke('turn_relay_stop', { id: relayId }).catch(() => {});
     }
     this.#remoteDescSet = false;
     this.#screenSender = null;
@@ -1722,14 +1724,20 @@ class MaxCallSession {
         if (this.#turnRelayId != null) {
           const oldId = this.#turnRelayId;
           this.#turnRelayId = null;
-          invoke('turn_relay_stop', { id: oldId }).catch(() => {});
+          rawInvoke('turn_relay_stop', { id: oldId }).catch(() => {});
         }
         const normalized = iceServers.map((s) => ({
           urls: Array.isArray(s.urls) ? s.urls : (s.urls ? [String(s.urls)] : []),
           username: s.username ?? null,
           credential: s.credential ?? null,
         }));
-        const res = await invoke('turn_relay_start', { iceServers: normalized });
+        const res = await rawInvoke('turn_relay_start', { iceServers: normalized });
+        if (this.#destroyed) {
+          if (res?.id != null) {
+            rawInvoke('turn_relay_stop', { id: res.id }).catch(() => {});
+          }
+          return { iceServers: rawIceServers, relayOnly: false };
+        }
         if (res?.relayOnly) {
           iceServers = res.iceServers || [];
           relayOnly = true;
@@ -1745,6 +1753,7 @@ class MaxCallSession {
 
   async #buildPeerConnection() {
     if (this.#pc) return this.#pc;
+    if (this.#pcBuildPromise) return this.#pcBuildPromise;
     const PeerConnection = getRTCPeerConnection();
     if (!PeerConnection) {
       const err = new Error('WebRTC (RTCPeerConnection) не поддерживается в данном окружении');
@@ -1754,7 +1763,12 @@ class MaxCallSession {
       throw err;
     }
 
-    const { iceServers, relayOnly } = await this.#prepareIceConfig(this.#iceServers);
+    this.#pcBuildPromise = (async () => {
+      try {
+        const { iceServers, relayOnly } = await this.#prepareIceConfig(this.#iceServers);
+        if (this.#destroyed) {
+          throw new Error('Call session destroyed');
+        }
 
     log(`[call:pc:create] instantiating RTCPeerConnection (${PeerConnection.name || 'Anonymous'}), iceServers:`, iceServers);
     const isVideo = get(activeCall).callType === 'video' || Boolean(this.#cameraStream);
@@ -1943,7 +1957,7 @@ class MaxCallSession {
         const notifDc = pc.createDataChannel('producerNotification', { ordered: true });
         this.#setupDataChannel(notifDc);
       } catch {}
-    } else if (this.#role === 'originator' && this.#encryption.mode === CALL_MODE.SECURE) {
+    } else if (this.#role === 'originator') {
       try {
         const ctrlDc = pc.createDataChannel('callControl', { ordered: true });
         this.#setupDataChannel(ctrlDc);
@@ -1967,8 +1981,13 @@ class MaxCallSession {
       }
     }
 
-    this.#pc = pc;
-    return pc;
+        this.#pc = pc;
+        return pc;
+      } finally {
+        this.#pcBuildPromise = null;
+      }
+    })();
+    return this.#pcBuildPromise;
   }
 
   #resolveParticipantIdFromTrack(trackId) {
@@ -3184,7 +3203,7 @@ class MaxCallSession {
     if (this.#turnRelayId != null) {
       const relayId = this.#turnRelayId;
       this.#turnRelayId = null;
-      invoke('turn_relay_stop', { id: relayId }).catch(() => {});
+      rawInvoke('turn_relay_stop', { id: relayId }).catch(() => {});
     }
     this.#isSfuPc = false;
     this.#voiceChannel = null;

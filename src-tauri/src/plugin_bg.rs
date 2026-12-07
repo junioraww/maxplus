@@ -1,17 +1,18 @@
-use base64::Engine;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Context, Ctx, Function, Module, Promise, Runtime};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const MAX_RUNTIME_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STACK_SIZE_BYTES: usize = 1024 * 1024;
 const MAX_EXECUTION_MS: u64 = 20_000;
 const MAX_NET_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PENDING_BG_MESSAGES: usize = 64;
+const RELOAD_CONFIRM_TIMEOUT: Duration = Duration::from_millis(MAX_EXECUTION_MS * 2 + 2_000);
 
 #[derive(Clone)]
 struct BgPluginSpec {
@@ -87,24 +88,28 @@ impl Loader for PluginModuleLoader {
     }
 }
 
-enum BgWorkerCmd {
-    Reload {
-        root: PathBuf,
-    },
-    DispatchMessage {
-        root: PathBuf,
-        local_id: u64,
-        self_uid: i64,
-        is_active: bool,
-        enc_key: Option<[u8; 32]>,
-        client: rumax::MaxClient,
-        chat_id: i64,
-        message: Value,
-    },
+struct BgDispatchMsg {
+    root: PathBuf,
+    local_id: u64,
+    self_uid: i64,
+    is_active: bool,
+    enc_key: Option<[u8; 32]>,
+    client: rumax::MaxClient,
+    chat_id: i64,
+    message: Value,
 }
 
+#[derive(Default)]
+struct BgWorkerQueue {
+    pending_reload: Option<(PathBuf, Vec<mpsc::Sender<()>>)>,
+    messages: VecDeque<BgDispatchMsg>,
+}
+
+type SharedWorkerQueue = Arc<(Mutex<BgWorkerQueue>, Condvar)>;
+
 struct LoadedPlugin {
-    _runtime: Runtime,
+    spec: BgPluginSpec,
+    runtime: Runtime,
     context: Context,
 }
 
@@ -116,21 +121,139 @@ struct ActiveDispatchState {
     client: Option<rumax::MaxClient>,
 }
 
-static BG_WORKER_TX: OnceLock<Mutex<Option<mpsc::Sender<BgWorkerCmd>>>> = OnceLock::new();
-static HAS_BG_PLUGINS: AtomicBool = AtomicBool::new(false);
+static BG_WORKER_QUEUE: OnceLock<Mutex<Option<SharedWorkerQueue>>> = OnceLock::new();
+static HAS_BG_PLUGINS: AtomicU8 = AtomicU8::new(0); // 0=unknown, 1=false, 2=true
 
-fn worker_tx_lock() -> &'static Mutex<Option<mpsc::Sender<BgWorkerCmd>>> {
-    BG_WORKER_TX.get_or_init(|| Mutex::new(None))
+fn worker_queue_lock() -> &'static Mutex<Option<SharedWorkerQueue>> {
+    BG_WORKER_QUEUE.get_or_init(|| Mutex::new(None))
 }
 
-pub fn has_enabled_background_plugins(root: &Path) -> bool {
+#[derive(Clone, Eq, PartialEq)]
+enum PreId {
+    Num(u64),
+    Str(String),
+}
+
+impl Ord for PreId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (PreId::Num(a), PreId::Num(b)) => a.cmp(b),
+            (PreId::Num(_), PreId::Str(_)) => std::cmp::Ordering::Less,
+            (PreId::Str(_), PreId::Num(_)) => std::cmp::Ordering::Greater,
+            (PreId::Str(a), PreId::Str(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct Semver {
+    core: [u64; 3],
+    pre: Vec<PreId>,
+}
+
+impl Ord for Semver {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match self.core.cmp(&other.core) {
+            std::cmp::Ordering::Equal => {}
+            ord => return ord,
+        }
+        match (self.pre.is_empty(), other.pre.is_empty()) {
+            (true, true) => std::cmp::Ordering::Equal,
+            (false, true) => std::cmp::Ordering::Less,
+            (true, false) => std::cmp::Ordering::Greater,
+            (false, false) => self.pre.cmp(&other.pre),
+        }
+    }
+}
+
+impl PartialOrd for Semver {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_semver(raw: &str) -> Option<Semver> {
+    let trimmed = raw.trim();
+    let no_v = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
+    let no_build = no_v.split('+').next()?.trim();
+    let (core_str, pre_str) = match no_build.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (no_build, None),
+    };
+    let mut parts = core_str.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let pre = match pre_str {
+        Some(p) if !p.is_empty() => p
+            .split('.')
+            .map(|seg| {
+                if !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()) {
+                    if let Ok(n) = seg.parse::<u64>() {
+                        return PreId::Num(n);
+                    }
+                }
+                PreId::Str(seg.to_ascii_lowercase())
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some(Semver {
+        core: [major, minor, patch],
+        pre,
+    })
+}
+
+fn satisfies_app_version(app_ver: &str, min_ver: Option<&str>, max_ver: Option<&str>) -> bool {
+    let Some(cur) = parse_semver(app_ver) else {
+        return true;
+    };
+    if let Some(min_s) = min_ver {
+        if let Some(min_v) = parse_semver(min_s) {
+            if cur < min_v {
+                return false;
+            }
+        }
+    }
+    if let Some(max_s) = max_ver {
+        if let Some(max_v) = parse_semver(max_s) {
+            if cur > max_v {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn refresh_has_bg_plugins(root: &Path) -> bool {
     let has = !load_bg_plugin_specs(root).is_empty();
-    HAS_BG_PLUGINS.store(has, Ordering::SeqCst);
+    HAS_BG_PLUGINS.store(if has { 2 } else { 1 }, Ordering::SeqCst);
     has
 }
 
+pub fn has_enabled_background_plugins(root: &Path) -> bool {
+    match HAS_BG_PLUGINS.load(Ordering::SeqCst) {
+        1 => false,
+        2 => true,
+        _ => {
+            let has = !load_bg_plugin_specs(root).is_empty();
+            let val = if has { 2 } else { 1 };
+            match HAS_BG_PLUGINS.compare_exchange(0, val, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => has,
+                Err(existing) => existing == 2,
+            }
+        }
+    }
+}
+
 pub fn is_background_plugins_active() -> bool {
-    HAS_BG_PLUGINS.load(Ordering::SeqCst)
+    HAS_BG_PLUGINS.load(Ordering::SeqCst) == 2
 }
 
 fn load_bg_plugin_specs(root: &Path) -> Vec<BgPluginSpec> {
@@ -140,12 +263,18 @@ fn load_bg_plugin_specs(root: &Path) -> Vec<BgPluginSpec> {
     let Some(arr) = meta.get("plugins").and_then(|v| v.as_array()) else {
         return Vec::new();
     };
+    let app_ver = env!("CARGO_PKG_VERSION");
     arr.iter()
         .filter_map(|entry| {
             if !entry.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
                 return None;
             }
             let manifest = entry.get("manifest")?;
+            let min_v = manifest.get("minAppVersion").and_then(|v| v.as_str());
+            let max_v = manifest.get("maxAppVersion").and_then(|v| v.as_str());
+            if !satisfies_app_version(app_ver, min_v, max_v) {
+                return None;
+            }
             let bg_entry = manifest.get("background").and_then(|v| v.as_str())?;
             let permissions: HashSet<String> = manifest
                 .get("permissions")
@@ -192,17 +321,103 @@ fn is_url_allowed(raw_url: &str) -> bool {
     true
 }
 
-fn resolve_kv_scope(cmd: &str, snapshot: &ActiveDispatchState) -> Option<crate::stores::generic::PluginKvScope> {
+fn resolve_kv_scope(
+    cmd: &str,
+    snapshot: &ActiveDispatchState,
+) -> Result<Option<crate::stores::generic::PluginKvScope>, String> {
     use crate::stores::generic::PluginKvScope;
     if cmd.starts_with("storage_") {
-        Some(PluginKvScope::Global)
+        Ok(Some(PluginKvScope::Global))
     } else if cmd.starts_with("account_storage_") {
-        Some(PluginKvScope::Account(snapshot.local_id))
+        if snapshot.local_id == 0 {
+            return Err("No active account dispatch context".to_string());
+        }
+        Ok(Some(PluginKvScope::Account(snapshot.local_id)))
     } else if cmd == "vault_get" {
-        Some(PluginKvScope::Vault(snapshot.local_id, snapshot.enc_key))
+        if snapshot.local_id == 0 {
+            return Err("No active account dispatch context".to_string());
+        }
+        let root = snapshot.root.as_deref().ok_or("No storage root")?;
+        let key = crate::stores::accounts::check_account_encryption_at(
+            root,
+            snapshot.local_id,
+            snapshot.enc_key,
+        )?;
+        Ok(Some(PluginKvScope::Vault(snapshot.local_id, key)))
     } else {
-        None
+        Ok(None)
     }
+}
+
+fn remaining_budget(deadline: &Arc<Mutex<Option<Instant>>>) -> Result<Duration, String> {
+    let dl_opt = deadline
+        .lock()
+        .map_err(|_| "Deadline lock poisoned".to_string())?
+        .as_ref()
+        .copied();
+    let Some(dl) = dl_opt else {
+        return Ok(Duration::from_millis(MAX_EXECUTION_MS));
+    };
+    let now = Instant::now();
+    if now >= dl {
+        return Err("Plugin execution deadline exceeded".to_string());
+    }
+    Ok(dl.saturating_duration_since(now))
+}
+
+async fn net_fetch_limited(
+    url: String,
+    method: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    body: Option<Vec<u8>>,
+) -> Result<Value, String> {
+    let client = crate::proxy_manager::active_http_client();
+    let method_str = method.unwrap_or_else(|| "GET".to_string()).to_uppercase();
+    let req_method = match method_str.as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        "PUT" => reqwest::Method::PUT,
+        "DELETE" => reqwest::Method::DELETE,
+        "PATCH" => reqwest::Method::PATCH,
+        "HEAD" => reqwest::Method::HEAD,
+        _ => reqwest::Method::GET,
+    };
+    let mut req = client.request(req_method, &url);
+    if let Some(hdrs) = headers {
+        for (k, v) in hdrs {
+            if let (Ok(name), Ok(val)) = (
+                reqwest::header::HeaderName::from_bytes(k.as_bytes()),
+                reqwest::header::HeaderValue::from_str(&v)
+                    .or_else(|_| reqwest::header::HeaderValue::from_bytes(v.as_bytes())),
+            ) {
+                req = req.header(name, val);
+            }
+        }
+    }
+    if let Some(b) = body {
+        req = req.body(b);
+    }
+
+    let mut res = req.send().await.map_err(|e| e.to_string())?;
+    if let Some(len) = res.content_length() {
+        if len > MAX_NET_RESPONSE_BYTES as u64 {
+            return Err("Response exceeds 2 MiB limit".to_string());
+        }
+    }
+    let status = res.status().as_u16();
+    let ok = res.status().is_success();
+    let mut buf = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        if buf.len().saturating_add(chunk.len()) > MAX_NET_RESPONSE_BYTES {
+            return Err("Response exceeds 2 MiB limit".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(json!({
+        "ok": ok,
+        "status": status,
+        "body": String::from_utf8_lossy(&buf),
+    }))
 }
 
 fn required_permission(cmd: &str) -> Option<&'static str> {
@@ -223,6 +438,7 @@ fn required_permission(cmd: &str) -> Option<&'static str> {
 fn dispatch_plugin_command(
     spec: &BgPluginSpec,
     state: &Arc<Mutex<ActiveDispatchState>>,
+    deadline: &Arc<Mutex<Option<Instant>>>,
     handle: &tokio::runtime::Handle,
     cmd: &str,
     args: Value,
@@ -238,7 +454,7 @@ fn dispatch_plugin_command(
         .map_err(|_| "State lock poisoned".to_string())?
         .clone();
 
-    if let Some(scope) = resolve_kv_scope(cmd, &snapshot) {
+    if let Some(scope) = resolve_kv_scope(cmd, &snapshot)? {
         let root = snapshot.root.ok_or("No storage root")?;
         let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
         return if cmd.ends_with("_get") {
@@ -291,20 +507,16 @@ fn dispatch_plugin_command(
                 .and_then(|v| v.as_str())
                 .map(|s| s.as_bytes().to_vec());
 
-            let resp = handle.block_on(crate::commands::proxy_http_request(url, method, headers, body))?;
-            let raw = base64::engine::general_purpose::STANDARD
-                .decode(&resp.body_base64)
-                .unwrap_or_default();
-            let capped = if raw.len() > MAX_NET_RESPONSE_BYTES {
-                &raw[..MAX_NET_RESPONSE_BYTES]
-            } else {
-                &raw[..]
-            };
-            Ok(json!({
-                "ok": resp.ok,
-                "status": resp.status,
-                "body": String::from_utf8_lossy(capped),
-            }))
+            let budget = remaining_budget(deadline)?;
+            handle
+                .block_on(async move {
+                    tokio::time::timeout(
+                        budget,
+                        net_fetch_limited(url, method, headers, body),
+                    )
+                    .await
+                })
+                .map_err(|_| "Bridge net_fetch timed out".to_string())?
         }
         "send_message" => {
             let client = snapshot.client.ok_or("No active client")?;
@@ -313,8 +525,16 @@ fn dispatch_plugin_command(
             let opts: Option<HashMap<String, Value>> = args
                 .get("options")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let budget = remaining_budget(deadline)?;
             handle
-                .block_on(client.send_message(chat_id, text, opts))
+                .block_on(async move {
+                    tokio::time::timeout(
+                        budget,
+                        client.send_message(chat_id, text, opts),
+                    )
+                    .await
+                })
+                .map_err(|_| "Bridge send_message timed out (request may have been accepted)".to_string())?
                 .map(|r| r.payload)
                 .map_err(|e| e.to_string())
         }
@@ -322,8 +542,16 @@ fn dispatch_plugin_command(
             let client = snapshot.client.ok_or("No active client")?;
             let opcode = args.get("opcode").and_then(|v| v.as_u64()).ok_or("Missing opcode")? as u16;
             let payload = args.get("payload").cloned().unwrap_or(json!({}));
+            let budget = remaining_budget(deadline)?;
             handle
-                .block_on(client.call(opcode, payload))
+                .block_on(async move {
+                    tokio::time::timeout(
+                        budget,
+                        client.call(opcode, payload),
+                    )
+                    .await
+                })
+                .map_err(|_| "Bridge call_opcode timed out".to_string())?
                 .map(|r| r.payload)
                 .map_err(|e| e.to_string())
         }
@@ -363,9 +591,10 @@ fn build_loaded_plugin(
     let entry_file = spec.entry.clone();
 
     context.with(|ctx| -> Result<(), String> {
+        let deadline_invoke = deadline.clone();
         let invoke_fn = Function::new(ctx.clone(), move |cmd: String, args_json: String| -> String {
             let args: Value = serde_json::from_str(&args_json).unwrap_or(Value::Null);
-            match dispatch_plugin_command(&spec_invoke, &dispatch_state, &tokio_handle, &cmd, args) {
+            match dispatch_plugin_command(&spec_invoke, &dispatch_state, &deadline_invoke, &tokio_handle, &cmd, args) {
                 Ok(data) => json!({ "ok": true, "data": data }).to_string(),
                 Err(error) => json!({ "ok": false, "error": error }).to_string(),
             }
@@ -484,7 +713,8 @@ fn build_loaded_plugin(
     })?;
 
     Ok(LoadedPlugin {
-        _runtime: runtime,
+        spec,
+        runtime,
         context,
     })
 }
@@ -498,7 +728,7 @@ fn reload_loaded_plugins(
 ) {
     loaded.clear();
     let specs = load_bg_plugin_specs(root);
-    HAS_BG_PLUGINS.store(!specs.is_empty(), Ordering::SeqCst);
+    HAS_BG_PLUGINS.store(if specs.is_empty() { 1 } else { 2 }, Ordering::SeqCst);
     for spec in specs {
         if let Ok(p) = build_loaded_plugin(
             spec,
@@ -511,14 +741,15 @@ fn reload_loaded_plugins(
     }
 }
 
-fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> mpsc::Sender<BgWorkerCmd> {
-    let mut guard = worker_tx_lock().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(tx) = guard.as_ref() {
-        return tx.clone();
+fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> SharedWorkerQueue {
+    let mut guard = worker_queue_lock().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(q) = guard.as_ref() {
+        return q.clone();
     }
 
-    let (tx, rx) = mpsc::channel::<BgWorkerCmd>();
-    *guard = Some(tx.clone());
+    let queue: SharedWorkerQueue = Arc::new((Mutex::new(BgWorkerQueue::default()), Condvar::new()));
+    *guard = Some(queue.clone());
+    let worker_queue = queue.clone();
 
     std::thread::Builder::new()
         .name("maxplus-plugin-bg".to_string())
@@ -527,52 +758,83 @@ fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> mpsc::Sender<B
             let dispatch_state = Arc::new(Mutex::new(ActiveDispatchState::default()));
             let deadline = Arc::new(Mutex::new(None::<Instant>));
 
-            while let Ok(cmd) = rx.recv() {
-                match cmd {
-                    BgWorkerCmd::Reload { root } => {
+            loop {
+                enum NextWork {
+                    Reload(PathBuf, Vec<mpsc::Sender<()>>),
+                    Dispatch(BgDispatchMsg),
+                }
+
+                let work = {
+                    let (lock, cv) = &*worker_queue;
+                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some((root, acks)) = q.pending_reload.take() {
+                            break NextWork::Reload(root, acks);
+                        }
+                        if let Some(msg) = q.messages.pop_front() {
+                            break NextWork::Dispatch(msg);
+                        }
+                        q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+
+                match work {
+                    NextWork::Reload(root, acks) => {
                         if let Ok(mut st) = dispatch_state.lock() {
-                            st.root = Some(root.clone());
+                            *st = ActiveDispatchState {
+                                root: Some(root.clone()),
+                                local_id: 0,
+                                enc_key: None,
+                                client: None,
+                            };
                         }
                         reload_loaded_plugins(&root, &mut loaded, &tokio_handle, &dispatch_state, &deadline);
+                        for tx in acks {
+                            let _ = tx.send(());
+                        }
                     }
-                    BgWorkerCmd::DispatchMessage {
-                        root,
-                        local_id,
-                        self_uid,
-                        is_active,
-                        enc_key,
-                        client,
-                        chat_id,
-                        message,
-                    } => {
+                    NextWork::Dispatch(msg) => {
                         if loaded.is_empty() {
-                            reload_loaded_plugins(&root, &mut loaded, &tokio_handle, &dispatch_state, &deadline);
+                            if let Ok(mut st) = dispatch_state.lock() {
+                                *st = ActiveDispatchState {
+                                    root: Some(msg.root.clone()),
+                                    local_id: 0,
+                                    enc_key: None,
+                                    client: None,
+                                };
+                            }
+                            reload_loaded_plugins(
+                                &msg.root,
+                                &mut loaded,
+                                &tokio_handle,
+                                &dispatch_state,
+                                &deadline,
+                            );
                         }
                         if loaded.is_empty() {
                             continue;
                         }
 
-                        if let Ok(mut st) = dispatch_state.lock() {
-                            st.root = Some(root.clone());
-                            st.local_id = local_id;
-                            st.enc_key = enc_key;
-                            st.client = Some(client);
-                        }
-
                         let evt_json = json!({
-                            "chatId": chat_id,
-                            "localId": local_id,
-                            "selfUid": self_uid,
-                            "isActive": is_active,
-                            "message": message,
+                            "chatId": msg.chat_id,
+                            "localId": msg.local_id,
+                            "selfUid": msg.self_uid,
+                            "isActive": msg.is_active,
+                            "message": msg.message,
                         })
                         .to_string();
 
-                        for plugin in &loaded {
+                        for plugin in &mut loaded {
+                            if let Ok(mut st) = dispatch_state.lock() {
+                                st.root = Some(msg.root.clone());
+                                st.local_id = msg.local_id;
+                                st.enc_key = msg.enc_key;
+                                st.client = Some(msg.client.clone());
+                            }
                             if let Ok(mut g) = deadline.lock() {
                                 *g = Some(Instant::now() + Duration::from_millis(MAX_EXECUTION_MS));
                             }
-                            let _ = plugin.context.with(|ctx| -> Result<(), String> {
+                            let dispatch_res = plugin.context.with(|ctx| -> Result<(), String> {
                                 let bg_val: rquickjs::Object = ctx
                                     .globals()
                                     .get("bg")
@@ -589,6 +851,24 @@ fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> mpsc::Sender<B
                             if let Ok(mut g) = deadline.lock() {
                                 *g = None;
                             }
+                            if let Ok(mut st) = dispatch_state.lock() {
+                                st.local_id = 0;
+                                st.enc_key = None;
+                                st.client = None;
+                            }
+                            if dispatch_res.is_err() || plugin.runtime.is_job_pending() {
+                                if let Ok(rebuilt) = build_loaded_plugin(
+                                    plugin.spec.clone(),
+                                    tokio_handle.clone(),
+                                    dispatch_state.clone(),
+                                    deadline.clone(),
+                                ) {
+                                    *plugin = rebuilt;
+                                }
+                            }
+                        }
+                        if let Ok(mut st) = dispatch_state.lock() {
+                            *st = ActiveDispatchState::default();
                         }
                     }
                 }
@@ -596,22 +876,33 @@ fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> mpsc::Sender<B
         })
         .ok();
 
-    tx
+    queue
 }
 
-fn send_worker_cmd(cmd: BgWorkerCmd) {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        let _ = ensure_worker_started(handle).send(cmd);
+pub fn reload_plugins(root: PathBuf, handle: tokio::runtime::Handle) -> Result<(), String> {
+    let has_plugins = refresh_has_bg_plugins(&root);
+    let has_worker = worker_queue_lock().lock().ok().and_then(|g| g.clone()).is_some();
+    if !has_plugins && !has_worker {
+        return Ok(());
     }
-}
-
-pub fn reload_plugins(root: PathBuf) {
-    if !has_enabled_background_plugins(&root)
-        && worker_tx_lock().lock().ok().and_then(|g| g.clone()).is_none()
+    let queue = ensure_worker_started(handle);
+    let (ack_tx, ack_rx) = mpsc::channel::<()>();
     {
-        return;
+        let (lock, cv) = &*queue;
+        let mut q = lock.lock().map_err(|_| "Background plugin queue poisoned".to_string())?;
+        let acks = match q.pending_reload.take() {
+            Some((_, mut prev_acks)) => {
+                prev_acks.push(ack_tx);
+                prev_acks
+            }
+            None => vec![ack_tx],
+        };
+        q.pending_reload = Some((root, acks));
+        cv.notify_one();
     }
-    send_worker_cmd(BgWorkerCmd::Reload { root });
+    ack_rx
+        .recv_timeout(RELOAD_CONFIRM_TIMEOUT)
+        .map_err(|e| format!("Timed out waiting for background plugin reload: {e}"))
 }
 
 pub fn dispatch_incoming_message(
@@ -627,14 +918,25 @@ pub fn dispatch_incoming_message(
     if !has_enabled_background_plugins(&root) {
         return;
     }
-    send_worker_cmd(BgWorkerCmd::DispatchMessage {
-        root,
-        local_id,
-        self_uid,
-        is_active,
-        enc_key,
-        client,
-        chat_id,
-        message,
-    });
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let queue = ensure_worker_started(handle);
+    let (lock, cv) = &*queue;
+    if let Ok(mut q) = lock.lock() {
+        if q.messages.len() >= MAX_PENDING_BG_MESSAGES {
+            q.messages.pop_front();
+        }
+        q.messages.push_back(BgDispatchMsg {
+            root,
+            local_id,
+            self_uid,
+            is_active,
+            enc_key,
+            client,
+            chat_id,
+            message,
+        });
+        cv.notify_one();
+    }
 }

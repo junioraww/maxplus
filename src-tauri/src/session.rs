@@ -309,14 +309,23 @@ impl SessionManager {
         }
     }
 
-    pub fn active_client(&self) -> MaxClient {
+    pub fn active_client_and_local_id(&self) -> (MaxClient, Option<u64>) {
         if let Ok(lid_guard) = self.active_local_id.try_read() {
             if let Some(lid) = *lid_guard {
                 if let Some(c) = self.client_for(lid) {
-                    return c;
+                    return (c, Some(lid));
                 }
+                return (self.pre_auth_client_or_new(), Some(lid));
             }
         }
+        (self.pre_auth_client_or_new(), None)
+    }
+
+    pub fn active_client(&self) -> MaxClient {
+        self.active_client_and_local_id().0
+    }
+
+    fn pre_auth_client_or_new(&self) -> MaxClient {
         if let Ok(guard) = self.pre_auth_client.read() {
             if let Some(ref c) = *guard {
                 return c.clone();
@@ -647,17 +656,25 @@ impl SessionManager {
             }
 
             if opcode == 128 {
-                #[cfg(target_os = "android")]
-                let in_bg = !is_active || !self.is_ui_attached() || !crate::daemon::is_app_foreground();
-                #[cfg(not(target_os = "android"))]
-                let in_bg = !is_active || !self.is_ui_attached();
+                let in_bg =
+                    !is_active || !self.is_ui_attached() || !crate::daemon::is_app_foreground();
 
                 if in_bg {
                     if let (Some(ref root), Some(msg)) = (&root_opt, filtered_payload.get("message")) {
                         let chat_id = as_i64(filtered_payload.get("chatId")).unwrap_or(0);
-                        let sender_id = as_i64(msg.get("sender")).unwrap_or(0);
+                        let sender_id = as_i64(msg.get("sender"))
+                            .or_else(|| as_i64(msg.get("from")))
+                            .unwrap_or(0);
                         let self_uid = server_uid.unwrap_or(0) as i64;
-                        if chat_id != 0 && self_uid != 0 && sender_id != self_uid {
+                        let status = msg.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                        let is_change = matches!(status, "EDITED" | "REMOVED")
+                            || msg.get("edited").and_then(|v| v.as_bool()) == Some(true);
+                        if chat_id != 0
+                            && self_uid != 0
+                            && sender_id != 0
+                            && sender_id != self_uid
+                            && !is_change
+                        {
                             crate::plugin_bg::dispatch_incoming_message(
                                 root.clone(),
                                 local_id,

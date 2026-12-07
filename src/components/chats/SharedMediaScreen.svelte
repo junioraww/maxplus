@@ -26,7 +26,7 @@
 >
   <div class="shared-media-screen-body">
     {#if chat}
-      <GroupSharedMedia {chat} />
+      <GroupSharedMedia {chat} onCloseParent={handleClose} />
     {/if}
   </div>
 </PortalScreenWrapper>

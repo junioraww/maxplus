@@ -1298,7 +1298,7 @@
     {#if subview === "media"}
     <div class="profile-subview-content" in:fly={{ x: 30, duration: 200 }} out:fly={{ x: 30, duration: 150 }}>
       {#if chat}
-        <GroupSharedMedia {chat} />
+        <GroupSharedMedia {chat} onCloseParent={() => close?.()} />
       {/if}
     </div>
 

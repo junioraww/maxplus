@@ -330,6 +330,7 @@ pub async fn set_presence(state: State<'_, AppState>, online: bool) -> Result<()
         let _ = crate::bg_ipc::ipc_call("set_presence", json!({ "online": online })).await;
         return Ok(());
     }
+    let _presence_guard = crate::daemon::presence_update_lock().lock().await;
     let client = state.client();
     client.set_presence(online).await;
     if client.is_connected().await && client.is_synced().await {
@@ -426,12 +427,16 @@ pub async fn resolve_opcode_hook(
 pub async fn reload_background_plugins(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "android")]
     if crate::bg_ipc::is_ipc_client_active() {
-        let _ = crate::bg_ipc::ipc_call("reload_background_plugins", json!({})).await;
+        crate::bg_ipc::ipc_call("reload_background_plugins", json!({}))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
     }
-    if let Ok(dir) = app.path().app_data_dir() {
-        crate::plugin_bg::reload_plugins(dir);
-    }
-    Ok(())
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || crate::plugin_bg::reload_plugins(dir, handle))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

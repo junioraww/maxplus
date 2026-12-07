@@ -471,7 +471,7 @@
             Пропускать HTTP-трафик мини-приложений через активный прокси
           </span>
         </div>
-        <Switch checked={proxyWebapps} ariaLabel="Прокси для мини-приложений" />
+        <Switch bind:checked={proxyWebapps} ariaLabel="Прокси для мини-приложений" />
       </div>
 
       <div class="toggle-row" style="margin-top: 12px;" on:click={() => (proxyCalls = !proxyCalls)}>
@@ -481,7 +481,7 @@
             Проксировать сигналинг (WS2) и медиа-трафик звонков (TURN TCP)
           </span>
         </div>
-        <Switch checked={proxyCalls} ariaLabel="Прокси для звонков" />
+        <Switch bind:checked={proxyCalls} ariaLabel="Прокси для звонков" />
       </div>
     </div>
 
