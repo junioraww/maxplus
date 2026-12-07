@@ -1,5 +1,6 @@
 use crate::webrtc_engine::media::CameraCapturer;
 use crate::webrtc_engine::renderer::{AudioSender, FrameSender};
+use crate::webrtc_engine::turn_relay::{RelayIceServer, TurnRelayGroup};
 use libwebrtc::{
     audio_frame::AudioFrame,
     audio_source::{native::NativeAudioSource, AudioSourceOptions},
@@ -92,6 +93,7 @@ pub struct NativeWebRtcSession {
     sender_cryptors: Mutex<HashMap<String, FrameCryptor>>,
     receiver_cryptors: Mutex<HashMap<String, FrameCryptor>>,
     encryption_enabled: AtomicBool,
+    turn_relay: Mutex<Option<TurnRelayGroup>>,
 }
 
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
@@ -105,6 +107,27 @@ fn get_sessions() -> &'static Arc<Mutex<HashMap<u32, Arc<NativeWebRtcSession>>>>
 
 fn get_create_lock() -> &'static Arc<Mutex<()>> {
     CREATE_LOCK.get_or_init(|| Arc::new(Mutex::new(())))
+}
+
+fn configure_ice_privacy(
+    config: &mut RtcConfiguration,
+    mut servers: Vec<IceServer>,
+    proxy_cfg: Option<&rumax::ProxyConfig>,
+) {
+    let proxy_active = proxy_cfg
+        .is_some_and(|c| c.protocol != rumax::ProxyProtocol::Direct && !c.bypasses_all());
+    if proxy_active {
+        servers.retain_mut(|server| {
+            server
+                .urls
+                .retain(|u| u.starts_with("turn:") || u.starts_with("turns:"));
+            !server.urls.is_empty()
+        });
+        config.ice_transport_type = IceTransportsType::Relay;
+    } else {
+        config.ice_transport_type = IceTransportsType::All;
+    }
+    config.ice_servers = servers;
 }
 
 impl NativeWebRtcSession {
@@ -135,10 +158,31 @@ impl NativeWebRtcSession {
         }
 
         let mut config = RtcConfiguration::default();
-        config.ice_servers = servers;
         config.continual_gathering_policy = ContinualGatheringPolicy::GatherContinually;
-        config.ice_transport_type = IceTransportsType::All;
         config.enable_sctp_snap = false;
+        let (_, proxy_cfg) = crate::proxy_manager::active_calls_proxy_state();
+        let turn_relay = if let Some(ref cfg) = proxy_cfg {
+            if cfg.protocol != rumax::ProxyProtocol::Direct && !cfg.bypasses_all() {
+                let mut relay_servers: Vec<RelayIceServer> = servers
+                    .iter()
+                    .map(|s| RelayIceServer {
+                        urls: s.urls.clone(),
+                        username: None,
+                        credential: None,
+                    })
+                    .collect();
+                let relay = TurnRelayGroup::start(&mut relay_servers, cfg).await;
+                for (dst, src) in servers.iter_mut().zip(relay_servers.into_iter()) {
+                    dst.urls = src.urls;
+                }
+                Some(relay)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        configure_ice_privacy(&mut config, servers, proxy_cfg.as_ref());
 
         let pc = match factory.create_peer_connection(config) {
             Ok(pc) => pc,
@@ -345,6 +389,7 @@ impl NativeWebRtcSession {
             sender_cryptors: Mutex::new(HashMap::new()),
             receiver_cryptors: Mutex::new(HashMap::new()),
             encryption_enabled: AtomicBool::new(false),
+            turn_relay: Mutex::new(turn_relay),
         });
 
         get_sessions().lock().await.insert(session_id, Arc::clone(&session));
@@ -731,6 +776,9 @@ impl NativeWebRtcSession {
         self.remote_receivers.lock().await.clear();
         self.active_tracks.lock().await.clear();
         let _ = self.pc.close();
+        if let Some(mut relay) = self.turn_relay.lock().await.take() {
+            relay.shutdown();
+        }
     }
 }
 

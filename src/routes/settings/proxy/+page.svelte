@@ -32,6 +32,8 @@
   let bypassHosts = [...DEFAULT_BYPASS_HOSTS];
   let newBypassInput = "";
   let vpnBypassEnabled = false;
+  let proxyWebapps = true;
+  let proxyCalls = true;
 
   let testRunning = false;
   let testResult = null;
@@ -50,6 +52,8 @@
     password = cfg.password || "";
     bypassHosts = cfg.bypass_hosts?.length ? [...cfg.bypass_hosts] : [...DEFAULT_BYPASS_HOSTS];
     vpnBypassEnabled = Boolean(cfg.vpn_bypass_enabled);
+    proxyWebapps = cfg.proxy_webapps !== false;
+    proxyCalls = cfg.proxy_calls !== false;
     testResult = null;
   }
 
@@ -131,6 +135,8 @@
       password,
       bypass_hosts: bypassHosts,
       vpn_bypass_enabled: vpnBypassEnabled,
+      proxy_webapps: proxyWebapps,
+      proxy_calls: proxyCalls,
     });
     applyLoadedConfig($proxyConfig);
   }
@@ -451,6 +457,32 @@
           {/if}
         </div>
       {/if}
+    </div>
+
+    <div class="section-header">
+      <h2>Применение прокси</h2>
+    </div>
+
+    <div class="settings-card">
+      <div class="toggle-row" on:click={() => (proxyWebapps = !proxyWebapps)}>
+        <div class="toggle-info">
+          <span class="toggle-title">Прокси для мини-приложений (WebApp)</span>
+          <span class="toggle-desc">
+            Пропускать HTTP-трафик мини-приложений через активный прокси
+          </span>
+        </div>
+        <Switch checked={proxyWebapps} ariaLabel="Прокси для мини-приложений" />
+      </div>
+
+      <div class="toggle-row" style="margin-top: 12px;" on:click={() => (proxyCalls = !proxyCalls)}>
+        <div class="toggle-info">
+          <span class="toggle-title">Прокси для звонков</span>
+          <span class="toggle-desc">
+            Проксировать сигналинг (WS2) и медиа-трафик звонков (TURN TCP)
+          </span>
+        </div>
+        <Switch checked={proxyCalls} ariaLabel="Прокси для звонков" />
+      </div>
     </div>
 
     {#if isAndroid}

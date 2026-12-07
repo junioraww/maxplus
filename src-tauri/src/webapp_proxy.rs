@@ -685,9 +685,13 @@ fn handle_request(
         }
     }
 
-    let upstream_ua = client_ua.as_deref().unwrap_or(
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    );
+    const MOBILE_CHROME_UA: &str = "Mozilla/5.0 (Linux; Android 15; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    let active_ua = crate::proxy_manager::active_http_user_agent();
+    let is_mobile_account = active_ua.starts_with("OKMessages/");
+    let upstream_ua = match client_ua.as_deref() {
+        Some(ua) if !is_mobile_account || ua.contains("Android") => ua,
+        _ => MOBILE_CHROME_UA,
+    };
 
     let upstream_origin = if !origin_header.is_empty() {
         origin_header.clone()
@@ -1153,17 +1157,18 @@ fn build_webapp_blocking_client(proxy_cfg: Option<&rumax::ProxyConfig>) -> reqwe
         }
     });
 
-    let mut builder = reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(50)
         .pool_idle_timeout(Duration::from_secs(90))
         .redirect(redirect_policy);
-    if let Ok(cert) = reqwest::Certificate::from_pem(rumax::MINTSIFRY_ROOT_CA) {
-        builder = builder.add_root_certificate(cert);
-    }
-    builder = crate::proxy_manager::apply_blocking_proxy(builder, proxy_cfg);
-    builder.build().unwrap_or_default()
+    let effective_proxy = if crate::proxy_manager::is_webapp_proxy_enabled() {
+        proxy_cfg
+    } else {
+        None
+    };
+    crate::proxy_manager::build_blocking_http_client(effective_proxy, builder)
 }
 
 pub fn start_webapp_proxy() {

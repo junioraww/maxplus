@@ -375,16 +375,10 @@ fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Clien
         }
     }
 
-    let referer = if url.contains("maxplus.dev") {
-        "https://maxplus.dev/"
-    } else {
-        "https://max.ru/"
-    };
-
     let mut rb = client
         .get(&url)
-        .header("User-Agent", rumax::constants::Constants::USER_AGENT)
-        .header("Referer", referer);
+        .header("User-Agent", crate::proxy_manager::active_http_user_agent())
+        .header("Referer", "https://max.ru/");
 
     let mut is_range_offset = false;
     for h in request.headers() {
@@ -546,14 +540,10 @@ fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Clien
 }
 
 fn build_video_blocking_client(proxy_cfg: Option<&rumax::ProxyConfig>) -> reqwest::blocking::Client {
-    let mut builder = reqwest::blocking::Client::builder()
-        .user_agent(rumax::constants::Constants::USER_AGENT)
+    let builder = reqwest::blocking::Client::builder()
+        .user_agent(crate::proxy_manager::active_http_user_agent())
         .connect_timeout(Duration::from_secs(10));
-    if let Ok(cert) = reqwest::Certificate::from_pem(rumax::MINTSIFRY_ROOT_CA) {
-        builder = builder.add_root_certificate(cert);
-    }
-    builder = crate::proxy_manager::apply_blocking_proxy(builder, proxy_cfg);
-    builder.build().unwrap_or_default()
+    crate::proxy_manager::build_blocking_http_client(proxy_cfg, builder)
 }
 
 pub fn start_video_proxy() {

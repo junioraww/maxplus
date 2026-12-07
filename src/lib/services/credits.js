@@ -65,20 +65,6 @@ export function getRandomCreditString() {
 
 async function fetchRemoteCredits() {
   try {
-    if (typeof window !== "undefined" && (window.__TAURI_INTERNALS__ || window.__TAURI__)) {
-      const rawText = await invoke("fetch_url_text", { url: "https://maxplus.dev/api/credits" });
-      if (rawText) {
-        const parsed = JSON.parse(rawText);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          cachedCredits = parsed;
-          await invoke("common_store_save", { store: "credits_cache", data: parsed }).catch(() => {});
-          return parsed;
-        }
-      }
-    }
-  } catch {}
-
-  try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4000);
     const res = await fetch("https://maxplus.dev/api/credits", {

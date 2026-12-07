@@ -1,4 +1,5 @@
 import { invoke } from '$lib/utils/invoke';
+import { Channel } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { get } from 'svelte/store';
 import { activeCall, patchCallState, resetCallState, CALL_PHASE, CALL_MODE, callUseStubs } from '$lib/stores/calls';
@@ -68,7 +69,7 @@ function base64ToBytes(b64) {
 const WS2_VERSION = '5';
 const WS2_CAPABILITIES = '3c02f';
 const INTERNAL_PARAMS_PLATFORM = 'ANDROID';
-const INTERNAL_PARAMS_SDK = '0.2.1.3';
+const INTERNAL_PARAMS_SDK = '0.4.4';
 const CLIENT_APP_KEY = 'CGPGAGLGDIHBABABA';
 const DEFAULT_OS_VERSION = '34';
 const DEFAULT_DEVICE = 'Android/Unknown';
@@ -272,6 +273,101 @@ function getRTCIceCandidate() {
   };
 }
 
+class TauriCallWebSocket {
+  readyState = WebSocket.CONNECTING;
+  onopen = null;
+  onmessage = null;
+  onclose = null;
+  onerror = null;
+  #id = null;
+  #channel = null;
+  #pendingMessages = [];
+  #closedEarly = false;
+  #closed = false;
+
+  constructor(url) {
+    this.#open(url);
+  }
+
+  async #open(url) {
+    try {
+      const channel = new Channel();
+      channel.onmessage = (payload) => {
+        if (this.#closed) return;
+        if (payload?.event === 'message') {
+          const msg = { data: payload.data ?? '' };
+          if (this.readyState === WebSocket.OPEN) {
+            this.onmessage?.(msg);
+          } else {
+            this.#pendingMessages.push(msg);
+          }
+        } else if (payload?.event === 'close') {
+          if (this.readyState === WebSocket.OPEN) {
+            this.#cleanup(1000, '');
+          } else {
+            this.#closedEarly = true;
+          }
+        }
+      };
+      this.#channel = channel;
+
+      const id = await invoke('call_ws_connect', { url, onEvent: channel });
+      if (this.#closed) {
+        await invoke('call_ws_close', { id }).catch(() => {});
+        return;
+      }
+      this.#id = id;
+      this.readyState = WebSocket.OPEN;
+      this.onopen?.();
+      while (this.#pendingMessages.length > 0 && !this.#closed) {
+        const msg = this.#pendingMessages.shift();
+        this.onmessage?.(msg);
+      }
+      if (this.#closedEarly && !this.#closed) {
+        this.#cleanup(1000, '');
+      }
+    } catch (err) {
+      this.#cleanup(1006, String(err || 'ws2 connect failed'));
+      this.onerror?.(err);
+    }
+  }
+
+  send(text) {
+    if (this.readyState !== WebSocket.OPEN || this.#id == null) return;
+    invoke('call_ws_send', { id: this.#id, text: String(text) }).catch((err) => {
+      log('[call:ws2:send-error]', err);
+      this.onerror?.(err);
+    });
+  }
+
+  close() {
+    const id = this.#id;
+    this.#cleanup(1000, '');
+    if (id != null) {
+      invoke('call_ws_close', { id }).catch(() => {});
+    }
+  }
+
+  #cleanup(code, reason) {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.readyState = WebSocket.CLOSED;
+    this.#pendingMessages = [];
+    if (this.#channel) {
+      this.#channel.onmessage = () => {};
+      this.#channel = null;
+    }
+    this.onclose?.({ code, reason });
+  }
+}
+
+function openCallSocket(url) {
+  if (typeof window !== 'undefined' && (window.__TAURI_INTERNALS__ || window.__TAURI__)) {
+    return new TauriCallWebSocket(url);
+  }
+  return new WebSocket(url);
+}
+
 class VoiceChannel {
   #socket = null;
   #pendingRequests = new Map();
@@ -286,7 +382,7 @@ class VoiceChannel {
   connect(url, onClose) {
     this.#onClose = onClose;
     log('[call:ws2:connect]', url);
-    this.#socket = new WebSocket(url);
+    this.#socket = openCallSocket(url);
 
     this.#socket.onmessage = (e) => {
       const dataStr = typeof e.data === 'string' ? e.data.trim() : '';
@@ -476,6 +572,7 @@ function waitForFirstFrame(stream, timeoutMs = 700) {
 class MaxCallSession {
   #voiceChannel = null;
   #pc = null;
+  #turnRelayId = null;
   #sfuCommandChannel = null;
   #sfuNotificationChannel = null;
   #slotParticipants = new Map();
@@ -1044,7 +1141,6 @@ class MaxCallSession {
         try {
           dc.send(JSON.stringify({
             type: 'peer_caps',
-            platform: isLinuxClient ? 'linux' : 'standard',
             supportsSframe: !isLinuxClient,
             supportsLinuxFrameCryptor: isLinuxClient,
             supportsPqCallKem: true,
@@ -1073,8 +1169,8 @@ class MaxCallSession {
           const raw = typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data);
           const data = JSON.parse(raw);
           if (data?.type === 'peer_caps') {
-            const peerIsLinux = data.platform === 'linux';
-            const bothLinux = isLinuxClient && peerIsLinux && Boolean(data.supportsLinuxFrameCryptor);
+            const peerIsLinux = Boolean(data.supportsLinuxFrameCryptor);
+            const bothLinux = isLinuxClient && peerIsLinux;
             if (bothLinux) {
               this.#encryption.setBypassEncrypt(false);
               this.#encryption.setBypassDecrypt(false);
@@ -1415,6 +1511,11 @@ class MaxCallSession {
       try { await this.#pc.close(); } catch {}
       this.#pc = null;
     }
+    if (this.#turnRelayId != null) {
+      const relayId = this.#turnRelayId;
+      this.#turnRelayId = null;
+      invoke('turn_relay_stop', { id: relayId }).catch(() => {});
+    }
     this.#remoteDescSet = false;
     this.#screenSender = null;
     this.#pendingCandidates = [];
@@ -1606,6 +1707,42 @@ class MaxCallSession {
     }
   }
 
+  async #prepareIceConfig(rawIceServers) {
+    const PeerConnection = getRTCPeerConnection();
+    let iceServers = rawIceServers;
+    let relayOnly = false;
+    if (
+      PeerConnection !== NativeRustPeerConnection &&
+      typeof window !== 'undefined' &&
+      (window.__TAURI_INTERNALS__ || window.__TAURI__) &&
+      Array.isArray(iceServers) &&
+      iceServers.length > 0
+    ) {
+      try {
+        if (this.#turnRelayId != null) {
+          const oldId = this.#turnRelayId;
+          this.#turnRelayId = null;
+          invoke('turn_relay_stop', { id: oldId }).catch(() => {});
+        }
+        const normalized = iceServers.map((s) => ({
+          urls: Array.isArray(s.urls) ? s.urls : (s.urls ? [String(s.urls)] : []),
+          username: s.username ?? null,
+          credential: s.credential ?? null,
+        }));
+        const res = await invoke('turn_relay_start', { iceServers: normalized });
+        if (res?.relayOnly) {
+          iceServers = res.iceServers || [];
+          relayOnly = true;
+          this.#turnRelayId = res.id ?? null;
+          log('[call:pc:turn-relay] started local TURN relay id=', this.#turnRelayId, 'servers=', iceServers);
+        }
+      } catch (e) {
+        log('[call:pc:turn-relay] failed to start:', e);
+      }
+    }
+    return { iceServers, relayOnly };
+  }
+
   async #buildPeerConnection() {
     if (this.#pc) return this.#pc;
     const PeerConnection = getRTCPeerConnection();
@@ -1617,11 +1754,14 @@ class MaxCallSession {
       throw err;
     }
 
-    log(`[call:pc:create] instantiating RTCPeerConnection (${PeerConnection.name || 'Anonymous'}), iceServers:`, this.#iceServers);
+    const { iceServers, relayOnly } = await this.#prepareIceConfig(this.#iceServers);
+
+    log(`[call:pc:create] instantiating RTCPeerConnection (${PeerConnection.name || 'Anonymous'}), iceServers:`, iceServers);
     const isVideo = get(activeCall).callType === 'video' || Boolean(this.#cameraStream);
     const useStubs = Boolean(get(activeCall).useStubs);
     const pcConfig = {
-      iceServers: this.#iceServers,
+      iceServers,
+      ...(relayOnly ? { iceTransportPolicy: 'relay' } : {}),
       sdpSemantics: 'unified-plan',
       bundlePolicy: 'balanced',
       rtcpMuxPolicy: 'require',
@@ -1803,7 +1943,7 @@ class MaxCallSession {
         const notifDc = pc.createDataChannel('producerNotification', { ordered: true });
         this.#setupDataChannel(notifDc);
       } catch {}
-    } else if (this.#role === 'originator') {
+    } else if (this.#role === 'originator' && this.#encryption.mode === CALL_MODE.SECURE) {
       try {
         const ctrlDc = pc.createDataChannel('callControl', { ordered: true });
         this.#setupDataChannel(ctrlDc);
@@ -1875,8 +2015,10 @@ class MaxCallSession {
         this.#iceServers = ice;
         if (this.#pc && typeof this.#pc.setConfiguration === 'function') {
           try {
+            const { iceServers, relayOnly } = await this.#prepareIceConfig(this.#iceServers);
             this.#pc.setConfiguration({
-              iceServers: this.#iceServers,
+              iceServers,
+              ...(relayOnly ? { iceTransportPolicy: 'relay' } : {}),
               sdpSemantics: 'unified-plan',
               bundlePolicy: 'balanced',
               rtcpMuxPolicy: 'require',
@@ -3039,6 +3181,11 @@ class MaxCallSession {
       try { await this.#pc.close(); } catch {}
       this.#pc = null;
     }
+    if (this.#turnRelayId != null) {
+      const relayId = this.#turnRelayId;
+      this.#turnRelayId = null;
+      invoke('turn_relay_stop', { id: relayId }).catch(() => {});
+    }
     this.#isSfuPc = false;
     this.#voiceChannel = null;
     this.#sfuCommandChannel = null;
@@ -3167,8 +3314,8 @@ async function _buildInternalParams(deviceId = '') {
     deviceId: resolvedDeviceId,
     protocolVersion: 5,
     onlyAdminCanRecord: false,
-    isWaitForAdminEnabled: false,
-    hexCapability: WS2_CAPABILITIES,
+    waitForAdmin: false,
+    capabilities: WS2_CAPABILITIES,
   });
 }
 

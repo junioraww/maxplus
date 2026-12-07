@@ -48,9 +48,9 @@
     }
     const promise = (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        const text = await invoke("fetch_url_text", { url: targetUrl });
-        const parsed = JSON.parse(text);
+        const res = await fetch(targetUrl);
+        if (!res.ok) return null;
+        const parsed = await res.json();
         if (lottieDataCache.size >= MAX_LOTTIE_CACHE) {
           const firstKey = lottieDataCache.keys().next().value;
           lottieDataCache.delete(firstKey);
