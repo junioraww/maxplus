@@ -144,14 +144,37 @@
     };
   }
 
-  function computeLayout(items) {
+  let probedDimensions = {};
+
+  function recordProbedDimensions(attach, natW, natH) {
+    const w = Number(natW) || 0;
+    const h = Number(natH) || 0;
+    if (!attach || w <= 0 || h <= 0) return;
+    const uid = getAttachUid(attach);
+    const curW = Number(attach.width) || 0;
+    const curH = Number(attach.height) || 0;
+    const needsUpdate =
+      curW <= 0 ||
+      curH <= 0 ||
+      Math.abs((curW / curH) - (w / h)) > 0.15;
+    if (!needsUpdate) return;
+    const prev = probedDimensions[uid];
+    if (prev && prev.width === w && prev.height === h) return;
+    probedDimensions = {
+      ...probedDimensions,
+      [uid]: { width: w, height: h },
+    };
+  }
+
+  function computeLayout(items, probed = {}) {
     const n = items.length;
     if (n === 0) return { gridTemplateColumns: '', gridTemplateRows: '', items: [] };
 
     if (n === 1) {
       const item = items[0];
-      const w = Number(item.width) || 320;
-      const h = Number(item.height) || 240;
+      const probedItem = probed?.[getAttachUid(item)];
+      const w = probedItem?.width || Number(item.width) || 320;
+      const h = probedItem?.height || Number(item.height) || 240;
       const maxWidth = 320;
       const maxHeight = 450;
       const aspect = w / h;
@@ -166,9 +189,9 @@
       computedHeight = Math.round(computedHeight);
 
       return {
-        gridTemplateColumns: `${computedWidth}px`,
-        gridTemplateRows: `${computedHeight}px`,
-        items: [{ style: `width: ${computedWidth}px; max-width: 100%; height: ${computedHeight}px;` }]
+        gridTemplateColumns: `minmax(0, ${computedWidth}px)`,
+        gridTemplateRows: 'auto',
+        items: [{ style: `width: ${computedWidth}px; max-width: 100%; aspect-ratio: ${computedWidth} / ${computedHeight}; height: auto;` }]
       };
     }
 
@@ -224,7 +247,7 @@
     };
   }
 
-  $: layout = computeLayout(mediaItems);
+  $: layout = computeLayout(mediaItems, probedDimensions);
 
   async function openFile(attach) {
     if (attach.filePath) {
@@ -570,6 +593,7 @@
             decoding="async"
             width={attach.width}
             height={attach.height}
+            on:load={(e) => recordProbedDimensions(attach, e.currentTarget?.naturalWidth, e.currentTarget?.naturalHeight)}
           />
         {/if}
       {:else if attach._type === "VIDEO"}
@@ -600,6 +624,7 @@
                 muted
                 playsinline
                 class="video-preview-element"
+                on:loadedmetadata={(e) => recordProbedDimensions(attach, e.currentTarget?.videoWidth, e.currentTarget?.videoHeight)}
               ></video>
             {:else}
               <img
@@ -610,6 +635,7 @@
                 decoding="async"
                 width={attach.width}
                 height={attach.height}
+                on:load={(e) => recordProbedDimensions(attach, e.currentTarget?.naturalWidth, e.currentTarget?.naturalHeight)}
               />
             {/if}
             <div class="play-icon">
