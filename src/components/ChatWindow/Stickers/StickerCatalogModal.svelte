@@ -9,6 +9,7 @@
     unfavoriteSet,
   } from "$lib/stores/stickers";
   import { showAlert } from "$lib/utils/alert";
+  import { cachedImg } from "$lib/utils/images";
 
   const dispatch = createEventDispatcher();
 
@@ -94,7 +95,7 @@
                 on:click={() => handleSelectPack(pack)}
               >
                 {#if pack.iconUrl}
-                  <img src={pack.iconUrl} alt="" class="pack-avatar" />
+                  <img use:cachedImg={pack.iconUrl} alt="" class="pack-avatar" />
                 {:else}
                   <div class="pack-placeholder">{pack.name.slice(0, 1)}</div>
                 {/if}

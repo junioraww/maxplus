@@ -182,7 +182,7 @@
         </button>
       {/if}
 
-      {#if mediaType === "photo"}
+      {#if mediaType === "photo" || mediaType === "video"}
         <label
           class="header-icon-btn file-input-label"
           title="Музыка"

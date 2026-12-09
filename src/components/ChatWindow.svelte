@@ -1989,15 +1989,34 @@
   }
 
   function openMedia(attach, originEl = null) {
+    if (!attach) return;
     allMedia = computeAllMedia();
     const fid = attach.fileId || attach.encryptedAttach?.fileId;
     const targetUid = String(attach.videoId || attach.photoId || fid || attach.url || attach.baseUrl || attach.localPath || "");
-    const index = allMedia.findIndex((m) =>
+    let index = allMedia.findIndex((m) =>
       (targetUid && m.uid === targetUid) ||
       (attach.baseUrl && m.baseUrl === attach.baseUrl) ||
       (attach.localPath && m.localPath === attach.localPath) ||
+      (attach.videoId && m.videoId === attach.videoId) ||
       (fid && (m.fileId === fid || m.encryptedAttach?.fileId === fid))
     );
+
+    if (index === -1) {
+      const resolvedType = attach._type || attach.type || (attach.videoId ? "VIDEO" : "PHOTO");
+      allMedia = [
+        ...allMedia,
+        {
+          ...attach,
+          _type: resolvedType,
+          type: resolvedType,
+          uid: targetUid || `media_${Date.now()}`,
+          chatId: attach.chatId || chat?.id,
+          token: attach.videoToken || attach.token,
+          videoToken: attach.videoToken || attach.token,
+        },
+      ];
+      index = allMedia.length - 1;
+    }
 
     if (index !== -1) {
       if (attach.baseUrl) allMedia[index].baseUrl = attach.baseUrl;

@@ -20,6 +20,7 @@
   import StickerCatalogScreen from "./StickerCatalogScreen.svelte";
   import { openScreen, openSheet } from "$lib/services/layerManager";
   import { getMountStore } from "$lib/plugins/mount-registry";
+  import { cachedImg } from "$lib/utils/images";
 
   const dispatch = createEventDispatcher();
 
@@ -545,7 +546,7 @@
                 title={sec.name}
               >
                 {#if sec.iconUrl}
-                  <img src={sec.iconUrl} alt="" class="tab-pack-img" />
+                  <img use:cachedImg={sec.iconUrl} alt="" class="tab-pack-img" />
                 {:else}
                   <div class="tab-placeholder">{sec.name.slice(0, 1)}</div>
                 {/if}

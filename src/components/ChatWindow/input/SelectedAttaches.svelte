@@ -18,9 +18,12 @@
   function handleEditAttach(attach, index) {
     openStoryComposer({
       attach,
-      onSave: ({ path, isVideo }) => {
+      onSave: ({ path, isVideo, editMeta = null, previewThumbUrl = null }) => {
         attach.path = path;
         attach.localPath = path;
+        if (previewThumbUrl) attach.thumb_path = previewThumbUrl;
+        if (editMeta) attach.editMeta = editMeta;
+        else delete attach.editMeta;
         if (isVideo) {
           attach.type = "VIDEO";
           attach._type = "VIDEO";
@@ -47,7 +50,7 @@
     {#each attaches as attach, i}
       {@const attachType = attach.type || attach._type}
       <div class="attach-card">
-        {#if (attachType === "PHOTO" || attachType === "VIDEO") && !attach.uploading && !attach.uploaded}
+        {#if (attachType === "PHOTO" || attachType === "VIDEO") && !attach.processing && !attach.uploading && !attach.uploaded}
           <button
             type="button"
             class="edit-btn"
@@ -64,7 +67,7 @@
 
         <button
           class="remove"
-          class:hidden={attach.uploading || attach.uploaded}
+          class:hidden={attach.processing || attach.uploading || attach.uploaded}
           on:click={() => removeAttach(i)}
           aria-label="Remove attachment"
         >
@@ -156,13 +159,16 @@
           </div>
         {/if}
 
-        {#if attach.uploading || attach.uploaded}
+        {#if attach.processing || attach.uploading || attach.uploaded}
           <div
             class="upload-overlay"
             style="height: {Math.max(0, Math.min(100, attach.progress ?? 0))}%;"
           ></div>
           <div class="upload-loader-wrap">
             <div class="upload-loader"></div>
+            {#if attach.processing && attach.progress != null}
+              <span class="upload-progress-pct">{Math.round(attach.progress)}%</span>
+            {/if}
           </div>
         {/if}
       </div>
@@ -265,10 +271,19 @@
     position: absolute;
     inset: 0;
     display: flex;
+    flex-direction: column;
+    gap: 2px;
     align-items: center;
     justify-content: center;
     pointer-events: none;
     z-index: var(--z-chat, 3);
+  }
+
+  .upload-progress-pct {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--accent-contrast, #ffffff);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
   }
 
   .upload-loader {

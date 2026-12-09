@@ -11,6 +11,7 @@
     resolveSetByLink,
   } from "$lib/stores/stickers";
   import { showAlert } from "$lib/utils/alert";
+  import { cachedImg } from "$lib/utils/images";
   import StickerMedia from "./StickerMedia.svelte";
 
   export let setId = null;
@@ -110,7 +111,7 @@
     <div class="pack-sheet-header">
       <div class="info-group">
         {#if pack?.iconUrl}
-          <img src={pack.iconUrl} alt="" class="pack-icon" />
+          <img use:cachedImg={pack.iconUrl} alt="" class="pack-icon" />
         {/if}
         <div class="titles">
           <h3 class="pack-title">{pack?.name || (loading ? "Загрузка..." : "Стикерпак")}</h3>

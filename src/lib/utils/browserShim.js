@@ -311,6 +311,15 @@ export function initBrowserShim() {
         return {};
       case "get_recent_media":
         return [];
+      case "check_media_permission_state":
+      case "request_media_permission_state":
+        return "full";
+      case "open_media_settings":
+        return false;
+      case "consume_pending_share":
+        return null;
+      case "clear_shared_intake_cache":
+        return null;
       default:
         return null;
     }

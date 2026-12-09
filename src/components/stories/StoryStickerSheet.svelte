@@ -4,6 +4,7 @@
   export let close = () => {};
   export let onSelectSticker = null;
   export let onSelectEmoji = null;
+  export let initialTab = "emoji";
 
   let isExpanded = false;
   let isDragging = false;
@@ -56,16 +57,26 @@
     isDragging = false;
     currentDy = 0;
   }
+  let containerEl = null;
+
+  $: dragHeightBoostPx = !isExpanded && currentDy < 0 ? Math.min(260, -currentDy) : 0;
+  $: dragTranslateY = currentDy > 0
+    ? currentDy
+    : (isExpanded && currentDy < 0 ? Math.max(-40, currentDy * 0.25) : 0);
+  $: sheetDynamicStyle = currentDy !== 0
+    ? `height: calc(${isExpanded ? "92dvh" : "58dvh"} + ${dragHeightBoostPx}px); transform: translate3d(0, ${dragTranslateY}px, 0); transition: none;`
+    : "";
 </script>
 
 <div
+  bind:this={containerEl}
   class="story-sticker-sheet"
   class:is-expanded={isExpanded}
-  style={currentDy !== 0 ? `transform: translate3d(0, ${Math.max(-120, currentDy)}px, 0); transition: none;` : ""}
+  style={sheetDynamicStyle}
 >
   <div
     class="sheet-handle-area"
-    on:pointerdown={onHandlePointerDown}
+    on:pointerdown|stopPropagation={onHandlePointerDown}
     on:pointermove={onHandlePointerMove}
     on:pointerup={onHandlePointerUp}
     on:pointercancel={onHandlePointerCancel}
@@ -95,6 +106,7 @@
 
   <div class="sheet-content">
     <StickerPanel
+      {initialTab}
       on:sendSticker={(e) => {
         onSelectSticker?.(e.detail);
         close();

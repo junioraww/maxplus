@@ -3,13 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { get } from "svelte/store";
 import { goto } from "$app/navigation";
 import { processMaxLink } from "$lib/utils/maxLink";
-import Session, { openChat } from "$lib/stores/session";
+import { openChat } from "$lib/stores/session";
 import API, { currentUser } from "$lib/stores/api";
 import { openMiniApp } from "$lib/stores/webapp";
-import { lockScreenState } from "$lib/stores/lockScreen";
-
-let pendingUrls = [];
-let queueWatcherInitialized = false;
+import { createLaunchQueue } from "$lib/utils/launchQueue";
 
 function normalizeUrl(raw) {
   if (!raw) return null;
@@ -18,73 +15,32 @@ function normalizeUrl(raw) {
   return String(raw);
 }
 
-function tryFlushPending() {
-  const session = get(Session);
-  const userId = get(currentUser);
-  const isLocked = Boolean(get(lockScreenState));
-
-  if (!session?.loaded || !userId || isLocked) {
-    return;
-  }
-
-  if (pendingUrls.length === 0) {
-    return;
-  }
-
-  const queue = [...pendingUrls];
-  pendingUrls = [];
-  for (const item of queue) {
-    handleDeepLinkUrl(item);
-  }
-}
-
-function ensureQueueWatchers() {
-  if (queueWatcherInitialized) return;
-  queueWatcherInitialized = true;
-
-  Session.subscribe(() => {
-    tryFlushPending();
-  });
-
-  lockScreenState.subscribe(() => {
-    tryFlushPending();
-  });
-}
+const linkQueue = createLaunchQueue({
+  getDedupeKey: (url) => url,
+  onDispatch: async (url) => {
+    return await processMaxLink(url, {
+      currentUserId: get(currentUser),
+      api: get(API),
+      onOpenChat: async (chatId) => {
+        await openChat(chatId);
+        if (typeof window !== "undefined" && window.location.pathname !== "/") {
+          goto("/");
+        }
+      },
+      onLaunchApp: (appData) => {
+        openMiniApp(appData);
+        if (typeof window !== "undefined" && window.location.pathname !== "/") {
+          goto("/");
+        }
+      },
+    });
+  },
+});
 
 export async function handleDeepLinkUrl(rawUrl) {
   const url = normalizeUrl(rawUrl);
   if (!url) return false;
-
-  ensureQueueWatchers();
-
-  const session = get(Session);
-  const userId = get(currentUser);
-  const isLocked = Boolean(get(lockScreenState));
-  const api = get(API);
-
-  if (!session?.loaded || !userId || isLocked) {
-    if (!pendingUrls.includes(url)) {
-      pendingUrls.push(url);
-    }
-    return false;
-  }
-
-  return await processMaxLink(url, {
-    currentUserId: userId,
-    api,
-    onOpenChat: async (chatId) => {
-      await openChat(chatId);
-      if (typeof window !== "undefined" && window.location.pathname !== "/") {
-        goto("/");
-      }
-    },
-    onLaunchApp: (appData) => {
-      openMiniApp(appData);
-      if (typeof window !== "undefined" && window.location.pathname !== "/") {
-        goto("/");
-      }
-    },
-  });
+  return await linkQueue.enqueue(url);
 }
 
 export async function initDeepLink() {
@@ -120,9 +76,6 @@ export async function initDeepLink() {
 
   return () => {
     if (unlisten) unlisten();
-    if (sessionUnsub) {
-      sessionUnsub();
-      sessionUnsub = null;
-    }
+    linkQueue.destroy();
   };
 }

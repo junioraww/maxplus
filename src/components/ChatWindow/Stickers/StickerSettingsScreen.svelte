@@ -12,6 +12,7 @@
   } from "$lib/stores/stickers";
   import { openScreen, openSheet } from "$lib/services/layerManager";
   import { showAlert } from "$lib/utils/alert";
+  import { cachedImg } from "$lib/utils/images";
   import StickerPackModal from "./StickerPackModal.svelte";
   import StickerMedia from "./StickerMedia.svelte";
 
@@ -149,7 +150,7 @@
             <div class="settings-row pack-row" on:click={() => handleOpenPack(pack.id)}>
               <div class="row-left">
                 {#if pack.iconUrl}
-                  <img src={pack.iconUrl} alt="" class="pack-thumb" />
+                  <img use:cachedImg={pack.iconUrl} alt="" class="pack-thumb" />
                 {:else}
                   <div class="pack-thumb-placeholder">{pack.name?.slice(0, 1) || "★"}</div>
                 {/if}
@@ -221,7 +222,7 @@
             <div class="settings-row pack-row" on:click={() => handleOpenPack(pack.id)}>
               <div class="row-left">
                 {#if pack.iconUrl}
-                  <img src={pack.iconUrl} alt="" class="pack-thumb" />
+                  <img use:cachedImg={pack.iconUrl} alt="" class="pack-thumb" />
                 {:else}
                   <div class="pack-thumb-placeholder">{pack.name?.slice(0, 1) || "★"}</div>
                 {/if}

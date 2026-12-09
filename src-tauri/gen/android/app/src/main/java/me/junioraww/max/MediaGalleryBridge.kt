@@ -1,0 +1,380 @@
+package me.junioraww.max
+
+import android.Manifest
+import android.app.AppOpsManager
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.Settings
+import android.util.Log
+import android.util.Size
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+object MediaGalleryBridge {
+  private const val TAG = "MaxPlusMedia"
+  private const val PERM_VISUAL_USER_SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+
+  private data class MediaEntry(
+    val uri: String,
+    val thumbPath: String?,
+    val name: String,
+    val size: Long,
+    val modified: Long,
+    val isVideo: Boolean,
+    val mimeType: String,
+  )
+
+  private fun isPermissionAllowed(ctx: Context, permission: String): Boolean {
+    if (ContextCompat.checkSelfPermission(ctx, permission) != PackageManager.PERMISSION_GRANTED) {
+      return false
+    }
+    return try {
+      val op = AppOpsManager.permissionToOp(permission) ?: return true
+      val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
+      val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        appOps.unsafeCheckOpNoThrow(op, Process.myUid(), ctx.packageName)
+      } else {
+        @Suppress("DEPRECATION")
+        appOps.checkOpNoThrow(op, Process.myUid(), ctx.packageName)
+      }
+      mode != AppOpsManager.MODE_IGNORED && mode != AppOpsManager.MODE_ERRORED
+    } catch (_: Throwable) {
+      true
+    }
+  }
+
+  @JvmStatic
+  fun getPermissionState(ctx: Context): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val hasImages = isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_IMAGES)
+      val hasVideo = isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_VIDEO)
+      if (hasImages || hasVideo) {
+        return "full"
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        isPermissionAllowed(ctx, PERM_VISUAL_USER_SELECTED)
+      ) {
+        return "limited"
+      }
+      return "denied"
+    }
+    return if (isPermissionAllowed(ctx, Manifest.permission.READ_EXTERNAL_STORAGE)) {
+      "full"
+    } else {
+      "denied"
+    }
+  }
+
+  @JvmStatic
+  fun hasAnyMediaPermission(ctx: Context): Boolean {
+    return getPermissionState(ctx) != "denied"
+  }
+
+  @JvmStatic
+  fun requestPermission(activity: MainActivity): String {
+    val current = getPermissionState(activity)
+    if (current == "full") return "full"
+
+    val perms = when {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
+        PERM_VISUAL_USER_SELECTED,
+      )
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
+      )
+      else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    val hadRationaleBefore = perms.any {
+      ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+    }
+    val startMs = SystemClock.elapsedRealtime()
+
+    val latch = CountDownLatch(1)
+    activity.launchMediaPermissions(perms, latch)
+    try {
+      latch.await(60, TimeUnit.SECONDS)
+    } catch (_: InterruptedException) {}
+
+    val nextState = getPermissionState(activity)
+    if (nextState != "denied") {
+      return nextState
+    }
+
+    val elapsed = SystemClock.elapsedRealtime() - startMs
+    val hasRationaleAfter = perms.any {
+      ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+    }
+    return if (!hadRationaleBefore && !hasRationaleAfter && elapsed < 450L) {
+      "blocked"
+    } else {
+      "denied"
+    }
+  }
+
+  @JvmStatic
+  fun openAppSettings(ctx: Context): Boolean {
+    return try {
+      val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", ctx.packageName, null)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      ctx.startActivity(intent)
+      true
+    } catch (e: Throwable) {
+      Log.e(TAG, "openAppSettings error", e)
+      false
+    }
+  }
+
+  @JvmStatic
+  fun queryRecentMediaJson(ctx: Context, limit: Int): String {
+    val permState = getPermissionState(ctx)
+    if (permState == "denied") return "[]"
+
+    val thumbDir = File(ctx.cacheDir, "media_thumbs").apply { if (!exists()) mkdirs() }
+    val entries = ArrayList<MediaEntry>(limit * 2)
+
+    val allowImages = permState == "limited" ||
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_IMAGES)
+    val allowVideos = permState == "limited" ||
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_VIDEO)
+
+    if (allowImages) {
+      val imagesUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+      } else {
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+      }
+      queryCollection(ctx, imagesUri, isVideo = false, limit = limit, thumbDir = thumbDir, out = entries)
+    }
+
+    if (allowVideos) {
+      val videosUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+      } else {
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+      }
+      queryCollection(ctx, videosUri, isVideo = true, limit = limit, thumbDir = thumbDir, out = entries)
+    }
+
+    entries.sortByDescending { it.modified }
+    val capped = if (entries.size > limit) entries.subList(0, limit) else entries
+
+    val result = JSONArray()
+    for (item in capped) {
+      val obj = JSONObject()
+      obj.put("path", item.uri)
+      if (item.thumbPath != null) obj.put("thumb_path", item.thumbPath)
+      obj.put("name", item.name)
+      obj.put("size", item.size)
+      obj.put("modified", item.modified)
+      obj.put("is_video", item.isVideo)
+      obj.put("mime_type", item.mimeType)
+      result.put(obj)
+    }
+    return result.toString()
+  }
+
+  private fun queryCollection(
+    ctx: Context,
+    collectionUri: Uri,
+    isVideo: Boolean,
+    limit: Int,
+    thumbDir: File,
+    out: MutableList<MediaEntry>,
+  ) {
+    val projection = arrayOf(
+      MediaStore.MediaColumns._ID,
+      MediaStore.MediaColumns.DISPLAY_NAME,
+      MediaStore.MediaColumns.SIZE,
+      MediaStore.MediaColumns.DATE_MODIFIED,
+      MediaStore.MediaColumns.MIME_TYPE,
+    )
+    val selection = "${MediaStore.MediaColumns.SIZE} > 0"
+
+    try {
+      val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val args = Bundle().apply {
+          putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+          putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.MediaColumns.DATE_MODIFIED))
+          putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+          }
+        }
+        ctx.contentResolver.query(collectionUri, projection, args, null)
+      } else {
+        ctx.contentResolver.query(
+          collectionUri,
+          projection,
+          selection,
+          null,
+          "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+        )
+      }
+
+      cursor?.use { c ->
+        val idCol = c.getColumnIndex(MediaStore.MediaColumns._ID)
+        val nameCol = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+        val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
+        val modCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+        val mimeCol = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+
+        var count = 0
+        while (c.moveToNext() && count < limit) {
+          val id = if (idCol >= 0) c.getLong(idCol) else -1L
+          if (id < 0L) continue
+          val mod = if (modCol >= 0) c.getLong(modCol) else 0L
+          val size = if (sizeCol >= 0) c.getLong(sizeCol) else 0L
+          val contentUri = ContentUris.withAppendedId(collectionUri, id)
+          val defaultMime = if (isVideo) "video/mp4" else "image/jpeg"
+          val mime = (if (mimeCol >= 0) c.getString(mimeCol) else null)
+            ?.takeIf { it.isNotBlank() } ?: defaultMime
+          val defaultExt = if (isVideo) "mp4" else "jpg"
+          val name = (if (nameCol >= 0) c.getString(nameCol) else null)
+            ?.takeIf { it.isNotBlank() } ?: "media_$id.$defaultExt"
+
+          val thumbPath = ensureThumbnail(ctx, contentUri, id, mod, isVideo, thumbDir)
+          out.add(
+            MediaEntry(
+              uri = contentUri.toString(),
+              thumbPath = thumbPath,
+              name = name,
+              size = size,
+              modified = mod,
+              isVideo = isVideo,
+              mimeType = mime,
+            )
+          )
+          count++
+        }
+      }
+    } catch (e: Throwable) {
+      Log.e(TAG, "queryCollection error for $collectionUri", e)
+    }
+  }
+
+  private fun ensureThumbnail(
+    ctx: Context,
+    contentUri: Uri,
+    id: Long,
+    mod: Long,
+    isVideo: Boolean,
+    thumbDir: File,
+  ): String? {
+    val prefix = if (isVideo) "v" else "i"
+    val thumbFile = File(thumbDir, "thumb_${prefix}_${id}_${mod}.jpg")
+    if (thumbFile.exists() && thumbFile.length() > 0L) {
+      return thumbFile.absolutePath
+    }
+    try {
+      val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        ctx.contentResolver.loadThumbnail(contentUri, Size(240, 240), null)
+      } else {
+        @Suppress("DEPRECATION")
+        if (isVideo) {
+          MediaStore.Video.Thumbnails.getThumbnail(
+            ctx.contentResolver,
+            id,
+            MediaStore.Video.Thumbnails.MINI_KIND,
+            null,
+          )
+        } else {
+          MediaStore.Images.Thumbnails.getThumbnail(
+            ctx.contentResolver,
+            id,
+            MediaStore.Images.Thumbnails.MINI_KIND,
+            null,
+          )
+        }
+      }
+      if (bmp != null) {
+        FileOutputStream(thumbFile).use { out ->
+          bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        }
+        bmp.recycle()
+      }
+    } catch (_: Throwable) {
+      thumbFile.delete()
+    }
+    return if (thumbFile.exists() && thumbFile.length() > 0L) thumbFile.absolutePath else null
+  }
+
+  @JvmStatic
+  fun extractVideoThumbnail(ctx: Context, source: String): String? {
+    if (source.isBlank()) return null
+    val thumbDir = File(ctx.cacheDir, "video_thumbs").apply { if (!exists()) mkdirs() }
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(source.toByteArray())
+    val key = digest.joinToString("") { "%02x".format(it) }.take(32)
+    val thumbFile = File(thumbDir, "$key.jpg")
+    if (thumbFile.exists() && thumbFile.length() > 0L) {
+      return thumbFile.absolutePath
+    }
+
+    val retriever = android.media.MediaMetadataRetriever()
+    return try {
+      if (source.startsWith("content://")) {
+        retriever.setDataSource(ctx, Uri.parse(source))
+      } else {
+        val clean = source.removePrefix("file://")
+        retriever.setDataSource(clean)
+      }
+      val raw = retriever.getFrameAtTime(
+        100_000L,
+        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+      ) ?: retriever.getFrameAtTime(0L)
+      if (raw != null) {
+        val maxSide = 512
+        val w = raw.width
+        val h = raw.height
+        val scaled = if (w > maxSide || h > maxSide) {
+          val scale = maxSide.toFloat() / maxOf(w, h).toFloat()
+          Bitmap.createScaledBitmap(
+            raw,
+            maxOf(1, (w * scale).toInt()),
+            maxOf(1, (h * scale).toInt()),
+            true,
+          )
+        } else {
+          raw
+        }
+        FileOutputStream(thumbFile).use { out ->
+          scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        }
+        if (scaled !== raw) scaled.recycle()
+        raw.recycle()
+      }
+      if (thumbFile.exists() && thumbFile.length() > 0L) thumbFile.absolutePath else null
+    } catch (e: Throwable) {
+      Log.w(TAG, "extractVideoThumbnail error for $source", e)
+      thumbFile.delete()
+      null
+    } finally {
+      try {
+        retriever.release()
+      } catch (_: Throwable) {}
+    }
+  }
+}

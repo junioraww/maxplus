@@ -1,5 +1,6 @@
 use tauri::AppHandle;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
@@ -43,6 +44,25 @@ pub fn base36(mut value: u32) -> String {
     String::from_utf8(out).unwrap()
 }
 
+pub fn derive_canonical_cache_key(src: &str) -> Option<String> {
+    if src.contains("okcdn.ru") {
+        let lower = src.to_ascii_lowercase();
+        if let Some(pos) = lower.find("videopreview%3fid%3d").or_else(|| lower.find("videopreview?id=")) {
+            let offset = if lower[pos..].starts_with("videopreview%3fid%3d") {
+                pos + "videopreview%3fid%3d".len()
+            } else {
+                pos + "videopreview?id=".len()
+            };
+            let rest = &src[offset..];
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() >= 5 {
+                return Some(format!("okcdn_prev_{}", digits));
+            }
+        }
+    }
+    None
+}
+
 fn update_cache_index_entry(
     storage: &Storage,
     paths: &Paths,
@@ -52,6 +72,14 @@ fn update_cache_index_entry(
 ) {
     let cached_opt = CACHE_INDEX_CACHE.read().ok().and_then(|g| g.get(&account).cloned());
     let mut index = cached_opt.unwrap_or_else(|| storage.load(paths.cache_index()).unwrap_or_else(|| json!({})));
+    let unchanged = index
+        .get(key)
+        .and_then(|v| v.get(0))
+        .and_then(|p| p.as_str())
+        == entry.get(0).and_then(|p| p.as_str());
+    if unchanged {
+        return;
+    }
     index[key] = entry;
     if let Ok(mut guard) = CACHE_INDEX_CACHE.write() {
         guard.insert(account, index.clone());
@@ -112,19 +140,34 @@ pub fn get_cached_file_sync(
         }
     };
 
-    let Some(entry) = index.get(src) else {
+    let canonical = derive_canonical_cache_key(src);
+    let lookup_keys: Vec<&str> = match canonical.as_deref() {
+        Some(c) if c != src => vec![src, c],
+        _ => vec![src],
+    };
+
+    let matched_key = lookup_keys
+        .iter()
+        .find(|&&k| index.get(k).is_some())
+        .copied();
+
+    let Some(matched_key) = matched_key else {
         return Ok(None);
     };
 
-    let path = entry[0]
-        .as_str()
-        .ok_or("Invalid cache entry")?;
+    let path = index
+        .get(matched_key)
+        .and_then(|entry| entry[0].as_str())
+        .ok_or("Invalid cache entry")?
+        .to_string();
 
-    let full = PathBuf::from(path);
+    let full = PathBuf::from(&path);
 
     if !full.exists() {
         if let Some(map) = index.as_object_mut() {
-            map.remove(src);
+            for &k in &lookup_keys {
+                map.remove(k);
+            }
         }
 
         if let Ok(mut guard) = CACHE_INDEX_CACHE.write() {
@@ -142,7 +185,7 @@ pub fn get_cached_file_sync(
         return Ok(None);
     }
 
-    Ok(Some(path.to_string()))
+    Ok(Some(path))
 }
 
 #[tauri::command]
@@ -172,7 +215,11 @@ pub fn set_cached_file_with_meta_sync(
 
     fs::create_dir_all(paths.cache_files()).map_err(|e| e.to_string())?;
 
-    let file = paths.cache_file(&hash(&src));
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let digest = hex::encode(hasher.finalize());
+    let sha_name = format!("sha_{}", &digest[..24.min(digest.len())]);
+    let file = paths.cache_file(&sha_name);
 
     if !file.exists() || fs::metadata(&file).map(|m| m.len()).unwrap_or(0) == 0 {
         let to_write = if let Some(ref k) = key {
@@ -196,7 +243,12 @@ pub fn set_cached_file_with_meta_sync(
         now
     ]);
 
-    update_cache_index_entry(&storage, &paths, account, &src, entry);
+    update_cache_index_entry(&storage, &paths, account, &src, entry.clone());
+    if let Some(canonical) = derive_canonical_cache_key(&src) {
+        if canonical != src {
+            update_cache_index_entry(&storage, &paths, account, &canonical, entry);
+        }
+    }
 
     Ok(file.to_string_lossy().to_string())
 }
@@ -277,6 +329,7 @@ pub fn delete_chat_cache_sync(
     };
 
     let mut to_remove = Vec::new();
+    let mut candidate_files = Vec::new();
     let mut deleted_count = 0;
 
     if let Some(map) = index.as_object_mut() {
@@ -292,7 +345,7 @@ pub fn delete_chat_cache_sync(
                         }
                     }
                     if let Some(file_path) = arr.get(0).and_then(|v| v.as_str()) {
-                        let _ = fs::remove_file(file_path);
+                        candidate_files.push(file_path.to_string());
                     }
                     to_remove.push(src.clone());
                     deleted_count += 1;
@@ -301,6 +354,14 @@ pub fn delete_chat_cache_sync(
         }
         for src in to_remove {
             map.remove(&src);
+        }
+        for file_path in candidate_files {
+            let still_referenced = map.values().any(|entry| {
+                entry.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) == Some(file_path.as_str())
+            });
+            if !still_referenced {
+                let _ = fs::remove_file(file_path);
+            }
         }
     }
 

@@ -5,6 +5,7 @@
 
   export let activeDrawer = "none";
   export let hasTrimmer = false;
+  export let disableTransitions = false;
 
   export let filters = [];
   export let selectedFilter = "none";
@@ -27,6 +28,16 @@
   export let doodleCanvas = null;
 
   export let cropModified = false;
+  export let cropAspectMode = "free";
+
+  const CROP_PRESETS = [
+    { id: "free", label: "Своб.", ratio: null },
+    { id: "orig", label: "Ориг.", ratio: "original" },
+    { id: "1:1", label: "1:1", ratio: 1 },
+    { id: "4:5", label: "4:5", ratio: 4 / 5 },
+    { id: "16:9", label: "16:9", ratio: 16 / 9 },
+    { id: "9:16", label: "9:16", ratio: 9 / 16 },
+  ];
 
   let bgDropdownOpen = false;
   let widthPopoverOpen = false;
@@ -42,10 +53,10 @@
   <div
     class="story-drawer interactive-ctrl"
     class:has-trimmer={hasTrimmer}
-    transition:slide={{ duration: 180 }}
+    transition:slide={{ duration: disableTransitions ? 0 : 180 }}
   >
     {#if activeDrawer === "drawing"}
-      <div class="drawing-drawer-wrap" transition:fly={{ y: 20, duration: 160 }}>
+      <div class="drawing-drawer-wrap" transition:fly={{ y: disableTransitions ? 0 : 20, duration: disableTransitions ? 0 : 160 }}>
         {#if widthPopoverOpen}
           <div class="drawing-width-popover">
             <span
@@ -285,7 +296,7 @@
       </div>
 
     {:else if activeDrawer === "crop"}
-      <div class="crop-drawer-row" transition:fly={{ y: 20, duration: 160 }}>
+      <div class="crop-drawer-row" transition:fly={{ y: disableTransitions ? 0 : 20, duration: disableTransitions ? 0 : 160 }}>
         <button
           type="button"
           class="action-text-btn"
@@ -293,13 +304,27 @@
         >
           Отмена
         </button>
+
+        <div class="crop-presets-scroll" use:horizontalWheel>
+          {#each CROP_PRESETS as preset (preset.id)}
+            <button
+              type="button"
+              class="crop-preset-btn"
+              class:is-active={cropAspectMode === preset.id}
+              on:click={() => dispatch("selectCropAspect", { id: preset.id, ratio: preset.ratio })}
+            >
+              {preset.label}
+            </button>
+          {/each}
+        </div>
+
         {#if cropModified}
           <button
             type="button"
             class="action-text-btn"
             on:click={() => dispatch("cropReset")}
           >
-            Сбросить
+            Сброс
           </button>
         {/if}
         <button
@@ -350,18 +375,34 @@
   .drawing-pill-row {
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
     gap: 6px;
     padding: 5px 8px;
     border-radius: 999px;
     background: var(--editor-pill-bg);
     border: 1px solid var(--editor-pill-border);
+    width: fit-content;
     max-width: 100%;
+    margin: 0 auto;
     overflow-x: auto;
     scrollbar-width: none;
+    box-sizing: border-box;
   }
-  .drawing-pill-row::-webkit-scrollbar {
+  .drawing-pill-row::-webkit-scrollbar,
+  .crop-presets-scroll::-webkit-scrollbar {
     display: none;
+  }
+  :global([data-scroll-left="1"][data-scroll-right="0"]) {
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, black 22px, black 100%);
+    mask-image: linear-gradient(to right, transparent 0%, black 22px, black 100%);
+  }
+  :global([data-scroll-left="0"][data-scroll-right="1"]) {
+    -webkit-mask-image: linear-gradient(to right, black 0%, black calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to right, black 0%, black calc(100% - 22px), transparent 100%);
+  }
+  :global([data-scroll-left="1"][data-scroll-right="1"]) {
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
   }
 
   .pill-tool-btn {
@@ -654,7 +695,39 @@
   .crop-drawer-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
+  }
+
+  .crop-presets-scroll {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .crop-presets-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .crop-preset-btn {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-control-border, rgba(255, 255, 255, 0.2));
+    background: var(--viewer-pill-bg, rgba(255, 255, 255, 0.08));
+    color: var(--viewer-text-muted, rgba(255, 255, 255, 0.72));
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .crop-preset-btn.is-active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
   }
 </style>

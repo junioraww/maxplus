@@ -15,6 +15,15 @@
   import { chatTypingStore } from "$lib/stores/typing";
   import Avatar from "$components/main/Avatar.svelte";
   import { requestPresence } from "$lib/stores/presence";
+  import { invoke } from "@tauri-apps/api/core";
+  import { getCurrentAccount } from "$lib/stores/accounts";
+  import {
+    buildStableMediaKey,
+    cachedImg,
+    getProxiedMediaUrl,
+    getProxiedVideoThumbUrl,
+    previewDataToBlobUrl,
+  } from "$lib/utils/images";
 
   const pluginChatLeadings = getMountStore("chat-item:leading");
   const pluginChatBadges = getMountStore("chat-item:badge");
@@ -93,22 +102,104 @@
     return t === "VIDEO";
   }));
 
-  $: previewThumbs = (() => {
-    if (!shownMessage?.attaches || !shownMessage.attaches.length) return [];
-    const photos = shownMessage.attaches.filter(x => (x._type || x.type) === "PHOTO");
-    if (photos.length > 0) {
-      return photos.slice(0, 3).map(a => a.previewUrl || a.thumbnailUrl || a.baseUrl || a.url).filter(Boolean);
+  let previewThumbs = [];
+  let thumbResolveSeq = 0;
+
+  function toSyncThumbSource(a) {
+    if (!a) return null;
+    const t = (a._type || a.type || "").toUpperCase();
+    const stableKey = buildStableMediaKey(a, t === "VIDEO" ? "vthumb" : "photo");
+    if (a.localPath && typeof a.localPath === "string") {
+      if (t !== "VIDEO") {
+        const src = getProxiedMediaUrl(a.localPath) || a.localPath;
+        return src ? { src, stableKey } : null;
+      }
+      if (a.thumb_path) {
+        const src = getProxiedMediaUrl(a.thumb_path) || a.thumb_path;
+        return src ? { src, stableKey } : null;
+      }
+      const src = getProxiedVideoThumbUrl(a.localPath);
+      return src ? { src, stableKey } : null;
     }
-    const a = shownMessage.attaches.find(x => {
-      const t = x._type || x.type;
-      return t === "VIDEO" || t === "STICKER";
-    });
-    if (a) {
-      const u = a.thumbnailUrl || a.previewUrl || a.baseUrl || a.url;
-      return u ? [u] : [];
+    if (a.isEncryptedMedia || a.encryptedAttach?.fileId) return null;
+    const raw =
+      t === "VIDEO"
+        ? (a.thumbnail || a.thumbnailUrl || a.previewUrl || (!/\.(mp4|webm|mov|m4v)(\?|$)/i.test(a.baseUrl || "") ? a.baseUrl : null))
+        : (a.previewUrl || a.thumbnailUrl || a.thumbnail || a.baseUrl || a.url);
+    if (raw && typeof raw === "string") {
+      if (!raw.startsWith("http://") && !raw.startsWith("https://") && !raw.startsWith("data:") && !raw.startsWith("blob:")) {
+        const src = getProxiedMediaUrl(raw) || raw;
+        return src ? { src, stableKey } : null;
+      }
+      return { src: raw, stableKey };
     }
-    return [];
-  })();
+    if (a.previewData && typeof a.previewData === "string") {
+      const src = previewDataToBlobUrl(a.previewData);
+      return src ? { src, stableKey } : null;
+    }
+    return null;
+  }
+
+  async function resolvePreviewThumbs(attachesList) {
+    const seq = ++thumbResolveSeq;
+    if (!Array.isArray(attachesList) || attachesList.length === 0) {
+      previewThumbs = [];
+      return;
+    }
+
+    const photos = attachesList.filter((x) => (x._type || x.type) === "PHOTO");
+    const targets = photos.length > 0
+      ? photos.slice(0, 3)
+      : attachesList.filter((x) => {
+          const t = x._type || x.type;
+          return t === "VIDEO" || t === "STICKER";
+        }).slice(0, 1);
+
+    if (targets.length === 0) {
+      previewThumbs = [];
+      return;
+    }
+
+    const immediate = targets.map((a) => toSyncThumbSource(a)).filter(Boolean);
+    previewThumbs = immediate;
+
+    const needsEncryptedLookup = targets.some(
+      (a) => !toSyncThumbSource(a) && (a.isEncryptedMedia || a.fileId || a.encryptedAttach?.fileId),
+    );
+    if (!needsEncryptedLookup) return;
+
+    let accId = 0;
+    try {
+      const acc = await getCurrentAccount();
+      accId = Number(acc?.id || 0);
+    } catch {}
+
+    const resolved = await Promise.all(
+      targets.map(async (a) => {
+        const direct = toSyncThumbSource(a);
+        if (direct) return direct;
+        const fid = a.fileId || a.encryptedAttach?.fileId;
+        if (!fid) return null;
+        try {
+          const cachedPath = await invoke("get_cached_file", {
+            account: accId,
+            src: `enc_media_${fid}`,
+          }).catch(() => null);
+          if (cachedPath) {
+            const src = getProxiedMediaUrl(cachedPath) || cachedPath;
+            return src ? { src, stableKey: `enc_media_${fid}` } : null;
+          }
+        } catch {}
+        return null;
+      }),
+    );
+
+    if (seq === thumbResolveSeq) {
+      previewThumbs = resolved.filter(Boolean);
+    }
+  }
+
+  $: resolvePreviewThumbs(shownMessage?.attaches);
 
   $: isGroupChat = currentChat?.type === "CHAT" || chat?.type === "CHAT" || currentChat?.type === "group" || chat?.type === "group";
   $: senderId = shownMessage?.sender ?? shownMessage?.from;
@@ -421,8 +512,8 @@
         {:else}
           {#if previewThumbs.length > 0}
             <div class="preview-thumbs-row">
-              {#each previewThumbs as thumbUrl}
-                <img src={thumbUrl} class="preview-thumb" alt="" />
+              {#each previewThumbs as thumbItem (thumbItem.stableKey || thumbItem.src)}
+                <img use:cachedImg={thumbItem} class="preview-thumb" alt="" />
               {/each}
             </div>
           {/if}

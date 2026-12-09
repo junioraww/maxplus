@@ -34,6 +34,7 @@
 
   import Session from "$lib/stores/session";
   import { initDeepLink } from "$lib/utils/deepLink";
+  import { initShareIntake } from "$lib/utils/shareIntake";
   import { initProxyConfig } from "$lib/utils/proxyConfig";
   import { handleBackButton, registerBackHandler } from "$lib/utils/backButton";
   import { getMountStore } from "$lib/plugins/mount-registry";
@@ -86,6 +87,7 @@
     },
   });
   let cleanupDeepLink = null;
+  let cleanupShareIntake = null;
   let cleanupAutoLock = null;
   let unlistenBackButton = null;
   let unlistenCallAction = null;
@@ -109,6 +111,7 @@
     cleanupAutoLock = initAutoLockWatcher();
     await initProxyConfig();
     cleanupDeepLink = await initDeepLink();
+    cleanupShareIntake = await initShareIntake();
 
     listen("max", async (event) => {
       addLog(event.payload);
@@ -291,6 +294,7 @@
     if (unlistenBgNotify) unlistenBgNotify();
     if (unlistenAccountSwitched) unlistenAccountSwitched();
     if (cleanupDeepLink) cleanupDeepLink();
+    if (cleanupShareIntake) cleanupShareIntake();
     $API.unlisten();
   });
 

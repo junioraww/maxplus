@@ -39,6 +39,7 @@
   import { onMount, onDestroy, createEventDispatcher } from "svelte";
   import { stickersById, favoriteSetIds, ensureStickers, favoriteSet, unfavoriteSet } from "$lib/stores/stickers";
   import { showAlert } from "$lib/utils/alert";
+  import { cachedImg } from "$lib/utils/images";
   import StickerMedia from "./StickerMedia.svelte";
 
   export let section;
@@ -171,7 +172,7 @@
   <div class="section-header">
     <button type="button" class="header-info-btn" on:click={handleOpenPack}>
       {#if section.iconUrl}
-        <img src={section.iconUrl} alt="" class="sec-icon" />
+        <img use:cachedImg={section.iconUrl} alt="" class="sec-icon" />
       {/if}
       <span class="sec-name">{section.name}</span>
     </button>

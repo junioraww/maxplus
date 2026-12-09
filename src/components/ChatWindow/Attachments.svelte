@@ -2,10 +2,15 @@
   import { convertFileSrc, invoke } from '@tauri-apps/api/core';
   import { openPath, openUrl } from "@tauri-apps/plugin-opener";
   import { openProfile } from "$lib/stores/session";
-  import { onDestroy } from 'svelte';
   import { get } from 'svelte/store';
 
-  import { getAssetUrl, getProxiedMediaUrl } from "$lib/utils/images";
+  import {
+    buildStableMediaKey,
+    getAssetUrl,
+    getProxiedMediaUrl,
+    invalidateCachedAsset,
+    previewDataToBlobUrl,
+  } from "$lib/utils/images";
   import API from "$lib/stores/api";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { getChatSettings } from "$lib/stores/messages";
@@ -85,58 +90,82 @@
     return t === "PHOTO" || (t === "VIDEO" && a.videoType !== 1 && !a.isNote);
   });
 
-  let placeholderUrls = {};
   function getPlaceholderUrl(previewData) {
-    if (!previewData) return null;
-    if (placeholderUrls[previewData]) return placeholderUrls[previewData];
-    try {
-      const bytes = Uint8Array.from(previewData, c => c.charCodeAt(0));
-      const blob = new Blob([bytes], { type: 'image/webp' });
-      const url = URL.createObjectURL(blob);
-      placeholderUrls[previewData] = url;
-      return url;
-    } catch (e) {
-      console.warn('Failed to create placeholder URL', e);
-      return null;
-    }
+    return previewDataToBlobUrl(previewData);
   }
 
-  onDestroy(() => {
-    Object.values(placeholderUrls).forEach(url => URL.revokeObjectURL(url));
-  });
-
-  function lazyLoad(node, src) {
+  function lazyLoad(node, param) {
     let cancelled = false;
-    let url = null;
+    let currentKey = null;
+    let currentSrc = null;
+    let currentStableKey = null;
+    let isInView = false;
     let observer;
 
     if (!node.src || node.src.startsWith("data:")) {
       node.style.opacity = "0";
     }
 
-    async function load() {
-      url = await getAssetUrl(src);
-
-      if (!cancelled && url) {
-        node.onload = () => {
-          node.style.opacity = "1";
-        };
-        node.src = url;
+    const resolveParam = (p) => {
+      if (p && typeof p === "object") {
+        return { src: p.src || null, stableKey: p.stableKey || null };
       }
+      return { src: p || null, stableKey: null };
+    };
+
+    async function load(targetParam) {
+      const { src: targetSrc, stableKey } = resolveParam(targetParam);
+      const effKey = stableKey || targetSrc;
+      if (!targetSrc) return;
+      if (effKey === currentKey && node.dataset.realLoaded === "1") {
+        currentSrc = targetSrc;
+        currentStableKey = stableKey;
+        return;
+      }
+      currentKey = effKey;
+      currentSrc = targetSrc;
+      currentStableKey = stableKey;
+      const url = await getAssetUrl(targetSrc, null, stableKey).catch(() => null);
+      if (cancelled || effKey !== currentKey || !url) return;
+
+      let retried = false;
+      node.dataset.realLoaded = "1";
+      node.onload = () => {
+        node.style.opacity = "1";
+      };
+      node.onerror = async () => {
+        if (retried || cancelled) return;
+        retried = true;
+        invalidateCachedAsset(currentSrc, currentStableKey);
+        const freshUrl = await getAssetUrl(currentSrc, null, currentStableKey).catch(() => null);
+        if (!cancelled && freshUrl) {
+          node.src = freshUrl;
+        }
+      };
+      node.src = url;
     }
 
     if (IntersectionObserver) {
       observer = new IntersectionObserver((entries) => {
         if (entries[0].isIntersecting) {
-          load();
+          isInView = true;
+          load(param);
           observer.disconnect();
+          observer = null;
         }
       });
       observer.observe(node);
     } else {
-      load();
+      isInView = true;
+      load(param);
     }
     return {
+      update(nextParam) {
+        param = nextParam;
+        if (isInView) {
+          load(nextParam);
+        }
+      },
       destroy() {
         cancelled = true;
         if (observer) observer.disconnect();
@@ -145,6 +174,13 @@
   }
 
   let probedDimensions = {};
+
+  function handleMediaImgLoad(attach, imgEl) {
+    if (!imgEl || imgEl.dataset?.realLoaded !== "1") return;
+    const src = imgEl.currentSrc || imgEl.src || "";
+    if (src.startsWith("data:image/svg+xml")) return;
+    recordProbedDimensions(attach, imgEl.naturalWidth, imgEl.naturalHeight);
+  }
 
   function recordProbedDimensions(attach, natW, natH) {
     const w = Number(natW) || 0;
@@ -173,17 +209,32 @@
     if (n === 1) {
       const item = items[0];
       const probedItem = probed?.[getAttachUid(item)];
-      const w = probedItem?.width || Number(item.width) || 320;
-      const h = probedItem?.height || Number(item.height) || 240;
-      const maxWidth = 320;
-      const maxHeight = 450;
-      const aspect = w / h;
+      const rawW = probedItem?.width || Number(item.width) || 0;
+      const rawH = probedItem?.height || Number(item.height) || 0;
+      const w = rawW > 0 ? rawW : 220;
+      const h = rawH > 0 ? rawH : 220;
 
-      let computedWidth = maxWidth;
-      let computedHeight = computedWidth / aspect;
-      if (computedHeight > maxHeight) {
+      const maxWidth = 300;
+      const maxHeight = 384;
+      const minWidth = 140;
+      const minHeight = 72;
+      const aspect = Math.max(0.4285, Math.min(2.3333, w / h));
+
+      let computedWidth;
+      let computedHeight;
+      if (aspect >= 1) {
+        computedWidth = Math.min(maxWidth, Math.max(minWidth, w));
+        computedHeight = Math.max(minHeight, Math.round(computedWidth / aspect));
+      } else {
         computedHeight = maxHeight;
-        computedWidth = Math.max(140, computedHeight * aspect);
+        computedWidth = Math.round(computedHeight * aspect);
+        if (computedWidth > maxWidth) {
+          computedWidth = maxWidth;
+          computedHeight = Math.round(computedWidth / aspect);
+        }
+        if (computedWidth < minWidth) {
+          computedWidth = minWidth;
+        }
       }
       computedWidth = Math.round(computedWidth);
       computedHeight = Math.round(computedHeight);
@@ -517,14 +568,19 @@
             attach.videoId,
             attach.videoToken || attach.token,
           );
-          const qualityPriority = ["MP4_1080", "MP4_720", "MP4_480", "MP4_360"];
+          const qualityPriority = ["MP4_1080", "MP4_720", "MP4_480", "MP4_360", "MP4_240", "MP4_144", "EXTERNAL", "url", "baseUrl", "fileUrl"];
           for (const quality of qualityPriority) {
-            if (response[quality]) {
+            if (response && response[quality]) {
               videoUrl = response[quality];
               break;
             }
           }
-          if (!videoUrl && response.HLS) videoUrl = response.HLS;
+          if (!videoUrl && response?.HLS) videoUrl = response.HLS;
+          if (!videoUrl && response && typeof response === "object") {
+            videoUrl = Object.values(response).find(
+              (v) => typeof v === "string" && (v.startsWith("http://") || v.startsWith("https://")) && !v.endsWith(".jpg") && !v.endsWith(".png") && !v.endsWith(".webp")
+            ) || null;
+          }
         }
         if (!videoUrl) videoUrl = attach.baseUrl;
         if (!videoUrl) return;
@@ -586,14 +642,16 @@
           </div>
         {:else}
           <img
-            use:lazyLoad={attach.isEncryptedMedia ? (attach.localPath ? getProxiedMediaUrl(attach.localPath) : encryptedMediaUrls[attach.fileId || attach.encryptedAttach?.fileId]) : attach.baseUrl}
+            use:lazyLoad={attach.isEncryptedMedia
+              ? (attach.localPath ? getProxiedMediaUrl(attach.localPath) : encryptedMediaUrls[attach.fileId || attach.encryptedAttach?.fileId])
+              : { src: attach.baseUrl, stableKey: buildStableMediaKey(attach, "photo") }}
             src={getPlaceholderUrl(attach.previewData) || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"}
             alt=""
             loading="lazy"
             decoding="async"
             width={attach.width}
             height={attach.height}
-            on:load={(e) => recordProbedDimensions(attach, e.currentTarget?.naturalWidth, e.currentTarget?.naturalHeight)}
+            on:load={(e) => handleMediaImgLoad(attach, e.currentTarget)}
           />
         {/if}
       {:else if attach._type === "VIDEO"}
@@ -625,17 +683,28 @@
                 playsinline
                 class="video-preview-element"
                 on:loadedmetadata={(e) => recordProbedDimensions(attach, e.currentTarget?.videoWidth, e.currentTarget?.videoHeight)}
+                on:error={() => {
+                  const fid = attach.fileId || attach.encryptedAttach?.fileId;
+                  if (attach.localPath && fid && !downloadingEncrypted[fid]) {
+                    attach.localPath = null;
+                    attach.baseUrl = null;
+                    const copy = { ...encryptedMediaUrls };
+                    delete copy[fid];
+                    encryptedMediaUrls = copy;
+                    downloadAndCacheEncrypted(attach);
+                  }
+                }}
               ></video>
             {:else}
               <img
-                use:lazyLoad={attach.thumbnail || attach.baseUrl}
+                use:lazyLoad={{ src: attach.thumbnail || attach.baseUrl, stableKey: buildStableMediaKey(attach, "vthumb") }}
                 src={getPlaceholderUrl(attach.previewData) || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"}
                 alt=""
                 loading="lazy"
                 decoding="async"
                 width={attach.width}
                 height={attach.height}
-                on:load={(e) => recordProbedDimensions(attach, e.currentTarget?.naturalWidth, e.currentTarget?.naturalHeight)}
+                on:load={(e) => handleMediaImgLoad(attach, e.currentTarget)}
               />
             {/if}
             <div class="play-icon">
@@ -862,6 +931,11 @@
     position: relative;
     width: 100%;
     height: 100%;
+  }
+
+  .video-preview .play-icon svg {
+    display: block;
+    transform: translateX(1px);
   }
 
   .video-preview .play-icon {

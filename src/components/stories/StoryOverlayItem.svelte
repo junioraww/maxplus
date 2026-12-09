@@ -7,6 +7,7 @@
   export let isEditing = false;
   export let containerWidth = 360;
   export let containerHeight = 640;
+  export let zoom = 1;
 
   const dispatch = createEventDispatcher();
 
@@ -59,8 +60,9 @@
 
   function handleBodyPointerMove(e) {
     if (!isDragging) return;
-    const dx = e.clientX - dragStartX;
-    const dy = e.clientY - dragStartY;
+    const z = zoom || 1;
+    const dx = (e.clientX - dragStartX) / z;
+    const dy = (e.clientY - dragStartY) / z;
     movedDistance += Math.hypot(dx, dy);
 
     const nextX = (initialItemX + dx) / containerWidth;
@@ -204,7 +206,8 @@
 
   function handleSidePointerMove(e) {
     if (!isResizingWidth) return;
-    const dx = (e.clientX - dragStartX) * resizeSide * 2;
+    const z = zoom || 1;
+    const dx = ((e.clientX - dragStartX) / z) * resizeSide * 2;
     const nextWidth = Math.max(120, Math.min(containerWidth - 32, initialBoxWidth + dx));
     dispatch("change", { ...item, boxWidth: Math.round(nextWidth) });
   }

@@ -1,3 +1,5 @@
+import { getAssetUrl, getProxiedMediaUrl } from "$lib/utils/images";
+
 const MAX_INPUT_BYTES = 25 * 1024 * 1024;
 const MAX_INPUT_DIM = 12000;
 
@@ -92,7 +94,14 @@ async function resolveSourceToImage(source) {
       return await loadImageElement(source);
     }
     try {
-      const resp = await fetch(source);
+      let fetchTarget = source;
+      if (source.startsWith("http://") || source.startsWith("https://")) {
+        fetchTarget = (await getAssetUrl(source).catch(() => null)) || getProxiedMediaUrl(source);
+        if (!fetchTarget) {
+          throw new Error("Failed to resolve cached wallpaper URL");
+        }
+      }
+      const resp = await fetch(fetchTarget);
       if (resp.ok) {
         const blob = await resp.blob();
         if (blob.size > MAX_INPUT_BYTES) {

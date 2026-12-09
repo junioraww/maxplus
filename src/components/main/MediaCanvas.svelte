@@ -61,7 +61,8 @@
   async function loadAndDrawPoster(url) {
     if (!url || isReady || typeof Image === "undefined") return;
     try {
-      const assetUrl = (await getAssetUrl(url).catch(() => null)) || url;
+      const assetUrl = await getAssetUrl(url).catch(() => null);
+      if (!assetUrl) return;
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {

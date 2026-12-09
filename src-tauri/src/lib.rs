@@ -13,6 +13,7 @@ pub mod notifications;
 pub mod plugin_bg;
 pub mod screen_capture;
 pub mod session;
+mod share;
 pub mod ssl;
 mod state;
 mod stores;
@@ -127,7 +128,10 @@ pub fn run() {
     let builder = tauri::Builder::default();
 
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if args.len() > 1 {
+            share::enqueue_desktop_paths(Some(app), args.into_iter().skip(1).collect(), "single-instance");
+        }
         let _ = app.get_webview_window("main").map(|w| {
             let _ = w.show();
             let _ = w.unminimize();
@@ -180,7 +184,7 @@ pub fn run() {
             }
         });
 
-    if let Err(err) = builder
+    let builder = builder
         .setup(|app| {
             #[cfg(any(windows, target_os = "linux"))]
             {
@@ -280,6 +284,14 @@ pub fn run() {
                             settings.set_media_playback_allows_inline(true);
                         }
                     });
+                }
+            }
+
+            #[cfg(desktop)]
+            {
+                let args: Vec<String> = std::env::args().skip(1).collect();
+                if !args.is_empty() {
+                    share::enqueue_desktop_paths(Some(app.handle()), args, "cli");
                 }
             }
 
@@ -443,13 +455,19 @@ pub fn run() {
             files::save_temp_media,
             files::prepare_video_for_preview,
             files::crop_video_note,
+            files::bake_video_edits,
             files::cache_url,
             files::fetch_url_text,
             files::fetch_url_bytes,
             files::download_to_path,
             files::check_media_permission,
+            files::check_media_permission_state,
             files::request_media_permission,
+            files::request_media_permission_state,
+            files::open_media_settings,
             files::get_recent_media,
+            share::consume_pending_share,
+            share::clear_shared_intake_cache,
             media_validator::validate_media_batch,
             media_validator::sanitize_mp4_edit_list,
             media_validator::calculate_ogg_crc,
@@ -592,12 +610,31 @@ pub fn run() {
             webrtc_engine::call_ws::call_ws_close,
             webrtc_engine::turn_relay::turn_relay_start,
             webrtc_engine::turn_relay::turn_relay_stop,
-        ])
-        .run(tauri::generate_context!())
-    {
-        #[cfg(target_os = "windows")]
-        windows_webview::handle_startup_error(&err);
-        #[cfg(not(target_os = "windows"))]
-        panic!("error while running tauri application: {err}");
+        ]);
+
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => {
+            app.run(|app_handle, event| {
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+                if let tauri::RunEvent::Opened { urls } = event {
+                    let file_urls: Vec<String> = urls
+                        .into_iter()
+                        .filter(|u| u.scheme() == "file")
+                        .map(|u| u.to_string())
+                        .collect();
+                    if !file_urls.is_empty() {
+                        share::enqueue_desktop_paths(Some(app_handle), file_urls, "opened");
+                    }
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+                let _ = (app_handle, event);
+            });
+        }
+        Err(err) => {
+            #[cfg(target_os = "windows")]
+            windows_webview::handle_startup_error(&err);
+            #[cfg(not(target_os = "windows"))]
+            panic!("error while running tauri application: {err}");
+        }
     }
 }

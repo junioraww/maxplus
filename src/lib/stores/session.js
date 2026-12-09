@@ -284,7 +284,7 @@ export async function openMediaViewer(config = {}) {
   const ownerChatId = config.chatId;
   const mod = await import("$components/ChatWindow/MediaViewer.svelte");
   if (ownerChatId != null) {
-    const s = get(sessionStore);
+    const s = getStoreValue(data);
     const isStillOpen = Array.isArray(s?.openedChats)
       ? s.openedChats.some((id) => String(id) === String(ownerChatId))
       : String(s?.activeChatId) === String(ownerChatId);

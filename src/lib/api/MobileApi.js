@@ -6,6 +6,7 @@ import { ensureOpcodeHookListener } from "$lib/plugins/opcodeMiddleware";
 import { dismissRequest } from "$components/ChatWindow/e2e";
 
 import { invoke } from "$lib/utils/invoke";
+import { safeDecodeLocalUri } from "$lib/utils/filePicker";
 import { normalizePhone } from "$lib/utils/text";
 import {
   currentUser,
@@ -546,7 +547,7 @@ export default class MobileApi extends BaseAPI {
     });
   }
 
-  waitForProcessing(id) {
+  waitForProcessing(id, timeoutMs = 25000) {
     return new Promise((resolve) => {
       const cleanup = () => {
         delete this.notify[id];
@@ -555,12 +556,12 @@ export default class MobileApi extends BaseAPI {
       };
       const timer = setTimeout(() => {
         cleanup();
-        resolve();
-      }, 20000);
+        resolve(false);
+      }, timeoutMs);
       const cb = () => {
         clearTimeout(timer);
         cleanup();
-        resolve();
+        resolve(true);
       };
       this.notify[id] = cb;
       this.notify[String(id)] = cb;
@@ -1804,6 +1805,7 @@ export default class MobileApi extends BaseAPI {
         videoType: 0,
         token: payload.token,
         videoId: payload.videoId,
+        localPath: attach.path,
         ...data,
       };
     }
@@ -1911,7 +1913,7 @@ export default class MobileApi extends BaseAPI {
     const picked = await invoke("pick", { type: "PHOTO" }).catch(() => null);
     if (!picked || picked === "CANCEL") return null;
 
-    const path = decodeURIComponent(picked.uri);
+    const path = safeDecodeLocalUri(picked.uri);
     const mime = picked.mime_type || "image/jpeg";
 
     const uploadReq = await invoke("get_photo_upload", {

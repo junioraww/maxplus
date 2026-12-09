@@ -35,14 +35,13 @@
   import { getProxiedMediaUrl } from "$lib/utils/images";
   import { openVideoCropModal, closeVideoCropModal } from "$lib/stores/videoCrop";
   import { encodeAudioBufferToOggOpus } from "$lib/utils/audioEncoder";
-  import { encryptMediaAttachment } from "$lib/crypto/messages";
-  import { getCurrentAccount } from "$lib/stores/accounts";
   import { safetyLockouts, isChatSafetyLocked } from "$lib/stores/e2eSafety";
+  import { pickFile, pickMedia } from "$lib/utils/filePicker";
+  import { openMediaEditor, prepareAndUploadAttachForChat } from "$lib/utils/mediaAttachments";
 
   import SelectedAttaches from "$components/ChatWindow/input/SelectedAttaches.svelte";
   import EditingBanner from "$components/ChatWindow/input/EditingBanner.svelte";
   import AttachesMenu from "$components/ChatWindow/input/AttachesMenu.svelte";
-  import ChatMediaEditorScreen from "$components/ChatWindow/input/ChatMediaEditorScreen.svelte";
   import PollCreateScreen from "$components/ChatWindow/PollCreateScreen.svelte";
   import LocationPickerScreen from "$components/ChatWindow/LocationPickerScreen.svelte";
   import ContactPickerScreen from "$components/ChatWindow/ContactPickerScreen.svelte";
@@ -686,37 +685,14 @@
     }
   }
 
-  async function prepareAndUploadAttach(attach) {
-    const settings = get(chatSettings) || {};
-    const hasSession = Boolean(settings?.keys?.current || settings?.session);
-    const password = settings?.password;
-    const obf = settings?.obfs || (hasSession || password ? "ru" : null);
-
-    if (hasSession || password || obf) {
-      const account = await getCurrentAccount();
-      const { uploadAttach, mediaDescriptor } = await encryptMediaAttachment({
-        account: Number(account?.id || 0),
-        chatId: Number(chat.id),
-        attach,
-        password,
-      });
-      const result = await $API.uploadAttachment(uploadAttach);
-      if (result) {
-        result.localPath = attach.path || attach.localPath;
-        if (result.fileId) {
-          invoke("register_media_cache", {
-            account: Number(account?.id || 0),
-            chatId: Number(chat.id),
-            fileId: Number(result.fileId),
-            localPath: result.localPath,
-          }).catch(() => {});
-        }
-      }
-      return { uploaded: result, mediaDescriptor };
-    } else {
-      const result = await $API.uploadAttachment(attach);
-      return { uploaded: result, mediaDescriptor: null };
-    }
+  async function prepareAndUploadAttach(attach, onProgress = null) {
+    return prepareAndUploadAttachForChat({
+      chatId: chat.id,
+      chatSettings,
+      api: $API,
+      attach,
+      onProgress,
+    });
   }
 
   let pendingBgSendMeta = null;
@@ -903,13 +879,14 @@
         continue;
       }
 
-      attach.uploading = true;
+      attach.processing = Boolean(attach.editMeta);
+      attach.uploading = !attach.editMeta;
       attach.progress = 5;
       attaches = attaches;
 
       let currentProgress = 5;
       const progressTimer = setInterval(() => {
-        if (currentProgress < 90) {
+        if (!attach.processing && currentProgress < 90) {
           currentProgress += Math.max(1, (90 - currentProgress) * 0.08);
           attach.progress = Math.round(currentProgress);
           attaches = attaches;
@@ -917,11 +894,27 @@
       }, 80);
 
       try {
-        const { uploaded, mediaDescriptor: desc } = await prepareAndUploadAttach(attach);
+        const { uploaded, mediaDescriptor: desc } = await prepareAndUploadAttach(
+          attach,
+          ({ phase, progress }) => {
+            if (phase === "processing") {
+              attach.processing = true;
+              attach.uploading = false;
+              attach.progress = Math.max(5, Math.min(55, Math.round(progress * 0.55)));
+            } else {
+              attach.processing = false;
+              attach.uploading = true;
+              currentProgress = Math.max(currentProgress, 60);
+              attach.progress = Math.max(attach.progress || 60, progress || 60);
+            }
+            attaches = attaches;
+          },
+        );
         clearInterval(progressTimer);
 
         if (uploaded) {
           attach.progress = 100;
+          attach.processing = false;
           attach.uploading = false;
           attach.uploaded = true;
           attaches = attaches;
@@ -938,11 +931,14 @@
         }
       } catch (err) {
         clearInterval(progressTimer);
+        attach.processing = false;
         attach.uploading = false;
         attach.uploaded = false;
         attaches = attaches;
         isSending = false;
-        throw err;
+        console.error("[Input] prepareAndUploadAttach failed:", err);
+        showAlert(err?.message || "Не удалось обработать или загрузить вложение");
+        return;
       }
     }
 
@@ -960,6 +956,7 @@
         }
       }
       if (textToSend || _attaches.length) {
+        attaches = [];
         await sendMessage(
           chat,
           chatSettings,
@@ -972,7 +969,6 @@
           mediaDescriptor,
           decodedMessages
         );
-        attaches = [];
       }
     } catch (e) {
       console.error(e);
@@ -1065,14 +1061,20 @@
     if (isMobile && textareaEl) {
       textareaEl.blur();
     }
-    attachesSheetId = openSheet(AttachesMenu, {
-      chatId: chat?.id ?? null,
-      onSelect: (detail) => handleAttachesSelect(detail),
-      onClose: () => {
-        attachesSheetId = null;
-        attachesDropout = null;
+    const sheetHandle = openSheet(
+      AttachesMenu,
+      {
+        chatId: chat?.id ?? null,
+        onSelect: (detail) => handleAttachesSelect(detail),
       },
-    });
+      {
+        onClose: () => {
+          attachesSheetId = null;
+          attachesDropout = null;
+        },
+      },
+    );
+    attachesSheetId = sheetHandle.id;
   }
 
   let isTransitioningToKeyboard = false;
@@ -1171,9 +1173,9 @@
     let mime = 'audio/ogg';
 
     try {
-      const response = await invoke("pick", { type: "AUDIO" });
-      if (response && response !== "CANCEL") {
-        rawPath = decodeURIComponent(response.uri);
+      const response = await pickFile({ type: "AUDIO" });
+      if (response?.path) {
+        rawPath = response.path;
         mime = response.mime_type || 'audio/ogg';
       }
     } catch {
@@ -1218,9 +1220,9 @@
   async function importVideoNoteFromFile() {
     let rawPath = null;
     try {
-      const response = await invoke("pick", { type: "VIDEO" });
-      if (response && response !== "CANCEL") {
-        rawPath = decodeURIComponent(response.uri);
+      const response = await pickFile({ type: "VIDEO" });
+      if (response?.path) {
+        rawPath = response.path;
       }
     } catch {
       rawPath = null;
@@ -1427,6 +1429,8 @@
           mime: d.mime || (d.is_video ? "video/mp4" : "image/jpeg"),
           name: d.name,
           size: d.size,
+          ...(d.thumb_path ? { thumb_path: d.thumb_path } : {}),
+          ...(d.editMeta ? { editMeta: d.editMeta } : {}),
         }));
       if (next.length > 0) {
         attaches = [...attaches, ...next];
@@ -1520,68 +1524,61 @@
     if (isPickingNativeFile) return;
     isPickingNativeFile = true;
     const unregisterPickBack = registerBackHandler(() => false);
-    const response = await invoke("pick", type !== "FILE" ? { type } : null)
-      .catch(() => null)
-      .finally(() => {
-        isPickingNativeFile = false;
-        unregisterPickBack();
-      });
+    const isMediaPick = type === "MEDIA" || type === "PHOTO" || type === "VIDEO";
 
-    if (!response || response === "CANCEL") return;
-    const { uri, mime_type: mime, name } = response;
-    const path = decodeURIComponent(uri);
-
-    let resolvedType = type;
-    if (type === "MEDIA") {
-      const isVid =
-        (mime && mime.startsWith("video/")) ||
-        /\.(mp4|avi|mov|mkv|webm|3gp|ts|m4v)$/i.test(name || path);
-      resolvedType = isVid ? "VIDEO" : "PHOTO";
+    let pickedItems = [];
+    try {
+      if (isMediaPick) {
+        pickedItems = await pickMedia({ type, multiple: true });
+      } else {
+        const res = await pickFile({
+          ...(type !== "FILE" ? { type } : {}),
+          multiple: type === "FILE",
+        });
+        pickedItems = res?.items || [];
+      }
+    } catch (err) {
+      console.error("[Input] pick failed:", err);
+      showAlert(typeof err === "string" ? err : err?.message || "Не удалось открыть выбор файлов");
+      return;
+    } finally {
+      isPickingNativeFile = false;
+      unregisterPickBack();
     }
 
-    if (type === "MEDIA" && (resolvedType === "PHOTO" || resolvedType === "VIDEO")) {
-      const pickedItem = {
-        path,
-        name: name || path.split("/").pop() || (resolvedType === "VIDEO" ? "video.mp4" : "photo.jpg"),
-        mime_type: mime || (resolvedType === "VIDEO" ? "video/mp4" : "image/jpeg"),
-        is_video: resolvedType === "VIDEO",
-        size: 0,
-      };
-      openScreen(ChatMediaEditorScreen, {
-        items: [pickedItem],
+    if (!pickedItems || pickedItems.length === 0) return;
+
+    const visualPicked = pickedItems.filter((it) => {
+      const mime = it.mime_type || it.mime || "";
+      return it.is_video || mime.startsWith("image/") || mime.startsWith("video/");
+    });
+
+    if (isMediaPick && visualPicked.length > 0) {
+      openMediaEditor({
+        items: visualPicked,
         initialIndex: 0,
-        selectedItems: [pickedItem],
+        selectedItems: visualPicked,
         sendAsFiles: false,
-        getMediaUrl: (p) => getProxiedMediaUrl(p) || p,
-        onSend: ({ items: toSend, caption, sendAsFiles: asFiles, sendImmediately, setAsBackground, bgMeta }) => {
-          const mapped = (toSend || [pickedItem]).map((it) => ({
-            type: asFiles ? "FILE" : (it.is_video ? "VIDEO" : "PHOTO"),
-            path: it.path,
-            name: it.name,
-            size: it.size,
-            mime: it.mime_type,
-            is_video: it.is_video,
-          }));
-          handleAttachesSelect({
-            items: mapped,
-            ...(caption ? { caption } : {}),
-            sendImmediately: Boolean(sendImmediately),
-            ...(setAsBackground ? { setAsBackground: true, bgMeta } : {}),
-          });
-        },
+        onConfirm: (payload) => handleAttachesSelect(payload),
       });
       return;
     }
 
     attachesDropout = null;
     closeAttachesSheet();
-    attaches.push({
-      path,
-      type: resolvedType,
-      mime,
-      ...(name ? { name } : {}),
+    const mapped = pickedItems.map((it) => {
+      let resolvedType = type;
+      if (type === "MEDIA") {
+        resolvedType = it.is_video ? "VIDEO" : "PHOTO";
+      }
+      return {
+        path: it.path,
+        type: resolvedType,
+        mime: it.mime_type || it.mime,
+        ...(it.name ? { name: it.name } : {}),
+      };
     });
-    attaches = attaches;
+    attaches = [...attaches, ...mapped];
   }
 
   async function handleCreatePoll(event) {

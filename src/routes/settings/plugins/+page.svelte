@@ -10,6 +10,7 @@
   import { pickFileBytes } from "$lib/utils/filePicker";
   import { invoke } from "@tauri-apps/api/core";
   import { showAlert } from "$lib/utils/alert";
+  import { cachedImg } from "$lib/utils/images";
   import Switch from "$components/common/Switch.svelte";
 
   export let onClose = null;
@@ -280,7 +281,7 @@
               <div class="store-card-header">
                 <div class="store-card-identity">
                   {#if plugin.icon_url}
-                    <img class="store-card-icon-img" src={plugin.icon_url} alt="" />
+                    <img class="store-card-icon-img" use:cachedImg={plugin.icon_url} alt="" />
                   {:else}
                     <div class="store-card-icon-fallback">
                       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

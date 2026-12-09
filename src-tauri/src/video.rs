@@ -3,7 +3,7 @@ use reqwest::header::{
     IF_RANGE, LAST_MODIFIED, RANGE,
 };
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 use std::thread;
 use std::time::Duration;
@@ -74,6 +74,15 @@ fn detect_mime_from_bytes(bytes: &[u8], path: &str) -> String {
     if bytes.starts_with(b"\x1a\x45\xdf\xa3") {
         return "video/webm".to_string();
     }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"heic" || brand == b"heix" || brand == b"heim" || brand == b"heis" || brand == b"mif1" || brand == b"msf1" {
+            return "image/heic".to_string();
+        }
+        if brand == b"avif" || brand == b"avis" {
+            return "image/avif".to_string();
+        }
+    }
     if (bytes.len() >= 8 && &bytes[4..8] == b"ftyp") || bytes.windows(4).any(|w| w == b"ftyp" || w == b"moov") {
         return "video/mp4".to_string();
     }
@@ -124,6 +133,15 @@ fn parse_range(rh: Option<&str>, file_len: u64) -> Option<(u64, u64)> {
 
 fn respond_with_bytes(request: tiny_http::Request, data: Vec<u8>, mime: &str) {
     let file_len = data.len() as u64;
+    respond_with_reader(request, Cursor::new(data), file_len, mime);
+}
+
+fn respond_with_reader<R: Read + Seek>(
+    request: tiny_http::Request,
+    mut reader: R,
+    file_len: u64,
+    mime: &str,
+) {
     let mut range_header = None;
     for h in request.headers() {
         if h.field.as_str().as_str().eq_ignore_ascii_case("Range") {
@@ -152,74 +170,54 @@ fn respond_with_bytes(request: tiny_http::Request, data: Vec<u8>, mime: &str) {
     ];
 
     if let Some((start, end)) = parse_range(range_header.as_deref(), file_len) {
-        let length = (end - start + 1) as usize;
-        let slice = data[start as usize..start as usize + length].to_vec();
-        headers.push(
-            Header::from_bytes(
-                &b"Content-Range"[..],
-                format!("bytes {}-{}/{}", start, end, file_len).as_bytes(),
-            )
-            .unwrap(),
-        );
-        headers.push(
-            Header::from_bytes(
-                &b"Content-Length"[..],
-                length.to_string().as_bytes(),
-            )
-            .unwrap(),
-        );
-        let res = Response::new(
-            206.into(),
-            headers,
-            Cursor::new(slice),
-            Some(length),
-            None,
-        );
-        let _ = request.respond(res);
-        return;
+        if reader.seek(SeekFrom::Start(start)).is_ok() {
+            let length = (end - start + 1) as usize;
+            headers.push(
+                Header::from_bytes(
+                    &b"Content-Range"[..],
+                    format!("bytes {}-{}/{}", start, end, file_len).as_bytes(),
+                )
+                .unwrap(),
+            );
+            headers.push(
+                Header::from_bytes(
+                    &b"Content-Length"[..],
+                    length.to_string().as_bytes(),
+                )
+                .unwrap(),
+            );
+            let res = Response::new(
+                206.into(),
+                headers,
+                reader.take(length as u64),
+                Some(length),
+                None,
+            );
+            let _ = request.respond(res);
+            return;
+        }
     }
 
-    headers.push(Header::from_bytes(
-        &b"Content-Length"[..],
-        file_len.to_string().as_bytes(),
-    ).unwrap());
+    headers.push(
+        Header::from_bytes(&b"Content-Length"[..], file_len.to_string().as_bytes()).unwrap(),
+    );
 
     let res = Response::new(
         200.into(),
         headers,
-        Cursor::new(data),
+        reader,
         Some(file_len as usize),
         None,
     );
     let _ = request.respond(res);
 }
 
-fn handle_local_file(request: tiny_http::Request, mut path: &str) {
-    if let Some(stripped) = path.strip_prefix("file://") {
-        path = stripped;
-    }
-    let fixed_path;
-    let path = if !path.starts_with('/') && !path.contains("://") && !path.starts_with('\\') {
-        let candidate = format!("/{}", path);
-        if std::path::Path::new(&candidate).exists() {
-            fixed_path = candidate;
-            &fixed_path
-        } else {
-            path
-        }
-    } else {
-        path
-    };
-
-    let raw_bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("[VideoProxy] File Not Found: {} (error: {})", path, e);
-            respond_error(request, 404, "File Not Found");
-            return;
-        }
-    };
-
+fn serve_raw_media_bytes(
+    request: tiny_http::Request,
+    raw_bytes: Vec<u8>,
+    source_hint: &str,
+    mime_override: Option<String>,
+) {
     let mut data = if raw_bytes.starts_with(b"ENC") {
         let Some(key) = get_active_crypto_key() else {
             respond_error(request, 404, "Encrypted file locked");
@@ -243,8 +241,168 @@ fn handle_local_file(request: tiny_http::Request, mut path: &str) {
         }
     }
 
-    let mime = detect_mime_from_bytes(&data, path);
+    let mime = mime_override
+        .filter(|m| !m.is_empty() && m != "application/octet-stream")
+        .unwrap_or_else(|| detect_mime_from_bytes(&data, source_hint));
     respond_with_bytes(request, data, &mime);
+}
+
+fn serve_opened_file(
+    request: tiny_http::Request,
+    mut file: std::fs::File,
+    source_hint: &str,
+    mime_override: Option<String>,
+) {
+    let mut head = [0u8; 4096];
+    let head_len = file.read(&mut head).unwrap_or(0);
+    let head_slice = &head[..head_len];
+    let is_enc = head_slice.starts_with(b"ENC");
+    let has_webm_patch = head_slice.starts_with(b"\x1a\x45\xdf\xa3")
+        && head_slice.windows(4).any(|w| w == b"\x53\xc0\x81\x01");
+
+    if !is_enc && !has_webm_patch {
+        if let (Ok(meta), Ok(_)) = (file.metadata(), file.seek(SeekFrom::Start(0))) {
+            let file_len = meta.len();
+            if file_len > 0 {
+                let mime = mime_override
+                    .filter(|m| !m.is_empty() && m != "application/octet-stream")
+                    .unwrap_or_else(|| detect_mime_from_bytes(head_slice, source_hint));
+                respond_with_reader(request, file, file_len, &mime);
+                return;
+            }
+        }
+    }
+
+    let mut raw_bytes = head_slice.to_vec();
+    if let Err(e) = file.read_to_end(&mut raw_bytes) {
+        eprintln!("[VideoProxy] Failed reading {}: {}", source_hint, e);
+        respond_error(request, 500, "Failed to read file");
+        return;
+    }
+    serve_raw_media_bytes(request, raw_bytes, source_hint, mime_override);
+}
+
+#[cfg(target_os = "android")]
+fn handle_content_uri(request: tiny_http::Request, uri_str: &str) {
+    use tauri_plugin_android_fs::{AndroidFsExt, FsUri};
+
+    let Some(app) = VIDEO_APP_HANDLE.get() else {
+        respond_error(request, 503, "Video proxy not initialized");
+        return;
+    };
+
+    let api = app.android_fs();
+    let uri = FsUri::from_uri(uri_str);
+    let mime_hint = api.get_mime_type(&uri).ok();
+    let name_hint = api.get_name_or_last_path_segment(&uri);
+
+    match api.open_file_readable(&uri) {
+        Ok(file) => serve_opened_file(request, file, &name_hint, mime_hint),
+        Err(e) => {
+            eprintln!("[VideoProxy] Cannot open content URI {}: {}", uri_str, e);
+            respond_error(request, 404, "Content URI not readable");
+        }
+    }
+}
+
+fn handle_local_file(request: tiny_http::Request, mut path: &str) {
+    if let Some(stripped) = path.strip_prefix("file://") {
+        path = stripped;
+    }
+    let fixed_path;
+    let path = if !path.starts_with('/') && !path.contains("://") && !path.starts_with('\\') {
+        let candidate = format!("/{}", path);
+        if std::path::Path::new(&candidate).exists() {
+            fixed_path = candidate;
+            &fixed_path
+        } else {
+            path
+        }
+    } else {
+        path
+    };
+
+    match std::fs::File::open(path) {
+        Ok(file) => serve_opened_file(request, file, path, None),
+        Err(e) => {
+            eprintln!("[VideoProxy] File Not Found: {} (error: {})", path, e);
+            respond_error(request, 404, "File Not Found");
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn extract_desktop_video_thumb(source: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    let clean = source.strip_prefix("file://").unwrap_or(source);
+    if clean.is_empty() {
+        return None;
+    }
+    let meta = std::fs::metadata(clean).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let app = VIDEO_APP_HANDLE.get()?;
+    let thumb_dir = app.path().app_cache_dir().ok()?.join("video_thumbs");
+    std::fs::create_dir_all(&thumb_dir).ok()?;
+
+    let mut hasher = Sha256::new();
+    hasher.update(clean.as_bytes());
+    hasher.update(b":");
+    hasher.update(mtime_secs.to_le_bytes());
+    let key = hex::encode(hasher.finalize());
+    let short_key = &key[..32.min(key.len())];
+    let thumb_file = thumb_dir.join(format!("{}.jpg", short_key));
+
+    if let Ok(tmeta) = std::fs::metadata(&thumb_file) {
+        if tmeta.len() > 0 {
+            return Some(thumb_file.to_string_lossy().into_owned());
+        }
+    }
+
+    let tmp_file = thumb_dir.join(format!("{}.tmp.jpg", short_key));
+    for ss in ["0.1", "0"] {
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-ss",
+                ss,
+                "-i",
+                clean,
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=320:-2",
+                "-q:v",
+                "4",
+            ])
+            .arg(&tmp_file)
+            .status()
+            .ok();
+
+        if status.map(|s| s.success()).unwrap_or(false) {
+            if let Ok(m) = std::fs::metadata(&tmp_file) {
+                if m.len() > 0 {
+                    let _ = std::fs::rename(&tmp_file, &thumb_file);
+                    if thumb_file.exists() {
+                        return Some(thumb_file.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp_file);
+    None
 }
 
 fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Client, token: &str) {
@@ -277,6 +435,50 @@ fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Clien
     } else {
         &clean_path
     };
+
+    if let Some(thumb_encoded) = raw_url.strip_prefix("thumb/") {
+        if let Ok(target) = urlencoding::decode(thumb_encoded) {
+            #[cfg(target_os = "android")]
+            {
+                if let (Some(vm), Some(main_class)) = (
+                    crate::notifications::GLOBAL_JVM.get(),
+                    crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
+                ) {
+                    let source = target.into_owned();
+                    if let Ok(Some(thumb_path)) = vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
+                        let j_src = env.new_string(&source)?;
+                        let j_src_obj = jni::objects::JObject::from(j_src);
+                        let obj = env
+                            .call_static_method(
+                                main_class,
+                                jni::jni_str!("extractVideoThumbnailStatic"),
+                                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                                &[jni::objects::JValue::Object(&j_src_obj)],
+                            )?
+                            .l()?;
+                        if obj.is_null() {
+                            return Ok(None);
+                        }
+                        let jstr = env.cast_local::<jni::objects::JString>(obj)?;
+                        Ok(jstr.try_to_string(env).ok())
+                    }) {
+                        handle_local_file(request, &thumb_path);
+                        return;
+                    }
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                if let Some(thumb_path) = extract_desktop_video_thumb(&target) {
+                    handle_local_file(request, &thumb_path);
+                    return;
+                }
+            }
+        }
+        respond_error(request, 404, "Thumbnail unavailable");
+        return;
+    }
+
     let url = match urlencoding::decode(raw_url) {
         Ok(u) => u.into_owned(),
         Err(_) => {
@@ -285,6 +487,11 @@ fn handle_request(request: tiny_http::Request, client: &reqwest::blocking::Clien
         }
     };
 
+    #[cfg(target_os = "android")]
+    if url.starts_with("content://") {
+        handle_content_uri(request, &url);
+        return;
+    }
     if url.starts_with('/') {
         handle_local_file(request, &url);
         return;
