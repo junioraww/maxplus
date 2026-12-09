@@ -333,6 +333,12 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    --search-text-dim: var(--text-muted, #8c93a0);
+  }
+
+  :global([data-theme="light"]) .search-screen,
+  :global(body.light) .search-screen {
+    --search-text-dim: var(--text-secondary, rgba(6, 7, 8, 0.68));
   }
 
   .search-topbar {
@@ -385,7 +391,8 @@
   }
 
   .search-input-field input::placeholder {
-    color: var(--text-subtle, #6d7380);
+    color: var(--search-text-dim);
+    opacity: 1;
   }
 
   .clear-query-btn {
@@ -415,7 +422,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.6px;
-    color: var(--text-muted, #8c93a0);
+    color: var(--search-text-dim);
   }
 
   .phone-result-card {
@@ -468,6 +475,10 @@
     background: var(--bg-hover, rgba(255, 255, 255, 0.05));
   }
 
+  .search-results-body :global(.chat-item:not(.pinned):not(.selected):hover) {
+    background-color: var(--bg-hover, rgba(255, 255, 255, 0.05));
+  }
+
   .local-contact-name {
     font-size: 15px;
     color: var(--text-primary, #ffffff);
@@ -477,7 +488,7 @@
   .no-results-msg {
     padding: 40px 20px;
     text-align: center;
-    color: var(--text-muted, #6d7380);
+    color: var(--search-text-dim);
     font-size: 15px;
   }
 </style>
