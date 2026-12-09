@@ -604,8 +604,8 @@
   }
 
   .dots-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--text-primary, #ffffff);
+    background: var(--settings-card-hover);
+    color: var(--settings-text-primary);
   }
 
   .fixed-menu-backdrop {
@@ -659,7 +659,7 @@
   }
 
   .dropdown-item:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--settings-card-hover);
   }
 
   .dropdown-item.danger {
@@ -694,7 +694,7 @@
   }
 
   .recommendation-row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--settings-card-hover);
   }
 
   .add-circle-btn {

@@ -56,7 +56,7 @@
     line-height: 16px;
     font-weight: 400;
     letter-spacing: 0.025em;
-    color: var(--text-color, #e4e7eb);
+    color: var(--text-primary);
     max-width: 62px;
     text-align: center;
     white-space: nowrap;

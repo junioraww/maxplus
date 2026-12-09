@@ -894,7 +894,7 @@
     height: 32px;
     border-radius: 12px;
     border: none;
-    background: var(--bg-surface-subtle, rgba(255, 255, 255, 0.08));
+    background: var(--bg-surface-secondary);
     color: var(--text-primary, #ffffff);
     display: flex;
     align-items: center;

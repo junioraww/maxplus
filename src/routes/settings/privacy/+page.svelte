@@ -1009,7 +1009,7 @@
   }
 
   .blacklist-count {
-    color: #888;
+    color: var(--settings-text-muted);
     font-size: 1rem;
     font-weight: 500;
   }

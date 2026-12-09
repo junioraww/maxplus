@@ -449,7 +449,7 @@
     margin: 0;
     font-size: 0.95rem;
     font-weight: 600;
-    color: #aaa;
+    color: var(--settings-text-muted);
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }

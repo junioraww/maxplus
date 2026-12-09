@@ -475,9 +475,9 @@
   .card {
     width: 100%;
     max-width: 380px;
-    background: #24252a;
+    background: var(--settings-card-bg);
     border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--settings-separator);
     padding: 24px;
     display: flex;
     flex-direction: column;
@@ -605,52 +605,52 @@
   }
 
   .primary-btn {
-    background: #3390ec;
-    color: white;
+    background: var(--settings-accent);
+    color: var(--accent-contrast, #ffffff);
   }
 
   .primary-btn:hover:not(:disabled) {
-    background: #2b7ecf;
+    background: var(--settings-accent-hover);
   }
 
   .secondary-btn {
-    background: rgba(255, 255, 255, 0.06);
-    color: #ddd;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--settings-card-elevated);
+    color: var(--settings-text-primary);
+    border: 1px solid var(--settings-separator);
   }
 
   .secondary-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--settings-card-hover);
   }
 
   .danger-btn {
-    background: rgba(239, 68, 68, 0.15);
-    color: #ff595a;
-    border: 1px solid rgba(239, 68, 68, 0.25);
+    background: var(--settings-danger-subtle);
+    color: var(--settings-danger);
+    border: 1px solid var(--settings-danger);
   }
 
   .danger-btn:hover:not(:disabled) {
-    background: rgba(239, 68, 68, 0.25);
+    opacity: 0.85;
   }
 
   .text-btn {
     background: transparent;
-    color: #888;
+    color: var(--settings-text-muted);
     height: 36px;
   }
 
   .text-btn:hover:not(:disabled) {
-    color: #bbb;
+    color: var(--settings-text-primary);
   }
 
   .cooldown-text {
     text-align: center;
     font-size: 0.85rem;
-    color: #888;
+    color: var(--settings-text-muted);
   }
 
   .status-msg {
-    color: #888;
+    color: var(--settings-text-muted);
     font-size: 0.95rem;
   }
 

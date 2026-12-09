@@ -837,7 +837,7 @@
   .bypass-chip-remove {
     background: transparent;
     border: none;
-    color: #9ca3af;
+    color: var(--settings-text-muted);
     font-size: 11px;
     cursor: pointer;
     padding: 0 2px;
@@ -946,7 +946,7 @@
   }
 
   .status-label {
-    color: #9ca3af;
+    color: var(--settings-text-secondary);
   }
 
   .status-val {
