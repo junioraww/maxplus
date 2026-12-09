@@ -190,7 +190,7 @@ async function processStegoQueue() {
   while (stegoQueue.length > 0) {
     const item = stegoQueue.shift();
     try {
-      await scanSingleAvatarStego(item.url, item.targetId);
+      await scanSingleAvatarStego(item.url, item.targetId, item.stableKey || null);
     } catch {}
     if (stegoQueue.length > 0) {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -199,10 +199,10 @@ async function processStegoQueue() {
   isProcessingStegoQueue = false;
 }
 
-async function scanSingleAvatarStego(url, targetId) {
+async function scanSingleAvatarStego(url, targetId, stableKey = null) {
   if (!url || !targetId || typeof document === "undefined") return;
   const numTargetId = Number(targetId);
-  const resolvedUrl = (await getAssetUrl(url).catch(() => null)) || url;
+  const resolvedUrl = (await getAssetUrl(url, null, stableKey).catch(() => null)) || url;
   let img = new Image();
   img.crossOrigin = "anonymous";
   const loaded = await new Promise((resolve) => {
@@ -301,16 +301,16 @@ export function invalidateStegoScan(targetId) {
   }
 }
 
-export function inspectAvatarStego(url, targetId, priority = false) {
+export function inspectAvatarStego(url, targetId, priority = false, stableKey = null) {
   if (!url || !targetId) return;
   const numTargetId = Number(targetId);
-  const key = `${numTargetId}_${url}`;
+  const key = `${numTargetId}_${stableKey || url}`;
   if (scannedStegoKeys.has(key)) return;
   scannedStegoKeys.add(key);
   if (priority) {
-    stegoQueue.unshift({ url, targetId: numTargetId });
+    stegoQueue.unshift({ url, targetId: numTargetId, stableKey });
   } else {
-    stegoQueue.push({ url, targetId: numTargetId });
+    stegoQueue.push({ url, targetId: numTargetId, stableKey });
   }
   if (!isProcessingStegoQueue) {
     setTimeout(processStegoQueue, priority ? 0 : 30);

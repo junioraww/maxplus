@@ -1,11 +1,8 @@
 package me.junioraww.max
 
 import android.app.Activity
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -14,28 +11,19 @@ import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import android.util.Log
-import android.util.Size
 import android.view.WindowManager
 import android.webkit.GeolocationPermissions
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.net.NetworkInterface
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class MainActivity : TauriActivity() {
   companion object {
@@ -249,119 +237,43 @@ class MainActivity : TauriActivity() {
     @JvmStatic
     fun hasMediaPermissionStatic(): Boolean {
       val ctx = getApplicationContextStatic() ?: return false
-      return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-          ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-      } else {
-        ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-      }
+      return MediaGalleryBridge.hasAnyMediaPermission(ctx)
+    }
+
+    @JvmStatic
+    fun getMediaPermissionStateStatic(): String {
+      val ctx = getApplicationContextStatic() ?: return "denied"
+      return MediaGalleryBridge.getPermissionState(ctx)
     }
 
     @JvmStatic
     fun requestMediaPermissionStatic(): Boolean {
-      if (hasMediaPermissionStatic()) return true
-      val inst = instance ?: return false
-      val latch = CountDownLatch(1)
-      inst.pendingMediaPermLatch = latch
-      val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        arrayOf(
-          android.Manifest.permission.READ_MEDIA_IMAGES,
-          android.Manifest.permission.READ_MEDIA_VIDEO
-        )
-      } else {
-        arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-      }
-      inst.runOnUiThread {
-        try {
-          inst.mediaPermissionLauncher.launch(perms)
-        } catch (_: Throwable) {
-          inst.pendingMediaPermLatch = null
-          latch.countDown()
-        }
-      }
-      try {
-        latch.await(60, TimeUnit.SECONDS)
-      } catch (_: InterruptedException) {}
-      return hasMediaPermissionStatic()
+      val state = requestMediaPermissionStateStatic()
+      return state == "full" || state == "limited"
+    }
+
+    @JvmStatic
+    fun requestMediaPermissionStateStatic(): String {
+      val inst = instance ?: return "denied"
+      return MediaGalleryBridge.requestPermission(inst)
+    }
+
+    @JvmStatic
+    fun openMediaSettingsStatic(): Boolean {
+      val ctx = getApplicationContextStatic() ?: return false
+      return MediaGalleryBridge.openAppSettings(ctx)
     }
 
     @JvmStatic
     fun getRecentMediaJsonStatic(limit: Int): String {
       val ctx = getApplicationContextStatic() ?: return "[]"
-      if (!hasMediaPermissionStatic()) return "[]"
-      val result = JSONArray()
-      val projection = arrayOf(
-        MediaStore.Files.FileColumns._ID,
-        MediaStore.Files.FileColumns.DATA,
-        MediaStore.Files.FileColumns.DISPLAY_NAME,
-        MediaStore.Files.FileColumns.SIZE,
-        MediaStore.Files.FileColumns.DATE_MODIFIED,
-        MediaStore.Files.FileColumns.MEDIA_TYPE,
-        MediaStore.Files.FileColumns.MIME_TYPE
-      )
-      val thumbDir = File(ctx.cacheDir, "media_thumbs").apply { if (!exists()) mkdirs() }
-      val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?"
-      val selectionArgs = arrayOf(
-        MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
-      )
-      val sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
-      try {
-        ctx.contentResolver.query(
-          MediaStore.Files.getContentUri("external"),
-          projection,
-          selection,
-          selectionArgs,
-          sortOrder
-        )?.use { cursor ->
-          val idCol = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
-          val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
-          val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
-          val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
-          val modCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
-          val typeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
-          val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
-          while (cursor.moveToNext() && result.length() < limit) {
-            val path = if (dataCol >= 0) cursor.getString(dataCol) else null
-            if (path.isNullOrEmpty() || !File(path).exists()) continue
-            val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
-            val mod = if (modCol >= 0) cursor.getLong(modCol) else 0L
-            val isVideo = typeCol >= 0 && cursor.getInt(typeCol) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-            var thumbPath: String? = null
-            if (id >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-              val thumbFile = File(thumbDir, "thumb_${id}_${mod}.jpg")
-              if (!thumbFile.exists()) {
-                try {
-                  val baseUri = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                  val contentUri = ContentUris.withAppendedId(baseUri, id)
-                  val bmp = ctx.contentResolver.loadThumbnail(contentUri, Size(240, 240), null)
-                  FileOutputStream(thumbFile).use { out ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
-                  }
-                  bmp.recycle()
-                } catch (_: Throwable) {
-                  thumbFile.delete()
-                }
-              }
-              if (thumbFile.exists() && thumbFile.length() > 0L) {
-                thumbPath = thumbFile.absolutePath
-              }
-            }
-            val obj = JSONObject()
-            obj.put("path", path)
-            if (thumbPath != null) obj.put("thumb_path", thumbPath)
-            obj.put("name", (if (nameCol >= 0) cursor.getString(nameCol) else null) ?: File(path).name)
-            obj.put("size", if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L)
-            obj.put("modified", mod)
-            obj.put("is_video", isVideo)
-            obj.put("mime_type", (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: if (isVideo) "video/mp4" else "image/jpeg")
-            result.put(obj)
-          }
-        }
-      } catch (e: Throwable) {
-        Log.e("MaxPlus", "getRecentMediaJsonStatic error", e)
-      }
-      return result.toString()
+      return MediaGalleryBridge.queryRecentMediaJson(ctx, limit)
+    }
+
+    @JvmStatic
+    fun extractVideoThumbnailStatic(source: String): String? {
+      val ctx = getApplicationContextStatic() ?: return null
+      return MediaGalleryBridge.extractVideoThumbnail(ctx, source)
     }
 
     @JvmStatic
@@ -487,6 +399,7 @@ class MainActivity : TauriActivity() {
   }
 
   private external fun initJni()
+  private external fun notifyAppResumedNative()
   private external fun notifyChatClickedNative(chatId: Long, account: Long)
   private external fun notifyCallActionNative(action: String, payload: String)
   external fun notifyScreenCaptureResultNative(success: Boolean, port: Int, width: Int, height: Int)
@@ -499,6 +412,18 @@ class MainActivity : TauriActivity() {
   ) {
     pendingMediaPermLatch?.countDown()
     pendingMediaPermLatch = null
+  }
+
+  fun launchMediaPermissions(perms: Array<String>, latch: CountDownLatch) {
+    pendingMediaPermLatch = latch
+    runOnUiThread {
+      try {
+        mediaPermissionLauncher.launch(perms)
+      } catch (_: Throwable) {
+        pendingMediaPermLatch = null
+        latch.countDown()
+      }
+    }
   }
 
   private val screenCaptureLauncher = registerForActivityResult(
@@ -833,6 +758,7 @@ class MainActivity : TauriActivity() {
     }
     handleChatIntent(intent)
     handleCallIntent(intent)
+    ShareBridge.processIntent(applicationContext, intent)
   }
 
   override fun onWebViewCreate(webView: android.webkit.WebView) {
@@ -869,6 +795,7 @@ class MainActivity : TauriActivity() {
     setIntent(intent)
     handleChatIntent(intent)
     handleCallIntent(intent)
+    ShareBridge.processIntent(applicationContext, intent)
   }
 
   override fun onResume() {
@@ -879,6 +806,9 @@ class MainActivity : TauriActivity() {
     if (wallpaperMotionRequested) {
       registerWallpaperSensor(this)
     }
+    try {
+      notifyAppResumedNative()
+    } catch (_: Throwable) {}
   }
 
   override fun onPause() {

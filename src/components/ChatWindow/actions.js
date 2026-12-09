@@ -153,19 +153,50 @@ export async function sendMessage(
     }
   };
 
-  let response;
-  try {
-    response = await get(API).sendMessage(text, chatId, params);
-  } catch (err) {
-    console.error(err);
-    const errText = parseApiError(err);
-    markFailed(errText);
-    if (err?.error === "error.user.restricted.send" || err?.payload?.error === "error.user.restricted.send") {
-      openRestrictedSendSheet();
-    } else {
-      showAlert(errText);
+  const isAttachmentNotReady = (obj) => {
+    const code = obj?.error || obj?.payload?.error || "";
+    if (code === "attachment.not.ready") return true;
+    const rawText = typeof obj?.text === "string" ? obj.text : "";
+    return rawText.includes("attachment.not.ready");
+  };
+
+  const waitAttachReadyOrDelay = async () => {
+    const api = get(API);
+    const pendingIds = (params.attaches || [])
+      .map((a) => a?.videoId ?? a?.fileId)
+      .filter((id) => id != null);
+    if (pendingIds.length > 0 && typeof api?.waitForProcessing === "function") {
+      await Promise.all(pendingIds.map((id) => api.waitForProcessing(id, 4000)));
+      return;
     }
-    throw err;
+    await new Promise((r) => setTimeout(r, 1400));
+  };
+
+  let response;
+  const maxNotReadyRetries = 15;
+  for (let attempt = 0; attempt <= maxNotReadyRetries; attempt++) {
+    try {
+      response = await get(API).sendMessage(text, chatId, params);
+      if (isAttachmentNotReady(response) && attempt < maxNotReadyRetries) {
+        await waitAttachReadyOrDelay();
+        continue;
+      }
+      break;
+    } catch (err) {
+      if (isAttachmentNotReady(err) && attempt < maxNotReadyRetries) {
+        await waitAttachReadyOrDelay();
+        continue;
+      }
+      console.error(err);
+      const errText = parseApiError(err);
+      markFailed(errText);
+      if (err?.error === "error.user.restricted.send" || err?.payload?.error === "error.user.restricted.send") {
+        openRestrictedSendSheet();
+      } else {
+        showAlert(errText);
+      }
+      throw err;
+    }
   }
 
   if (response?.error) {
@@ -194,10 +225,18 @@ export async function sendMessage(
       }));
     }
 
+    const mergedAttaches = Array.isArray(message.attaches)
+      ? message.attaches.map((a, idx) => {
+          const earlyLocal = displayMessageEarlyEntry.attaches?.[idx]?.localPath;
+          return earlyLocal && !a?.localPath ? { ...a, localPath: earlyLocal } : a;
+        })
+      : displayMessageEarlyEntry.attaches;
+
     const fullMsg = {
       ...displayMessageEarlyEntry,
       ...message,
       id: message.id || id,
+      attaches: mergedAttaches,
       elements: (message?.elements && message.elements.length > 0)
         ? message.elements
         : (displayMessageEarlyEntry.elements || []),

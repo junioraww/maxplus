@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from "svelte";
-  import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { pickFile } from "$lib/utils/filePicker";
   import { showAlert } from "$lib/utils/alert";
   import Switch from "$components/common/Switch.svelte";
 
@@ -64,12 +65,10 @@
 
   async function handlePickCover() {
     try {
-      const response = await invoke("pick", { type: "PHOTO" }).catch(() => null);
-      if (response && response !== "CANCEL") {
-        const { uri } = response;
-        const rawPath = decodeURIComponent(uri);
-        coverPath = rawPath;
-        coverPreviewUrl = typeof convertFileSrc === "function" ? convertFileSrc(rawPath) : rawPath;
+      const response = await pickFile({ type: "PHOTO" }).catch(() => null);
+      if (response?.path) {
+        coverPath = response.path;
+        coverPreviewUrl = typeof convertFileSrc === "function" ? convertFileSrc(response.path) : response.path;
         return;
       }
     } catch {}

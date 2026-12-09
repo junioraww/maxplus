@@ -67,108 +67,94 @@ fn unwrap_media_source(raw: &str) -> (Option<String>, Option<String>) {
     (None, Some(s))
 }
 
-#[cfg(target_os = "android")]
+async fn fetch_media_bytes(app: &tauri::AppHandle, url: &str) -> Result<Vec<u8>, String> {
+    let (local_src, remote_url) = unwrap_media_source(url);
+    if let Some(local_path) = local_src {
+        #[cfg(target_os = "android")]
+        if local_path.starts_with("content://") {
+            return read_file(app.clone(), local_path).await;
+        }
+        let _ = app;
+        return tokio::fs::read(&local_path)
+            .await
+            .map_err(|e| e.to_string());
+    }
+    let _ = app;
+    let target = remote_url.unwrap_or_else(|| url.to_string());
+    if target.starts_with("content://") {
+        return read_file(app.clone(), target).await;
+    }
+    let client = crate::session::manager().active_client().http_client().await;
+    client
+        .get(&target)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())
+        .map(|b| b.to_vec())
+}
+
 #[tauri::command]
+#[allow(unused_variables)]
 pub async fn download(
     app: tauri::AppHandle,
     url: String,
     name: String,
 ) -> Result<String, String> {
-    let (local_src, remote_url) = unwrap_media_source(&url);
-    let bytes = if let Some(local_path) = local_src {
-        tokio::fs::read(&local_path)
-            .await
-            .map_err(|e| e.to_string())?
-    } else {
-        let target = remote_url.unwrap_or(url);
-        let client = crate::session::manager().active_client().http_client().await;
-        client.get(&target)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .bytes()
-            .await
-            .map_err(|e| e.to_string())?
-            .to_vec()
-    };
+    let bytes = fetch_media_bytes(&app, &url).await?;
 
-    use tauri_plugin_android_fs::{AndroidFsExt, PublicGeneralPurposeDir};
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_fs::{AndroidFsExt, PublicGeneralPurposeDir};
 
-    let api = app.android_fs_async();
+        let api = app.android_fs_async();
 
-    if !api.public_storage().request_permission().await.map_err(|e| e.to_string())? {
-        return Err("Permission denied".into());
+        if !api.public_storage().request_permission().await.map_err(|e| e.to_string())? {
+            return Err("Permission denied".into());
+        }
+
+        let uri = api
+            .public_storage()
+            .create_new_file_with_pending(
+                None,
+                PublicGeneralPurposeDir::Download,
+                &name,
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut file = api
+            .open_file_writable(&uri)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        use std::io::Write;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        let _ = file.sync_all();
+
+        api.public_storage()
+            .set_pending(&uri, false)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        api.public_storage().scan(&uri).await.ok();
+
+        Ok(uri.uri.as_str().to_string())
     }
 
-    let uri = api
-        .public_storage()
-        .create_new_file_with_pending(
-            None,
-            PublicGeneralPurposeDir::Download,
-            &name,
-            None,
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let mut file = api
-        .open_file_writable(&uri)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    use std::io::Write;
-    file.write_all(&bytes).map_err(|e| e.to_string())?;
-    file.flush().map_err(|e| e.to_string())?;
-    let _ = file.sync_all();
-
-    api.public_storage()
-        .set_pending(&uri, false)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    api.public_storage().scan(&uri).await.ok();
-
-    Ok(uri.uri.as_str().to_string())
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub async fn download(
-    url: String,
-    name: String,
-) -> Result<String, String> {
-    let (local_src, remote_url) = unwrap_media_source(&url);
-    let bytes = if let Some(local_path) = local_src {
-        tokio::fs::read(&local_path)
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut path = dirs::download_dir().ok_or("Cannot find download dir")?;
+        path.push(name);
+        tokio::fs::write(&path, &bytes)
             .await
-            .map_err(|e| e.to_string())?
-    } else {
-        let target = remote_url.unwrap_or(url);
-        let client = crate::session::manager().active_client().http_client().await;
-        client.get(&target)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .bytes()
-            .await
-            .map_err(|e| e.to_string())?
-            .to_vec()
-    };
-
-    use std::io::Write;
-
-    let mut path = dirs::download_dir()
-        .ok_or("Cannot find download dir")?;
-
-    path.push(name);
-
-    let mut file = std::fs::File::create(&path)
-        .map_err(|e| e.to_string())?;
-
-    file.write_all(&bytes)
-        .map_err(|e| e.to_string())?;
-
-    Ok(path.to_string_lossy().to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().to_string())
+    }
 }
 
 fn ensure_mp4_faststart_and_strip_edts(path: &str) {
@@ -279,10 +265,83 @@ fn ensure_mp4_faststart_and_strip_edts(path: &str) {
     }
 }
 
-async fn convert_media_if_needed(path: &str, is_video: bool) -> String {
-    if is_video {
-        ensure_mp4_faststart_and_strip_edts(path);
-        let clean_path = path.strip_prefix("file://").unwrap_or(path);
+#[cfg(target_os = "android")]
+async fn copy_content_uri_to_local_cache(
+    app: &tauri::AppHandle,
+    uri: &tauri_plugin_android_fs::FsUri,
+    orig_name: Option<&str>,
+    mime_type: &str,
+) -> Result<std::path::PathBuf, String> {
+    use tauri_plugin_android_fs::AndroidFsExt;
+
+    let api = app.android_fs_async();
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("local");
+
+    tokio::fs::create_dir_all(&cache_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let name_ext = orig_name
+        .and_then(|n| std::path::Path::new(n).extension())
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.len() <= 16);
+    let guessed_ext = name_ext.or_else(|| {
+        mime_guess::get_mime_extensions_str(mime_type).and_then(|exts| exts.first().copied())
+    });
+    let file_id_name = match guessed_ext {
+        Some(e) => format!("{id}.{e}"),
+        None => id,
+    };
+    let dst = cache_dir.join(&file_id_name);
+
+    let mut reader = api
+        .open_file_readable(uri)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let dst_clone = dst.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), std::io::Error> {
+        let mut writer = std::fs::File::create(dst_clone)?;
+        std::io::copy(&mut reader, &mut writer)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    Ok(dst)
+}
+
+async fn convert_media_if_needed(
+    app: &tauri::AppHandle,
+    path: &str,
+    is_video: bool,
+    orig_name: Option<&str>,
+    mime_hint: Option<&str>,
+) -> String {
+    #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+    let mut working_path = path.to_string();
+
+    #[cfg(target_os = "android")]
+    if is_video && path.starts_with("content://") {
+        use tauri_plugin_android_fs::FsUri;
+        let uri = FsUri::from_uri(path);
+        let mime = mime_hint.unwrap_or("video/mp4");
+        if let Ok(local_copy) = copy_content_uri_to_local_cache(app, &uri, orig_name, mime).await {
+            working_path = local_copy.to_string_lossy().into_owned();
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, orig_name, mime_hint);
+
+    if is_video && !working_path.starts_with("content://") {
+        ensure_mp4_faststart_and_strip_edts(&working_path);
+        let clean_path = working_path.strip_prefix("file://").unwrap_or(&working_path);
         if let Ok(mut bytes) = std::fs::read(clean_path) {
             if bytes.starts_with(b"\x1a\x45\xdf\xa3") {
                 let limit = std::cmp::min(bytes.len(), 4096);
@@ -293,13 +352,12 @@ async fn convert_media_if_needed(path: &str, is_video: bool) -> String {
             }
         }
     }
-    path.to_string()
+
+    working_path
 }
 
-
-
-#[cfg(target_os = "android")]
 #[tauri::command]
+#[allow(unused_variables)]
 pub async fn upload(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -316,16 +374,22 @@ pub async fn upload(
     use tokio::fs::File;
 
     let is_video = attach_type == "VIDEO";
-    let is_audio = attach_type == "AUDIO";
-    let effective_path = if is_audio {
-        convert_media_if_needed(&path, false).await
-    } else if is_video {
-        convert_media_if_needed(&path, true).await
+    let effective_path = if is_video {
+        convert_media_if_needed(
+            &app,
+            &path,
+            true,
+            file_name.as_deref(),
+            mime.as_deref(),
+        )
+        .await
     } else {
         path.clone()
     };
 
+    let clean_fs_path = effective_path.strip_prefix("file://").unwrap_or(&effective_path);
     let file: File = {
+        #[cfg(target_os = "android")]
         if effective_path.starts_with("content://") {
             use tauri_plugin_android_fs::{AndroidFsExt, FsUri};
             let api = app.android_fs_async();
@@ -333,13 +397,18 @@ pub async fn upload(
             let std_file = api.open_file_readable(&uri).await.map_err(|e| e.to_string())?;
             tokio::fs::File::from_std(std_file)
         } else {
-            let std_file = std::fs::File::open(&effective_path).map_err(|e| e.to_string())?;
+            let std_file = std::fs::File::open(clean_fs_path).map_err(|e| e.to_string())?;
+            tokio::fs::File::from_std(std_file)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let std_file = std::fs::File::open(clean_fs_path).map_err(|e| e.to_string())?;
             tokio::fs::File::from_std(std_file)
         }
     };
 
     let upload_name = file_name.unwrap_or_else(|| {
-        std::path::Path::new(&effective_path)
+        std::path::Path::new(clean_fs_path)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("file")
@@ -361,58 +430,39 @@ pub async fn upload(
     }
 }
 
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub async fn upload(
-    state: tauri::State<'_, AppState>,
-    upload_url: String,
-    path: String,
-    attach_type: String,
-    file_id: Option<u64>,
-    video_id: Option<u64>,
-    token: Option<String>,
-    mime: Option<String>,
-    _video_type: Option<i64>,
-    file_name: Option<String>,
-) -> Result<serde_json::Value, String> {
-    use tokio::fs::File;
-
-    let is_video = attach_type == "VIDEO";
-    let is_audio = attach_type == "AUDIO";
-    let effective_path = if is_audio {
-        convert_media_if_needed(&path, false).await
-    } else if is_video {
-        convert_media_if_needed(&path, true).await
-    } else {
-        path.clone()
-    };
-
-    let file: File = {
-        let std_file = std::fs::File::open(&effective_path).map_err(|e| e.to_string())?;
-        tokio::fs::File::from_std(std_file)
-    };
-
-    let upload_name = file_name.unwrap_or_else(|| {
-        std::path::Path::new(&effective_path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-            .to_string()
-    });
-
-    match attach_type.as_str() {
-        "PHOTO" => Ok(state.client().upload_photo(upload_url, file, upload_name, mime).await),
-        "VIDEO" | "AUDIO" => {
-            let video_id = video_id.ok_or("No video_id")?;
-            let token = token.ok_or("No token")?;
-            Ok(state.client().upload_video(upload_url, video_id, token, file, upload_name).await)
-        }
-        "FILE" => {
-            let file_id = file_id.ok_or("No file_id")?;
-            Ok(state.client().upload_file(upload_url, file_id, file, upload_name).await)
-        }
-        _ => Err("Wrong type".into()),
+fn resolve_picked_mime(
+    detected: Option<String>,
+    orig_name: Option<&str>,
+    kind: Option<&str>,
+) -> String {
+    if let Some(m) = detected.filter(|m| !m.is_empty() && m != "application/octet-stream" && m != "*/*") {
+        return m;
     }
+    if let Some(name) = orig_name {
+        let guessed = mime_guess::from_path(name).first_or_octet_stream().to_string();
+        if guessed != "application/octet-stream" {
+            return guessed;
+        }
+    }
+    match kind {
+        Some("PHOTO") | Some("MEDIA") => "image/jpeg".to_string(),
+        Some("VIDEO") => "video/mp4".to_string(),
+        Some("AUDIO") => "audio/mpeg".to_string(),
+        Some("JSON") => "application/json".to_string(),
+        _ => "application/octet-stream".to_string(),
+    }
+}
+
+fn build_pick_result(items: Vec<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let Some(first) = items.first().cloned() else {
+        return Err("CANCEL".into());
+    };
+    Ok(serde_json::json!({
+        "uri": first["uri"].clone(),
+        "mime_type": first["mime_type"].clone(),
+        "name": first["name"].clone(),
+        "items": items
+    }))
 }
 
 #[tauri::command]
@@ -423,26 +473,22 @@ pub async fn pick(
     extensions: Option<Vec<String>>,
     mime: Option<String>,
     name: Option<String>,
+    multiple: Option<bool>,
 ) -> Result<serde_json::Value, String> {
+    let allow_multiple = multiple.unwrap_or(false);
+
     #[cfg(target_os = "android")]
     {
-        use tauri_plugin_android_fs::AndroidFsExt;
         use serde_json::json;
-        use std::path::PathBuf;
-        use tauri::Manager;
-        use tokio::fs;
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let _ = &name;
-        let _ = &extensions;
+        use tauri_plugin_android_fs::{AndroidFsExt, FsUri, VisualMediaTarget};
 
         let api = app.android_fs_async();
-
+        let kind = r#type.as_deref();
         let custom_mime = mime.as_deref();
         let mime_filter: Vec<&str> = if let Some(m) = custom_mime {
             vec![m]
         } else {
-            match r#type.as_deref() {
+            match kind {
                 Some("PHOTO") => vec!["image/*"],
                 Some("VIDEO") => vec!["video/*"],
                 Some("MEDIA") => vec!["image/*", "video/*"],
@@ -452,82 +498,134 @@ pub async fn pick(
             }
         };
 
-        let files = api
-        .picker()
-        .pick_files(None, &mime_filter, false)
-        .await
-        .map_err(|e| e.to_string())?;
+        let visual_target = if custom_mime.is_none() {
+            match kind {
+                Some("PHOTO") => Some(VisualMediaTarget::ImageOnly),
+                Some("VIDEO") => Some(VisualMediaTarget::VideoOnly),
+                Some("MEDIA") => Some(VisualMediaTarget::ImageAndVideo),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let files: Vec<FsUri> = if let Some(target) = visual_target {
+            let use_photo_picker = api
+                .picker()
+                .is_visual_media_picker_available()
+                .await
+                .unwrap_or(false);
+
+            let visual_res = if use_photo_picker {
+                if allow_multiple {
+                    api.picker().pick_visual_medias(target, false).await
+                } else {
+                    api.picker()
+                        .pick_visual_media(target, false)
+                        .await
+                        .map(|opt| opt.into_iter().collect())
+                }
+            } else {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "Visual media picker unavailable",
+                )
+                .into())
+            };
+
+            match visual_res {
+                Ok(list) => list,
+                Err(_) => {
+                    #[allow(deprecated)]
+                    let content_res = if allow_multiple {
+                        api.picker().pick_contents(&mime_filter).await
+                    } else {
+                        api.picker()
+                            .pick_content(&mime_filter)
+                            .await
+                            .map(|opt| opt.into_iter().collect())
+                    };
+                    match content_res {
+                        Ok(list) => list,
+                        Err(_) => {
+                            if allow_multiple {
+                                api.picker()
+                                    .pick_files(None, &mime_filter, false)
+                                    .await
+                                    .map_err(|e| e.to_string())?
+                            } else {
+                                api.picker()
+                                    .pick_file(None, &mime_filter, false)
+                                    .await
+                                    .map_err(|e| e.to_string())?
+                                    .into_iter()
+                                    .collect()
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let doc_res = if allow_multiple {
+                api.picker().pick_files(None, &mime_filter, false).await
+            } else {
+                api.picker()
+                    .pick_file(None, &mime_filter, false)
+                    .await
+                    .map(|opt| opt.into_iter().collect())
+            };
+            match doc_res {
+                Ok(list) => list,
+                Err(first_err) => {
+                    #[allow(deprecated)]
+                    let content_res = if allow_multiple {
+                        api.picker().pick_contents(&mime_filter).await
+                    } else {
+                        api.picker()
+                            .pick_content(&mime_filter)
+                            .await
+                            .map(|opt| opt.into_iter().collect())
+                    };
+                    content_res.map_err(|_| first_err.to_string())?
+                }
+            }
+        };
 
         if files.is_empty() {
             return Err("CANCEL".into());
         }
 
-        let file = files.into_iter().next().unwrap();
+        let mut items = Vec::with_capacity(files.len());
+        for file in files {
+            let resolved_name = api.get_name_or_last_path_segment(&file).await;
+            let orig_name = Some(resolved_name).filter(|n| !n.trim().is_empty());
+            let detected_mime = api.get_mime_type(&file).await.ok();
+            let mime_type = resolve_picked_mime(detected_mime, orig_name.as_deref(), kind);
+            let dst = copy_content_uri_to_local_cache(
+                &app,
+                &file,
+                orig_name.as_deref(),
+                &mime_type,
+            )
+            .await?;
 
-        let mime_type = api
-        .get_mime_type(&file)
-        .await
-        .map_err(|e| e.to_string())?;
+            items.push(json!({
+                "uri": dst.to_string_lossy(),
+                "mime_type": mime_type,
+                "name": orig_name
+            }));
+        }
 
-        let orig_name = api
-        .get_name(&file)
-        .await
-        .ok()
-        .filter(|n| !n.trim().is_empty());
-
-        // cache/local/<uuid>[.<ext>]
-        let cache_dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("local");
-
-        fs::create_dir_all(&cache_dir)
-        .await
-        .map_err(|e| e.to_string())?;
-
-        let id = uuid::Uuid::new_v4().to_string();
-        let ext = orig_name
-        .as_deref()
-        .and_then(|n| std::path::Path::new(n).extension())
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty() && e.len() <= 16);
-        let file_id_name = match ext {
-            Some(e) => format!("{id}.{e}"),
-            None => id,
-        };
-        let dst = cache_dir.join(&file_id_name);
-
-        let mut reader = api
-        .open_file_readable(&file)
-        .await
-        .map_err(|e| e.to_string())?;
-
-        let dst_clone = dst.clone();
-
-        tokio::task::spawn_blocking(move || -> Result<(), std::io::Error> {
-            let mut writer = std::fs::File::create(dst_clone)?;
-            std::io::copy(&mut reader, &mut writer)?;
-            Ok(())
-        })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-
-        Ok(json!({
-            "uri": dst.to_string_lossy(),
-            "mime_type": mime_type,
-            "name": orig_name
-        }))
+        build_pick_result(items)
     }
 
     #[cfg(not(target_os = "android"))]
     {
-        use tauri_plugin_dialog::{DialogExt};
         use serde_json::json;
+        use tauri_plugin_dialog::DialogExt;
 
         let _ = &mime;
-
+        let kind = r#type.as_deref();
         let mut dialog = app.dialog().file();
 
         if let Some(ref exts) = extensions {
@@ -535,39 +633,60 @@ pub async fn pick(
             let label = name.as_deref().unwrap_or("Файлы");
             dialog = dialog.add_filter(label, &ext_slices);
         } else {
-            dialog = match r#type.as_deref() {
-                Some("PHOTO") => dialog.add_filter("Изображения", &["png", "jpeg", "jpg", "gif", "webp", "bmp"]),
-                Some("VIDEO") => dialog.add_filter("Видео", &["mp4", "avi", "mov", "mkv", "webm", "3gp", "ts"]),
-                Some("MEDIA") => dialog.add_filter("Фото и видео", &["png", "jpeg", "jpg", "gif", "webp", "bmp", "mp4", "avi", "mov", "mkv", "webm", "3gp", "ts"]),
-                Some("AUDIO") => dialog.add_filter("Аудио", &["mp3", "ogg", "wav", "m4a", "aac", "flac", "opus", "wma"]),
+            dialog = match kind {
+                Some("PHOTO") => dialog.add_filter(
+                    "Изображения",
+                    &["png", "jpeg", "jpg", "gif", "webp", "bmp", "heic", "heif", "avif"],
+                ),
+                Some("VIDEO") => dialog.add_filter(
+                    "Видео",
+                    &["mp4", "avi", "mov", "mkv", "webm", "3gp", "ts", "m4v"],
+                ),
+                Some("MEDIA") => dialog.add_filter(
+                    "Фото и видео",
+                    &[
+                        "png", "jpeg", "jpg", "gif", "webp", "bmp", "heic", "heif", "avif",
+                        "mp4", "avi", "mov", "mkv", "webm", "3gp", "ts", "m4v",
+                    ],
+                ),
+                Some("AUDIO") => dialog.add_filter(
+                    "Аудио",
+                    &["mp3", "ogg", "wav", "m4a", "aac", "flac", "opus", "wma"],
+                ),
                 Some("JSON") => dialog.add_filter("Конфиг", &["json"]),
                 Some(other) => dialog.add_filter(name.as_deref().unwrap_or("Файлы"), &[other]),
                 None => dialog,
             };
         }
 
-        let file = dialog.blocking_pick_file();
-
-        let Some(file_path) = file else {
-            return Err("CANCEL".into());
+        let picked_paths = if allow_multiple {
+            dialog.blocking_pick_files().unwrap_or_default()
+        } else {
+            dialog.blocking_pick_file().into_iter().collect()
         };
 
-        let path_str = file_path.to_string();
+        if picked_paths.is_empty() {
+            return Err("CANCEL".into());
+        }
 
-        let mime_type = mime_guess::from_path(&path_str)
-        .first_or_octet_stream()
-        .to_string();
+        let mut items = Vec::with_capacity(picked_paths.len());
+        for file_path in picked_paths {
+            let path_str = file_path.to_string();
+            let orig_name = std::path::Path::new(&path_str)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|s| s.to_string());
+            let detected = mime_guess::from_path(&path_str).first_raw().map(|s| s.to_string());
+            let mime_type = resolve_picked_mime(detected, orig_name.as_deref(), kind);
 
-        let orig_name = std::path::Path::new(&path_str)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(|s| s.to_string());
+            items.push(json!({
+                "uri": path_str,
+                "mime_type": mime_type,
+                "name": orig_name
+            }));
+        }
 
-        Ok(json!({
-            "uri": path_str,
-            "mime_type": mime_type,
-            "name": orig_name
-        }))
+        build_pick_result(items)
     }
 }
 
@@ -873,107 +992,79 @@ pub async fn finalize_call_recording(
     Ok(final_str)
 }
 
-#[cfg(target_os = "android")]
+async fn build_zip_bytes(files: HashMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
+    tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        use std::io::{Cursor, Write};
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (filename, content) in files {
+                writer.start_file(filename, options).map_err(|e| e.to_string())?;
+                writer.write_all(&content).map_err(|e| e.to_string())?;
+            }
+            writer.finish().map_err(|e| e.to_string())?;
+        }
+        Ok(buffer.into_inner())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
+#[allow(unused_variables)]
 pub async fn save_trace_zip(
     app: tauri::AppHandle,
     name: String,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
-    use tauri_plugin_android_fs::{AndroidFsExt, PublicGeneralPurposeDir};
-    let api = app.android_fs_async();
-    if !api.public_storage().request_permission().await.map_err(|e| e.to_string())? {
-        return Err("Permission denied".into());
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_fs::{AndroidFsExt, PublicGeneralPurposeDir};
+        let api = app.android_fs_async();
+        if !api.public_storage().request_permission().await.map_err(|e| e.to_string())? {
+            return Err("Permission denied".into());
+        }
+        let uri = api
+            .public_storage()
+            .create_new_file_with_pending(
+                None,
+                PublicGeneralPurposeDir::Download,
+                &name,
+                Some("application/zip"),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        use std::io::Write;
+        let mut file = api
+            .open_file_writable(&uri)
+            .await
+            .map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        api.public_storage().set_pending(&uri, false).await.map_err(|e| e.to_string())?;
+        api.public_storage().scan(&uri).await.ok();
+        return Ok(uri.uri.as_str().to_string());
     }
-    let uri = api
-        .public_storage()
-        .create_new_file_with_pending(
-            None,
-            PublicGeneralPurposeDir::Download,
-            &name,
-            Some("application/zip"),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
 
-    use std::io::Write;
-    let mut file = api
-        .open_file_writable(&uri)
-        .await
-        .map_err(|e| e.to_string())?;
-    file.write_all(&bytes).map_err(|e| e.to_string())?;
-    api.public_storage().set_pending(&uri, false).await.map_err(|e| e.to_string())?;
-    api.public_storage().scan(&uri).await.ok();
-    Ok(uri.uri.as_str().to_string())
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut path = dirs::download_dir().ok_or("Cannot find download dir")?;
+        path.push(&name);
+        tokio::fs::write(&path, &bytes).await.map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().to_string())
+    }
 }
 
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub async fn save_trace_zip(
-    name: String,
-    bytes: Vec<u8>,
-) -> Result<String, String> {
-    use std::io::Write;
-    let mut path = dirs::download_dir().ok_or("Cannot find download dir")?;
-    path.push(&name);
-    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-    file.write_all(&bytes).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().to_string())
-}
-
-#[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn save_trace_archive(
     app: tauri::AppHandle,
     name: String,
     files: HashMap<String, Vec<u8>>,
 ) -> Result<String, String> {
-    let zip_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        use std::io::{Cursor, Write};
-        let mut buffer = Cursor::new(Vec::new());
-        {
-            let mut writer = zip::ZipWriter::new(&mut buffer);
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            for (filename, content) in files {
-                writer.start_file(filename, options).map_err(|e| e.to_string())?;
-                writer.write_all(&content).map_err(|e| e.to_string())?;
-            }
-            writer.finish().map_err(|e| e.to_string())?;
-        }
-        Ok(buffer.into_inner())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
+    let zip_bytes = build_zip_bytes(files).await?;
     save_trace_zip(app, name, zip_bytes).await
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub async fn save_trace_archive(
-    name: String,
-    files: HashMap<String, Vec<u8>>,
-) -> Result<String, String> {
-    let zip_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        use std::io::{Cursor, Write};
-        let mut buffer = Cursor::new(Vec::new());
-        {
-            let mut writer = zip::ZipWriter::new(&mut buffer);
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            for (filename, content) in files {
-                writer.start_file(filename, options).map_err(|e| e.to_string())?;
-                writer.write_all(&content).map_err(|e| e.to_string())?;
-            }
-            writer.finish().map_err(|e| e.to_string())?;
-        }
-        Ok(buffer.into_inner())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    save_trace_zip(name, zip_bytes).await
 }
 
 #[tauri::command]
@@ -999,7 +1090,7 @@ pub async fn save_temp_media(
         .map_err(|e| e.to_string())?;
     let path_str = path.to_string_lossy().to_string();
     if let Some(video) = is_video {
-        let converted = convert_media_if_needed(&path_str, video).await;
+        let converted = convert_media_if_needed(&app, &path_str, video, None, None).await;
         if converted != path_str {
             return Ok(converted);
         }
@@ -1042,6 +1133,247 @@ pub async fn crop_video_note(
         .await
         .map_err(|e| e.to_string())?;
 
+    ensure_mp4_faststart_and_strip_edts(&out_str);
+    Ok(out_str)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BakeVideoEditsParams {
+    pub source_path: String,
+    pub overlay_png_base64: Option<String>,
+    pub audio_path: Option<String>,
+    pub is_still_image: Option<bool>,
+    pub crop_x: Option<u32>,
+    pub crop_y: Option<u32>,
+    pub crop_width: Option<u32>,
+    pub crop_height: Option<u32>,
+    pub target_width: Option<u32>,
+    pub target_height: Option<u32>,
+    pub start_sec: Option<f64>,
+    pub end_sec: Option<f64>,
+    pub filter_id: Option<String>,
+    pub muted: Option<bool>,
+    pub job_id: Option<String>,
+}
+
+fn map_story_filter_to_ffmpeg(filter_id: Option<&str>) -> Option<&'static str> {
+    match filter_id {
+        Some("warm") => Some("eq=saturation=1.4:gamma_r=1.08:gamma_b=0.92"),
+        Some("cool") => Some("hue=h=190:s=1.2"),
+        Some("bw") => Some("hue=s=0"),
+        Some("cyber") => Some("eq=contrast=1.3:saturation=1.8,hue=h=90"),
+        Some("vintage") => Some("colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131,eq=contrast=1.1:brightness=-0.05"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub async fn bake_video_edits(
+    app: tauri::AppHandle,
+    params: BakeVideoEditsParams,
+) -> Result<String, String> {
+    use base64::Engine;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use tauri::{Emitter, Manager};
+
+    let ffmpeg_ok = Command::new("ffmpeg")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ffmpeg_ok {
+        return Err("ffmpeg_unavailable".to_string());
+    }
+
+    let clean_src = params
+        .source_path
+        .strip_prefix("file://")
+        .unwrap_or(&params.source_path)
+        .to_string();
+
+    if !std::path::Path::new(&clean_src).is_file() {
+        return Err("source_not_found".to_string());
+    }
+
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("temp_media");
+    tokio::fs::create_dir_all(&cache_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let uid = uuid::Uuid::new_v4().to_string();
+    let out_path = cache_dir.join(format!("{}_baked.mp4", uid));
+    let out_str = out_path.to_string_lossy().to_string();
+
+    let mut overlay_path: Option<std::path::PathBuf> = None;
+    if let Some(ref b64_raw) = params.overlay_png_base64 {
+        let b64_clean = b64_raw.split(',').next_back().unwrap_or(b64_raw);
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64_clean) {
+            if !bytes.is_empty() {
+                let p = cache_dir.join(format!("{}_overlay.png", uid));
+                tokio::fs::write(&p, bytes).await.map_err(|e| e.to_string())?;
+                overlay_path = Some(p);
+            }
+        }
+    }
+
+    let clean_audio = params
+        .audio_path
+        .as_deref()
+        .map(|a| a.strip_prefix("file://").unwrap_or(a).to_string())
+        .filter(|a| std::path::Path::new(a).is_file());
+
+    let is_still = params.is_still_image.unwrap_or(false);
+    let start_sec = params.start_sec.unwrap_or(0.0).max(0.0);
+    let duration_sec = params
+        .end_sec
+        .filter(|e| e.is_finite() && *e > start_sec + 0.05)
+        .map(|e| (e - start_sec).max(0.1));
+
+    let explicit_target = match (params.target_width, params.target_height) {
+        (Some(w), Some(h)) if w > 1 && h > 1 => Some((w.max(2) & !1, h.max(2) & !1)),
+        _ => None,
+    };
+    let cw = params.crop_width.unwrap_or(0);
+    let ch = params.crop_height.unwrap_or(0);
+    let cx = params.crop_x.unwrap_or(0);
+    let cy = params.crop_y.unwrap_or(0);
+    let muted = params.muted.unwrap_or(false);
+    let job_id = params.job_id.clone();
+
+    let mut v_filters = Vec::new();
+    if cw > 1 && ch > 1 {
+        v_filters.push(format!(
+            "crop='min({},iw)':'min({},ih)':'min({},iw-min({},iw))':'min({},ih-min({},ih))'",
+            cw, ch, cx, cw, cy, ch
+        ));
+    }
+    if let Some((tw, th)) = explicit_target {
+        v_filters.push(format!(
+            "scale={}:{}:force_original_aspect_ratio=decrease:flags=lanczos,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,setsar=1",
+            tw, th, tw, th
+        ));
+    } else {
+        v_filters.push("scale='min(1280,iw)':-2:flags=lanczos,setsar=1".to_string());
+    }
+    if let Some(f) = map_story_filter_to_ffmpeg(params.filter_id.as_deref()) {
+        v_filters.push(f.to_string());
+    }
+    v_filters.push("format=yuv420p".to_string());
+
+    let base_chain = format!("[0:v]{}[vbase]", v_filters.join(","));
+    let (filter_complex, v_map) = if overlay_path.is_some() {
+        if let Some((tw, th)) = explicit_target {
+            (
+                format!("{};[1:v]scale={}:{}[ov];[vbase][ov]overlay=0:0:format=auto[vout]", base_chain, tw, th),
+                "[vout]".to_string(),
+            )
+        } else {
+            (
+                format!("{};[1:v][vbase]scale2ref=w=iw:h=ih[ov][vbase_ref];[vbase_ref][ov]overlay=0:0:format=auto[vout]", base_chain),
+                "[vout]".to_string(),
+            )
+        }
+    } else {
+        (base_chain, "[vbase]".to_string())
+    };
+
+    let overlay_cleanup = overlay_path.clone();
+    let app_clone = app.clone();
+    let out_str_clone = out_str.clone();
+
+    let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let mut cmd = Command::new("ffmpeg");
+        cmd.arg("-y").arg("-v").arg("error");
+        if is_still {
+            cmd.args(["-loop", "1", "-framerate", "24"]);
+        } else if start_sec > 0.02 {
+            cmd.args(["-ss", &format!("{:.3}", start_sec)]);
+        }
+        cmd.arg("-i").arg(&clean_src);
+
+        let mut next_input_idx = 1usize;
+        if let Some(ref ov) = overlay_path {
+            cmd.arg("-i").arg(ov);
+            next_input_idx += 1;
+        }
+        let audio_input_idx = if let Some(ref aud) = clean_audio {
+            cmd.arg("-i").arg(aud);
+            Some(next_input_idx)
+        } else {
+            None
+        };
+
+        if let Some(dur) = duration_sec {
+            cmd.args(["-t", &format!("{:.3}", dur)]);
+        } else if is_still {
+            cmd.args(["-t", "5.0"]);
+        }
+
+        cmd.args(["-filter_complex", &filter_complex]);
+        cmd.args(["-map", &v_map]);
+
+        if let Some(a_idx) = audio_input_idx {
+            cmd.args(["-map", &format!("{}:a:0", a_idx), "-c:a", "aac", "-b:a", "128k", "-shortest"]);
+        } else if muted || is_still {
+            cmd.arg("-an");
+        } else {
+            cmd.args(["-map", "0:a?", "-c:a", "aac", "-b:a", "128k"]);
+        }
+
+        cmd.args([
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "23",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-progress", "pipe:1",
+            "-nostats",
+        ]);
+        cmd.arg(&out_str_clone);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().map_err(|e| format!("ffmpeg spawn failed: {}", e))?;
+        let total_us = duration_sec.unwrap_or(5.0).max(0.1) * 1_000_000.0;
+        if let Some(stdout) = child.stdout.take() {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Some(val) = line.strip_prefix("out_time_us=") {
+                    if let Ok(us) = val.trim().parse::<f64>() {
+                        let ratio = (us / total_us).clamp(0.0, 0.99);
+                        if let Some(ref jid) = job_id {
+                            let _ = app_clone.emit(
+                                "video-bake-progress",
+                                serde_json::json!({ "jobId": jid, "ratio": ratio }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            return Err(format!("ffmpeg failed: {}", stderr));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(ov) = overlay_cleanup {
+        let _ = tokio::fs::remove_file(ov).await;
+    }
+
+    res?;
     ensure_mp4_faststart_and_strip_edts(&out_str);
     Ok(out_str)
 }
@@ -1279,64 +1611,110 @@ pub struct RecentMediaItem {
     pub mime_type: String,
 }
 
+#[cfg(target_os = "android")]
+async fn call_main_bool(method: &'static std::ffi::CStr) -> Result<bool, String> {
+    let Some(method_str) = jni::strings::JNIStr::from_cstr(method) else {
+        return Ok(false);
+    };
+    tokio::task::spawn_blocking(move || {
+        if let (Some(vm), Some(main_class)) = (
+            crate::notifications::GLOBAL_JVM.get(),
+            crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
+        ) {
+            if let Ok(val) = vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
+                env.call_static_method(main_class, method_str, jni::jni_sig!("()Z"), &[])?.z()
+            }) {
+                return val;
+            }
+        }
+        false
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+async fn call_main_string(method: &'static std::ffi::CStr, fallback: &'static str) -> Result<String, String> {
+    let Some(method_str) = jni::strings::JNIStr::from_cstr(method) else {
+        return Ok(fallback.to_string());
+    };
+    tokio::task::spawn_blocking(move || {
+        if let (Some(vm), Some(main_class)) = (
+            crate::notifications::GLOBAL_JVM.get(),
+            crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
+        ) {
+            if let Ok(Some(val)) = vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
+                let obj = env
+                    .call_static_method(
+                        main_class,
+                        method_str,
+                        jni::jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if obj.is_null() {
+                    return Ok(None);
+                }
+                let jstr = env.cast_local::<jni::objects::JString>(obj)?;
+                Ok(jstr.try_to_string(env).ok())
+            }) {
+                return val;
+            }
+        }
+        fallback.to_string()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn check_media_permission() -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
-        return tokio::task::spawn_blocking(|| {
-            if let (Some(vm), Some(main_class)) = (
-                crate::notifications::GLOBAL_JVM.get(),
-                crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-            ) {
-                if let Ok(granted) = vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
-                    env.call_static_method(
-                        main_class,
-                        jni::jni_str!("hasMediaPermissionStatic"),
-                        jni::jni_sig!("()Z"),
-                        &[],
-                    )?
-                    .z()
-                }) {
-                    return granted;
-                }
-            }
-            false
-        })
-        .await
-        .map_err(|e| e.to_string());
+        return call_main_bool(c"hasMediaPermissionStatic").await;
     }
     #[cfg(not(target_os = "android"))]
     Ok(true)
 }
 
 #[tauri::command]
+pub async fn check_media_permission_state() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        return call_main_string(c"getMediaPermissionStateStatic", "denied").await;
+    }
+    #[cfg(not(target_os = "android"))]
+    Ok("full".to_string())
+}
+
+#[tauri::command]
 pub async fn request_media_permission() -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
-        return tokio::task::spawn_blocking(|| {
-            if let (Some(vm), Some(main_class)) = (
-                crate::notifications::GLOBAL_JVM.get(),
-                crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-            ) {
-                if let Ok(granted) = vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
-                    env.call_static_method(
-                        main_class,
-                        jni::jni_str!("requestMediaPermissionStatic"),
-                        jni::jni_sig!("()Z"),
-                        &[],
-                    )?
-                    .z()
-                }) {
-                    return granted;
-                }
-            }
-            false
-        })
-        .await
-        .map_err(|e| e.to_string());
+        return call_main_bool(c"requestMediaPermissionStatic").await;
     }
     #[cfg(not(target_os = "android"))]
     Ok(true)
+}
+
+#[tauri::command]
+pub async fn request_media_permission_state() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        return call_main_string(c"requestMediaPermissionStateStatic", "denied").await;
+    }
+    #[cfg(not(target_os = "android"))]
+    Ok("full".to_string())
+}
+
+#[tauri::command]
+pub async fn open_media_settings() -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        return call_main_bool(c"openMediaSettingsStatic").await;
+    }
+    #[cfg(not(target_os = "android"))]
+    Ok(false)
 }
 
 #[tauri::command]

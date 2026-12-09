@@ -10,5 +10,34 @@
     <string>Microphone access for voice and video notes</string>
     <key>NSMotionUsageDescription</key>
     <string>Motion sensor access for chat wallpaper parallax</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Photo library access to send photos and videos</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Photo library access to save received media</string>
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <false/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+      <dict>
+        <key>CFBundleTypeName</key>
+        <string>Share Media and Files</string>
+        <key>CFBundleTypeRole</key>
+        <string>Viewer</string>
+        <key>LSHandlerRank</key>
+        <string>Alternate</string>
+        <key>LSItemContentTypes</key>
+        <array>
+          <string>public.image</string>
+          <string>public.movie</string>
+          <string>public.audiovisual-content</string>
+          <string>public.audio</string>
+          <string>public.plain-text</string>
+          <string>public.data</string>
+          <string>public.content</string>
+        </array>
+      </dict>
+    </array>
   </dict>
 </plist>

@@ -9,6 +9,7 @@
   import { parseApiError } from "$lib/api/MobileApi";
   import { activeThemeId } from "$lib/stores/theme";
   import { registerBackHandler } from "$lib/utils/backButton";
+  import { cachedImg } from "$lib/utils/images";
 
   let step = 1;
   let error = "";
@@ -211,7 +212,7 @@
             <img src={customAvatarUrl} alt="Аватар" class="custom-avatar-img" />
           {:else if selectedPreset}
             {#if selectedPreset.url}
-              <img src={selectedPreset.url} alt={selectedPreset.name} class="custom-avatar-img" />
+              <img use:cachedImg={selectedPreset.url} alt={selectedPreset.name} class="custom-avatar-img" />
             {:else}
               <span class="preset-emoji-hero">{selectedPreset.emoji || "✨"}</span>
             {/if}
@@ -251,7 +252,7 @@
                   class:selected={selectedPreset?.id === avatar.id}
                   on:click={() => handleSelectPreset(avatar)}
                 >
-                  <img src={avatar.url} alt="Аватар" class="preset-img" />
+                  <img use:cachedImg={avatar.url} alt="Аватар" class="preset-img" />
                   {#if selectedPreset?.id === avatar.id}
                     <div class="preset-check">✓</div>
                   {/if}

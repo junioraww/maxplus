@@ -12,8 +12,9 @@
   let trackEl = null;
   let dragMode = null;
 
-  $: selectedLength = Math.max(0, trimEnd - trimStart);
   $: safeDuration = Math.max(0.1, videoDuration);
+  $: effectiveTrimEnd = trimEnd > trimStart ? trimEnd : safeDuration;
+  $: selectedLength = Math.max(0, effectiveTrimEnd - trimStart);
 
   function formatTime(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
@@ -98,7 +99,7 @@
   <div class="timeline-labels">
     <span>{formatTime(trimStart)}</span>
     <span class="length-pill">{Math.round(selectedLength)}с</span>
-    <span>{formatTime(trimEnd)}</span>
+    <span>{formatTime(effectiveTrimEnd)}</span>
   </div>
 
   <div
@@ -109,7 +110,7 @@
   >
     <div
       class="timeline-range-highlight"
-      style="left: {(trimStart / safeDuration) * 100}%; width: {((trimEnd - trimStart) / safeDuration) * 100}%;"
+      style="left: {(trimStart / safeDuration) * 100}%; width: {((effectiveTrimEnd - trimStart) / safeDuration) * 100}%;"
     ></div>
 
     <div
@@ -123,7 +124,7 @@
 
     <div
       class="trim-handle trim-handle-right"
-      style="left: {(trimEnd / safeDuration) * 100}%;"
+      style="left: {(effectiveTrimEnd / safeDuration) * 100}%;"
     >
       <div class="handle-bracket bracket-right">
         <span class="grip-line"></span>
@@ -142,6 +143,8 @@
     width: 100%;
     max-width: 440px;
     margin: 0 auto;
+    padding: 0 18px;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -174,7 +177,7 @@
     height: 40px;
     background: #1c1d22;
     border-radius: 10px;
-    overflow: hidden;
+    overflow: visible;
     cursor: pointer;
     border: 1px solid rgba(255, 255, 255, 0.12);
   }

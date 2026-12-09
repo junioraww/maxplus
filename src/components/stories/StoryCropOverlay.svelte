@@ -6,19 +6,46 @@
   export let containerWidth = 360;
   export let containerHeight = 640;
   export let imageBounds = null;
+  export let aspectRatio = null;
 
   const dispatch = createEventDispatcher();
 
+  let rootEl = null;
   let tempCrop = { ...crop };
   let isInteracting = false;
   let activeHandle = null;
   let startPointer = { x: 0, y: 0 };
   let startCrop = { ...crop };
+  let lastAspectRatio = aspectRatio;
+
+  $: if (!isInteracting && crop) {
+    tempCrop = { ...crop };
+  }
 
   $: imgX = imageBounds && imageBounds.w ? imageBounds.x : 0;
   $: imgY = imageBounds && imageBounds.h ? imageBounds.y : 0;
   $: imgW = imageBounds && imageBounds.w ? imageBounds.w : (containerWidth || 360);
   $: imgH = imageBounds && imageBounds.h ? imageBounds.h : (containerHeight || 640);
+
+  $: if (aspectRatio !== lastAspectRatio) {
+    lastAspectRatio = aspectRatio;
+    if (aspectRatio && aspectRatio > 0 && imgW > 0 && imgH > 0) {
+      const containerAspect = imgW / imgH;
+      let w = 1;
+      let h = containerAspect / aspectRatio;
+      if (h > 1) {
+        h = 1;
+        w = aspectRatio / containerAspect;
+      }
+      tempCrop = {
+        x: Math.max(0, (1 - w) / 2),
+        y: Math.max(0, (1 - h) / 2),
+        w: Math.min(1, w),
+        h: Math.min(1, h),
+      };
+      dispatch("change", { crop: { ...tempCrop }, isModified: w < 0.99 || h < 0.99 });
+    }
+  }
 
   $: boxLeft = imgX + tempCrop.x * imgW;
   $: boxTop = imgY + tempCrop.y * imgH;
@@ -43,9 +70,13 @@
     if (!isInteracting || !activeHandle) return;
     e.stopPropagation();
 
-    const dx = (e.clientX - startPointer.x) / (imgW || 1);
-    const dy = (e.clientY - startPointer.y) / (imgH || 1);
-    const minSize = 0.15;
+    const rootRect = rootEl?.getBoundingClientRect?.();
+    const scaleX = rootRect && containerWidth > 0 ? rootRect.width / containerWidth : 1;
+    const scaleY = rootRect && containerHeight > 0 ? rootRect.height / containerHeight : 1;
+
+    const dx = (e.clientX - startPointer.x) / ((imgW || 1) * (scaleX || 1));
+    const dy = (e.clientY - startPointer.y) / ((imgH || 1) * (scaleY || 1));
+    const minSize = 0.12;
 
     let { x, y, w, h } = startCrop;
 
@@ -68,6 +99,33 @@
       }
       if (activeHandle.includes("b")) {
         h = Math.max(minSize, Math.min(1 - startCrop.y, startCrop.h + dy));
+      }
+
+      if (aspectRatio && aspectRatio > 0 && imgW > 0 && imgH > 0) {
+        const normAspect = aspectRatio / (imgW / imgH);
+        if (activeHandle === "l" || activeHandle === "r" || activeHandle.length === 2) {
+          h = w / normAspect;
+          if (y + h > 1) {
+            h = 1 - y;
+            w = h * normAspect;
+          }
+        } else {
+          w = h * normAspect;
+          if (x + w > 1) {
+            w = 1 - x;
+            h = w / normAspect;
+          }
+        }
+        if (w < minSize) {
+          w = minSize;
+          h = w / normAspect;
+        }
+        if (h < minSize) {
+          h = minSize;
+          w = h * normAspect;
+        }
+        x = Math.max(0, Math.min(1 - w, x));
+        y = Math.max(0, Math.min(1 - h, y));
       }
     }
 
@@ -101,7 +159,7 @@
   }
 </script>
 
-<div class="crop-overlay-root" transition:fade={{ duration: 150 }}>
+<div bind:this={rootEl} class="crop-overlay-root" transition:fade={{ duration: 150 }}>
   <div class="mask-top" style="height: {boxTop}px;"></div>
   <div class="mask-bottom" style="top: {boxTop + boxHeight}px;"></div>
   <div class="mask-left" style="top: {boxTop}px; height: {boxHeight}px; width: {boxLeft}px;"></div>

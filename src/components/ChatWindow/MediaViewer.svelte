@@ -5,13 +5,22 @@
   import { registerBackHandler } from "$lib/utils/backButton";
 
   import { get } from "svelte/store";
-  import { getAssetUrl, getProxiedMediaUrl, isProxiedMediaUrl, unwrapProxiedMediaUrl } from "$lib/utils/images";
+  import {
+    buildStableMediaKey,
+    getAssetUrl,
+    getProxiedMediaUrl,
+    isProxiedMediaUrl,
+    unwrapProxiedMediaUrl,
+  } from "$lib/utils/images";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { getChatSettings } from "$lib/stores/messages";
+  import { clientSettings, updateClientSetting } from "$lib/stores/clientSettings";
   import { resolveSenderDisplayName, fetchSenderDisplayName } from "$lib/stores/mediaPlayback";
   import { openStoryComposer } from "$lib/stores/stories";
-  import { openDropout, layerStack } from "$lib/services/layerManager";
+  import { openDropout, openSheet, layerStack } from "$lib/services/layerManager";
   import MediaViewerMoreMenu from "$components/ChatWindow/MediaViewerMoreMenu.svelte";
+  import PlaybackSettingsBottomSheet from "$components/ChatWindow/PlaybackSettingsBottomSheet.svelte";
+  import FittedVideo from "$components/common/FittedVideo.svelte";
   import API from "$lib/stores/api";
 
   export let index = 0;
@@ -35,13 +44,21 @@
   let paused = true;
   let currentTime = 0;
   let duration = 0;
-  let volume = 1;
-  let playbackRate = 1;
+  let isMuted = false;
+  let loop = $clientSettings?.loopVideo !== false;
+  let rememberSpeed = Boolean($clientSettings?.rememberVideoPlaybackSpeed);
+  let basePlaybackRate = (() => {
+    const saved = Number($clientSettings?.videoPlaybackSpeed);
+    return rememberSpeed && !isNaN(saved) && saved >= 0.2 && saved <= 3.0 ? saved : 1;
+  })();
+  let playbackRate = basePlaybackRate;
   let showControls = true;
   let controlsTimeout;
   let isMetadataLoaded = false;
   let isVideoReady = false;
-  let loop = false;
+  let infoPanelHeight = 0;
+  let stageW = 0;
+  let stageH = 0;
 
   let windowWidth = typeof window !== "undefined" ? window.innerWidth : 1000;
   let windowHeight = typeof window !== "undefined" ? window.innerHeight : 800;
@@ -53,6 +70,7 @@
   let videoCache = {};
   let resolvedMediaMap = {};
   let isLoading = false;
+  let videoHasError = false;
 
   let scale = 1;
   let x = 0;
@@ -73,10 +91,17 @@
   let hiddenOriginEl = null;
   const initialIndex = index;
 
+  let currentIndex = index;
+  let lastPropIndex = index;
+  $: if (index !== lastPropIndex) {
+    lastPropIndex = index;
+    currentIndex = index;
+  }
+
   let encryptedVideoSrc = null;
-  $: currentMedia = allMedia[index];
-  $: prevMedia = index > 0 ? allMedia[index - 1] : null;
-  $: nextMedia = index < allMedia.length - 1 ? allMedia[index + 1] : null;
+  $: currentMedia = allMedia[currentIndex];
+  $: prevMedia = currentIndex > 0 ? allMedia[currentIndex - 1] : null;
+  $: nextMedia = currentIndex < allMedia.length - 1 ? allMedia[currentIndex + 1] : null;
   $: effectiveVideoSrc = (currentMedia?.videoId ? videoCache[currentMedia.videoId] : null) || (currentMedia?._type === "VIDEO" ? (getProxiedMediaUrl(currentMedia.localPath || currentMedia.baseUrl) || encryptedVideoSrc) : null);
 
   let unregisterBack = null;
@@ -92,8 +117,8 @@
     });
   }
 
-  $: if (typeof onIndexChange === "function" && index !== undefined) {
-    onIndexChange(index);
+  $: if (typeof onIndexChange === "function" && currentIndex !== undefined) {
+    onIndexChange(currentIndex);
   }
 
   function restoreHiddenOrigin(smooth = false) {
@@ -194,6 +219,19 @@
 
   let videoMetaVersion = 0;
 
+  function computeFittedBox(natW, natH, vw, vh) {
+    const maxW = stageW > 0 ? stageW : vw;
+    const maxH = stageH > 0 ? stageH : Math.max(120, vh - 98);
+    if (natW > 0 && natH > 0) {
+      const ratio = Math.min(maxW / natW, maxH / natH);
+      return {
+        width: Math.max(1, Math.round(natW * ratio)),
+        height: Math.max(1, Math.round(natH * ratio)),
+      };
+    }
+    return null;
+  }
+
   function getTargetMediaBox(mediaItem = currentMedia) {
     const { cx, cy } = getStageCenter();
     const activeEl = mainMediaEl || videoElement;
@@ -201,18 +239,34 @@
     let natH = (videoElement?.videoHeight || 0) || (activeEl?.naturalHeight || 0) || mediaItem?.height || 0;
     const vw = windowWidth || window.innerWidth;
     const vh = windowHeight || window.innerHeight;
-    const maxW = vw * 0.95;
-    const maxH = vh * 0.80;
-    if (natW > 0 && natH > 0) {
-      const ratio = Math.min(maxW / natW, maxH / natH, 1);
-      return { width: Math.round(natW * ratio), height: Math.round(natH * ratio), cx, cy };
+    const fitted = computeFittedBox(natW, natH, vw, vh);
+    if (fitted) {
+      return { ...fitted, cx, cy };
     }
     if (activeEl && activeEl.offsetWidth > 0 && activeEl.offsetHeight > 0) {
+      const elFitted = computeFittedBox(activeEl.offsetWidth, activeEl.offsetHeight, vw, vh);
+      if (elFitted) return { ...elFitted, cx, cy };
       return { width: activeEl.offsetWidth, height: activeEl.offsetHeight, cx, cy };
     }
+    const maxW = vw * 0.95;
+    const maxH = vh * 0.80;
     const size = Math.min(maxW, maxH, 540);
     return { width: size, height: size, cx, cy };
   }
+
+  $: fittedVideoSizeStyle = (() => {
+    void videoMetaVersion;
+    if (currentMedia?._type !== "VIDEO") return "";
+    const vw = stageW > 0 ? stageW : (windowWidth || (typeof window !== "undefined" ? window.innerWidth : 800));
+    const vh = stageH > 0 ? stageH : (windowHeight || (typeof window !== "undefined" ? window.innerHeight : 600));
+    const natW = (videoElement?.videoWidth || 0) || (mainMediaEl?.naturalWidth || 0) || Number(currentMedia?.width || 0);
+    const natH = (videoElement?.videoHeight || 0) || (mainMediaEl?.naturalHeight || 0) || Number(currentMedia?.height || 0);
+    const box = computeFittedBox(natW, natH, vw, vh);
+    if (box) {
+      return `width: ${box.width}px; height: ${box.height}px; max-width: none; max-height: none;`;
+    }
+    return "";
+  })();
 
   function buildHeroTransform(rect, target, radiusPx) {
     const scale = Math.max(
@@ -236,7 +290,7 @@
   }
 
   onMount(async () => {
-    const el = findElementForSlide(index);
+    const el = findElementForSlide(currentIndex);
     if (el && currentMedia) {
       const thumbImg = el.querySelector?.("img, video");
       const key = getMediaKey(currentMedia);
@@ -269,6 +323,14 @@
           mainMediaEl.addEventListener("error", done, { once: true });
           setTimeout(done, 90);
         });
+      } else if (currentMedia?._type === "VIDEO" && videoElement && !videoElement.videoWidth) {
+        await new Promise((res) => {
+          const done = () => res();
+          videoElement.addEventListener("loadedmetadata", done, { once: true });
+          videoElement.addEventListener("error", done, { once: true });
+          setTimeout(done, 120);
+        });
+        videoMetaVersion++;
       }
 
       const target = getTargetMediaBox(currentMedia);
@@ -301,7 +363,7 @@
     stopAnim();
     stopSlideAnim();
 
-    const targetEl = findElementForSlide(index);
+    const targetEl = findElementForSlide(currentIndex);
     const rect = getVisibleRect(targetEl);
     if (rect) {
       if (hiddenOriginEl && hiddenOriginEl !== targetEl) {
@@ -320,7 +382,8 @@
         heroOverlayClipStyle = "clip-path: inset(0px 0px 0px 0px);";
       }
 
-      heroStyle = `transform: translate3d(calc(-50% + ${x}px), calc(-50% + ${y}px), 0) scale(${scale}); clip-path: inset(0px 0px 0px 0px round 0px); border-radius: 0px; transition: none;`;
+      const currentDismissScale = dragDismissScale;
+      heroStyle = `transform: translate3d(calc(-50% + ${x}px), calc(-50% + ${y}px), 0) scale(${currentDismissScale}); clip-path: inset(0px 0px 0px 0px round 0px); border-radius: 0px; transition: none;`;
       requestAnimationFrame(() => {
         backdropOpacity = 0;
         uiOpacity = 0;
@@ -417,11 +480,12 @@
       }).catch(() => {});
     } else if (media._type === "VIDEO") {
       const thumb = media.thumbnail || media.baseUrl;
+      const vthumbKey = buildStableMediaKey(media, "vthumb");
       if (thumb) {
         if (thumb.startsWith("data:") || thumb.startsWith("blob:") || isProxiedMediaUrl(thumb)) {
           resolvedMediaMap = { ...resolvedMediaMap, [key]: thumb };
         } else {
-          getAssetUrl(thumb).then((url) => {
+          getAssetUrl(thumb, null, vthumbKey).then((url) => {
             resolvedMediaMap = { ...resolvedMediaMap, [key]: url || getProxiedMediaUrl(thumb) };
           }).catch(() => {
             resolvedMediaMap = { ...resolvedMediaMap, [key]: getProxiedMediaUrl(thumb) };
@@ -437,9 +501,9 @@
     if (nextMedia) ensureSlideResolved(nextMedia);
   }
 
-  $: if (hiddenOriginEl && index !== initialIndex) {
+  $: if (hiddenOriginEl && currentIndex !== initialIndex) {
     restoreHiddenOrigin(true);
-    const nextEl = findElementForSlide(index);
+    const nextEl = findElementForSlide(currentIndex);
     if (nextEl && getVisibleRect(nextEl)) {
       hiddenOriginEl = nextEl;
       if (hiddenOriginEl.style) {
@@ -448,7 +512,7 @@
       }
     }
   } else if (!hiddenOriginEl && heroPhase === "idle") {
-    const curEl = findElementForSlide(index);
+    const curEl = findElementForSlide(currentIndex);
     if (curEl && getVisibleRect(curEl)) {
       hiddenOriginEl = curEl;
       if (hiddenOriginEl.style) {
@@ -503,16 +567,20 @@
     }
   }
 
-  $: if (index !== undefined) {
+  let retriedVideoError = false;
+
+  $: if (currentIndex !== undefined) {
     isMetadataLoaded = false;
     isVideoReady = false;
+    videoHasError = false;
+    retriedVideoError = false;
     duration = currentMedia?.duration
       ? (currentMedia.duration > 1000 ? currentMedia.duration / 1000 : currentMedia.duration)
       : 0;
     currentTime = 0;
-    playbackRate = 1;
+    playbackRate = basePlaybackRate;
     showControls = true;
-    paused = true;
+    paused = currentMedia?._type === "VIDEO" ? false : true;
     scale = 1;
     x = 0;
     y = 0;
@@ -576,15 +644,20 @@
         videoId,
         targetToken,
       );
-      const qualityPriority = ["MP4_1080", "MP4_720", "MP4_480", "MP4_360"];
+      const qualityPriority = ["MP4_1080", "MP4_720", "MP4_480", "MP4_360", "MP4_240", "MP4_144", "EXTERNAL", "url", "baseUrl", "fileUrl"];
       let videoUrl = null;
       for (const quality of qualityPriority) {
-        if (response[quality]) {
+        if (response && response[quality]) {
           videoUrl = response[quality];
           break;
         }
       }
-      if (!videoUrl && response.HLS) videoUrl = response.HLS;
+      if (!videoUrl && response?.HLS) videoUrl = response.HLS;
+      if (!videoUrl && response && typeof response === "object") {
+        videoUrl = Object.values(response).find(
+          (v) => typeof v === "string" && (v.startsWith("http://") || v.startsWith("https://")) && !v.endsWith(".jpg") && !v.endsWith(".png") && !v.endsWith(".webp")
+        ) || null;
+      }
 
       if (videoUrl) {
         videoCache[videoId] = getProxiedMediaUrl(videoUrl);
@@ -601,19 +674,67 @@
     loadVideo(currentMedia.videoId);
   }
 
-  function toggleLoop() {
-    loop = !loop;
+  function toggleMute() {
+    isMuted = !isMuted;
     if (videoElement) {
-      videoElement.loop = loop;
+      videoElement.muted = isMuted;
+      if (!isMuted && videoElement.volume === 0) {
+        videoElement.volume = 1;
+      }
     }
+  }
+
+  function formatSpeedChip(val) {
+    return `${String(Number(val.toFixed(2))).replace(".", ",")}×`;
+  }
+
+  function openPlaybackSettings() {
+    openSheet(PlaybackSettingsBottomSheet, {
+      speed: basePlaybackRate,
+      rememberSpeed,
+      loop,
+      onSpeedChange: (nextSpeed) => {
+        basePlaybackRate = nextSpeed;
+        playbackRate = nextSpeed;
+        if (videoElement) {
+          videoElement.playbackRate = nextSpeed;
+        }
+        if (rememberSpeed) {
+          updateClientSetting("videoPlaybackSpeed", nextSpeed);
+        }
+      },
+      onRememberChange: (remember, currentSpeed) => {
+        rememberSpeed = Boolean(remember);
+        updateClientSetting("rememberVideoPlaybackSpeed", rememberSpeed);
+        if (rememberSpeed) {
+          updateClientSetting("videoPlaybackSpeed", currentSpeed ?? basePlaybackRate);
+        }
+      },
+      onLoopChange: (nextLoop) => {
+        loop = Boolean(nextLoop);
+        updateClientSetting("loopVideo", loop);
+        if (videoElement) {
+          videoElement.loop = loop;
+          if (loop && (videoElement.ended || videoElement.paused)) {
+            if (videoElement.ended || (duration > 0 && videoElement.currentTime >= duration - 0.1)) {
+              videoElement.currentTime = 0;
+              paused = false;
+              videoElement.play().catch(() => {});
+            }
+          }
+        }
+      },
+    });
   }
 
   function handleVideoEnded() {
     if (loop && videoElement) {
+      paused = false;
       videoElement.currentTime = 0;
       videoElement.play().catch(() => {});
     } else {
       paused = true;
+      showControls = true;
     }
   }
 
@@ -644,12 +765,23 @@
   async function togglePlay() {
     if (!videoElement) return;
     try {
+      videoElement.muted = isMuted;
+      if (!isMuted && videoElement.volume === 0) videoElement.volume = 1;
       if (videoElement.paused) {
+        if (videoElement.ended || (duration > 0 && videoElement.currentTime >= duration - 0.05)) {
+          videoElement.currentTime = 0;
+        }
+        paused = false;
         await videoElement.play();
+        resetControlsTimeout();
       } else {
+        paused = true;
         videoElement.pause();
+        showControls = true;
+        clearTimeout(controlsTimeout);
       }
     } catch (e) {
+      paused = true;
       console.warn("[MediaViewer] Play interrupted:", e);
     }
   }
@@ -661,16 +793,37 @@
     } else if (currentMedia?.duration && (!duration || duration <= 0)) {
       duration = currentMedia.duration > 1000 ? currentMedia.duration / 1000 : currentMedia.duration;
     }
+    el.muted = isMuted;
+    if (!isMuted && el.volume === 0) el.volume = 1;
+    playbackRate = basePlaybackRate;
+    el.playbackRate = basePlaybackRate;
     isMetadataLoaded = duration > 0 && !isNaN(duration);
+    isVideoReady = true;
     videoMetaVersion++;
+    if (!paused && el?.paused) {
+      el.play().catch(() => {
+        paused = true;
+      });
+    }
   }
 
   function handleCanPlay() {
     isVideoReady = true;
-    if (videoElement && (!duration || isNaN(duration))) {
-      duration = videoElement.duration;
+    if (videoElement) {
+      if (!duration || isNaN(duration)) {
+        duration = videoElement.duration;
+      }
+      videoElement.muted = isMuted;
+      if (!isMuted && videoElement.volume === 0) videoElement.volume = 1;
+      playbackRate = basePlaybackRate;
+      videoElement.playbackRate = basePlaybackRate;
     }
     videoMetaVersion++;
+    if (!paused && videoElement?.paused) {
+      videoElement.play().catch(() => {
+        paused = true;
+      });
+    }
   }
 
   function formatTime(seconds) {
@@ -690,9 +843,9 @@
 
   function handleVideoTouch(side) {
     if (wasGestureMoved) return;
-    if (!videoElement || !isMetadataLoaded) return;
+    if (!videoElement) return;
     const now = Date.now();
-    if (now - lastTap < 300) {
+    if (now - lastTap < 300 && isMetadataLoaded) {
       if (side === "left") {
         videoElement.currentTime = Math.max(0, videoElement.currentTime - 5);
         showSkipIcon = "left";
@@ -716,7 +869,7 @@
 
   let pressTimer;
   function handlePressStart(e) {
-    if (e.target.closest(".video-controls-bar")) return;
+    if (e.target.closest(".viewer-info-panel") || e.target.closest(".center-play-btn")) return;
     clearTimeout(pressTimer);
     pressTimer = setTimeout(() => {
       if (!paused && !wasGestureMoved && activePointers.size <= 1) playbackRate = 2;
@@ -725,7 +878,7 @@
 
   function handlePressEnd() {
     clearTimeout(pressTimer);
-    playbackRate = 1;
+    playbackRate = basePlaybackRate;
   }
 
   function handleWheel(e) {
@@ -744,7 +897,7 @@
   $: effectiveUiOpacity = isClosing ? uiOpacity : (1 - dismissProgress * 0.85);
   $: dragDismissScale = scale <= 1.02 && slideOffset === 0 && y !== 0 ? Math.max(0.84, 1 - dismissProgress * 0.16) : scale;
   let rotationDeg = 0;
-  $: if (index !== undefined) {
+  $: if (currentIndex !== undefined) {
     rotationDeg = 0;
   }
   $: transformStyle = `translate3d(calc(-50% + ${x + slideOffset}px), calc(-50% + ${y}px), 0) scale(${dragDismissScale}) rotate(${rotationDeg}deg)`;
@@ -785,7 +938,7 @@
 
   function animateSlideTransition(dir, fromOffset = 0) {
     if (isSlideAnimating || isClosing) return;
-    const nextIdx = index + dir;
+    const nextIdx = currentIndex + dir;
     if (nextIdx < 0 || nextIdx >= allMedia.length) {
       animateSlideSnapBack(fromOffset);
       return;
@@ -817,7 +970,7 @@
         x = 0;
         y = 0;
         scale = 1;
-        index = nextIdx;
+        currentIndex = nextIdx;
       }
     }
 
@@ -864,7 +1017,7 @@
   function handlePointerDown(e) {
     if (isClosing || heroPhase !== "idle") return;
     if (
-      e.target.closest(".video-controls-bar") ||
+      e.target.closest(".center-play-btn") ||
       e.target.closest(".nav-btn") ||
       e.target.closest(".viewer-header") ||
       e.target.closest(".viewer-info-panel")
@@ -895,7 +1048,7 @@
       dragAxis = null;
       slideOffset = 0;
       clearTimeout(pressTimer);
-      playbackRate = 1;
+      playbackRate = basePlaybackRate;
       const pair = getPointerPair();
       if (pair) {
         pinchStartDist = Math.max(pair.dist, 1);
@@ -930,7 +1083,7 @@
     if (movedDist > 6) {
       wasGestureMoved = true;
       clearTimeout(pressTimer);
-      playbackRate = 1;
+      playbackRate = basePlaybackRate;
       if (!dragAxis && scale <= 1.02) {
         dragAxis = (allMedia.length > 1 && Math.abs(dx) > Math.abs(dy) * 1.1) ? "x" : "y";
       }
@@ -939,7 +1092,7 @@
     if (scale <= 1.02) {
       if (dragAxis === "x" && allMedia.length > 1) {
         let rawOffset = e.clientX - dragStartX;
-        if ((index === 0 && rawOffset > 0) || (index >= allMedia.length - 1 && rawOffset < 0)) {
+        if ((currentIndex === 0 && rawOffset > 0) || (currentIndex >= allMedia.length - 1 && rawOffset < 0)) {
           rawOffset *= 0.28;
         }
         slideOffset = rawOffset;
@@ -1044,10 +1197,10 @@
     if (scale <= 1.02) {
       if (dragAxis === "x" || Math.abs(slideOffset) > Math.abs(y)) {
         const threshold = Math.min(window.innerWidth * 0.18, 95);
-        if (slideOffset < -threshold && index < allMedia.length - 1) {
+        if (slideOffset < -threshold && currentIndex < allMedia.length - 1) {
           animateSlideTransition(1, slideOffset);
           return;
-        } else if (slideOffset > threshold && index > 0) {
+        } else if (slideOffset > threshold && currentIndex > 0) {
           animateSlideTransition(-1, slideOffset);
           return;
         }
@@ -1075,7 +1228,8 @@
       effective = await ensureEncryptedMediaUrl(media);
     }
     if (!effective) return null;
-    const res = await getAssetUrl(effective);
+    const stableKey = buildStableMediaKey(media, media?._type === "VIDEO" ? "vthumb" : "photo");
+    const res = await getAssetUrl(effective, null, stableKey);
     const key = getMediaKey(media);
     if (res && key && !resolvedMediaMap[key]) {
       resolvedMediaMap = { ...resolvedMediaMap, [key]: res };
@@ -1126,14 +1280,19 @@
             targetMedia.videoId,
             targetToken,
           );
-          const qualityPriority = ["MP4_1080", "MP4_720", "MP4_480", "MP4_360"];
+          const qualityPriority = ["MP4_1080", "MP4_720", "MP4_480", "MP4_360", "MP4_240", "MP4_144", "EXTERNAL", "url", "baseUrl", "fileUrl"];
           for (const quality of qualityPriority) {
-            if (response[quality]) {
+            if (response && response[quality]) {
               videoUrl = response[quality];
               break;
             }
           }
-          if (!videoUrl && response.HLS) videoUrl = response.HLS;
+          if (!videoUrl && response?.HLS) videoUrl = response.HLS;
+          if (!videoUrl && response && typeof response === "object") {
+            videoUrl = Object.values(response).find(
+              (v) => typeof v === "string" && (v.startsWith("http://") || v.startsWith("https://")) && !v.endsWith(".jpg") && !v.endsWith(".png") && !v.endsWith(".webp")
+            ) || null;
+          }
         } else if (videoUrl && isProxiedMediaUrl(videoUrl)) {
           videoUrl = unwrapProxiedMediaUrl(videoUrl);
         }
@@ -1218,8 +1377,8 @@
     const key = getMediaKey(media);
     const resolvedUrl =
       media._type === "VIDEO"
-        ? (videoCache[media.videoId] || media.baseUrl || resolvedMediaMap[key])
-        : (resolvedMediaMap[key] || media.baseUrl || (await loadMediaUrl(media)));
+        ? (videoCache[media.videoId] || resolvedMediaMap[key] || getProxiedMediaUrl(media.localPath || media.baseUrl))
+        : (resolvedMediaMap[key] || (await loadMediaUrl(media)) || getProxiedMediaUrl(media.localPath || media.baseUrl));
 
     if (typeof navigator !== "undefined" && navigator.share && resolvedUrl) {
       try {
@@ -1291,9 +1450,9 @@
     if (top && top.type !== "viewer") return;
     if (e.key === "Escape") {
       requestClose();
-    } else if (e.key === "ArrowLeft" && index > 0) {
+    } else if (e.key === "ArrowLeft" && currentIndex > 0) {
       animateSlideTransition(-1, 0);
-    } else if (e.key === "ArrowRight" && index < allMedia.length - 1) {
+    } else if (e.key === "ArrowRight" && currentIndex < allMedia.length - 1) {
       animateSlideTransition(1, 0);
     }
   }
@@ -1355,15 +1514,15 @@
 
   {#if allMedia.length > 1}
     <div class="counter-bubble" style="opacity: {effectiveUiOpacity};">
-      {index + 1} из {allMedia.length}
+      {currentIndex + 1} из {allMedia.length}
     </div>
   {/if}
 
   <div class="viewer-content" on:mousemove={resetControlsTimeout}>
     <button
       class="nav-btn prev"
-      class:hidden={index === 0 || effectiveUiOpacity < 0.2}
-      style="opacity: {index === 0 ? 0 : effectiveUiOpacity};"
+      class:hidden={currentIndex === 0 || effectiveUiOpacity < 0.2}
+      style="opacity: {currentIndex === 0 ? 0 : effectiveUiOpacity};"
       on:click|stopPropagation={() => animateSlideTransition(-1, 0)}
     >
       <svg viewBox="0 0 24 24"
@@ -1378,6 +1537,8 @@
       on:pointerup={handlePointerUp}
       on:pointercancel={handlePointerUp}
       bind:this={movable}
+      bind:clientWidth={stageW}
+      bind:clientHeight={stageH}
       class="media-container"
     >
       {#if prevMedia && (slideOffset > 0 || isSlideAnimating) && heroPhase === "idle"}
@@ -1393,7 +1554,7 @@
         {/if}
       {/if}
 
-      {#key index}
+      {#key currentIndex}
         {#if currentMedia._type === "PHOTO"}
           {@const cachedPhoto = resolvedMediaMap[getMediaKey(currentMedia)]}
           {#if cachedPhoto}
@@ -1422,34 +1583,56 @@
             {/await}
           {/if}
         {:else if currentMedia._type === "VIDEO"}
-          {#if effectiveVideoSrc}
-            <div
-              class="tg-video-wrapper"
-              on:pointerdown={handlePressStart}
-              on:pointerup={handlePressEnd}
-              on:pointercancel={handlePressEnd}
-            >
-              <video
-                bind:this={videoElement}
-                src={effectiveVideoSrc}
-                poster={resolvedPoster || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"}
-                class="video-player"
-                class:ready={isVideoReady}
-                autoplay
-                bind:paused
-                bind:currentTime
-                bind:duration
-                bind:volume
-                bind:playbackRate
-                {loop}
-                on:loadedmetadata={handleSync}
-                on:durationchange={handleSync}
-                on:canplay={handleCanPlay}
-                on:ended={handleVideoEnded}
-                on:error={(e) => console.error("[MediaViewer] Video element error:", e.target?.error, "src:", effectiveVideoSrc)}
-                playsinline
-                style={heroPhase !== 'idle' ? heroStyle : `transform: ${transformStyle};`}
-              ></video>
+          <div
+            class="tg-video-wrapper"
+            on:pointerdown={handlePressStart}
+            on:pointerup={handlePressEnd}
+            on:pointercancel={handlePressEnd}
+          >
+            <FittedVideo
+              src={effectiveVideoSrc || ""}
+              poster={resolvedPoster || currentMedia.thumbnail || ""}
+              bind:videoElement
+              bind:mainMediaEl
+              autoplay={Boolean(effectiveVideoSrc)}
+              muted={isMuted}
+              {loop}
+              bind:paused
+              bind:currentTime
+              bind:duration
+              bind:playbackRate
+              mediaStyle="{fittedVideoSizeStyle} {heroPhase !== 'idle' ? heroStyle : `transform: ${transformStyle};`}"
+              on:posterload={() => { videoMetaVersion++; }}
+              on:loadedmetadata={(e) => handleSync(e.detail)}
+              on:loadeddata={() => handleCanPlay()}
+              on:durationchange={(e) => handleSync(e.detail)}
+              on:canplay={() => handleCanPlay()}
+              on:ended={handleVideoEnded}
+              on:error={(ev) => {
+                const e = ev.detail;
+                if (!retriedVideoError) {
+                  retriedVideoError = true;
+                  if (currentMedia?.isEncryptedMedia && currentMedia?.localPath) {
+                    currentMedia.localPath = null;
+                    currentMedia.baseUrl = null;
+                    encryptedVideoSrc = null;
+                    resolveEncryptedVideo(currentMedia);
+                    return;
+                  }
+                  if (currentMedia?.videoId && videoCache[currentMedia.videoId]) {
+                    const nextCache = { ...videoCache };
+                    delete nextCache[currentMedia.videoId];
+                    videoCache = nextCache;
+                    loadVideo(currentMedia.videoId);
+                    return;
+                  }
+                }
+                videoHasError = true;
+                console.error("[MediaViewer] Video element error:", e?.target?.error, "src:", effectiveVideoSrc);
+              }}
+            />
+
+            {#if effectiveVideoSrc}
 
               <div class="tap-zones" style={heroPhase !== "idle" ? "display: none;" : `transform: ${transformStyle};`}>
                 <div
@@ -1484,112 +1667,29 @@
                 </div>
               {/if}
 
-              <div
-                class="video-controls-bar"
-                class:hidden={!showControls || heroPhase !== "idle"}
-                style="opacity: {!showControls || heroPhase !== 'idle' ? 0 : effectiveUiOpacity};"
-                on:click|stopPropagation
-                on:pointerdown|stopPropagation
-                on:pointermove|stopPropagation
-                on:pointerup|stopPropagation
-                on:mousedown|stopPropagation
-                on:touchstart|stopPropagation
-                on:touchmove|stopPropagation
-                on:touchend|stopPropagation
-              >
-                <div
-                  class="progress-row"
+              {#if (showControls || paused) && heroPhase === "idle"}
+                <button
+                  type="button"
+                  class="center-play-btn"
+                  style="opacity: {effectiveUiOpacity};"
+                  on:click|stopPropagation={togglePlay}
                   on:pointerdown|stopPropagation
-                  on:pointermove|stopPropagation
                   on:pointerup|stopPropagation
-                  on:mousedown|stopPropagation
-                  on:touchstart|stopPropagation
-                  on:touchmove|stopPropagation
-                  on:touchend|stopPropagation
+                  aria-label={paused ? "Воспроизвести" : "Пауза"}
                 >
-                  <input
-                    type="range"
-                    min="0"
-                    max={duration > 0 ? duration : 0.1}
-                    step="any"
-                    value={isSeeking ? seekValue : currentTime}
-                    on:pointerdown={handleSeekStart}
-                    on:input={handleSeekInput}
-                    on:change={handleSeekChange}
-                    class="seek-bar"
-                  />
-                </div>
-
-                <div class="controls-main">
-                  <div class="controls-left">
-                    <button
-                      class="icon-btn play-pause"
-                      on:click|stopPropagation={togglePlay}
-                    >
-                      {#if paused}
-                        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg
-                        >
-                      {:else}
-                        <svg viewBox="0 0 24 24"
-                          ><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg
-                        >
-                      {/if}
-                    </button>
-                    <span class="time-text">
-                      {formatTime(currentTime)} / {formatTime(duration)}
-                    </span>
-                  </div>
-
-                  <div class="controls-right">
-                    <button
-                      class="icon-btn loop-btn"
-                      class:active={loop}
-                      on:click={toggleLoop}
-                      title="Повтор"
-                    >
-                      <svg viewBox="0 0 24 24"
-                        ><path
-                          d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"
-                        /></svg
-                      >
-                    </button>
-                    <div
-                      class="volume-group"
-                      on:pointerdown|stopPropagation
-                      on:pointermove|stopPropagation
-                      on:pointerup|stopPropagation
-                      on:mousedown|stopPropagation
-                      on:touchstart|stopPropagation
-                      on:touchmove|stopPropagation
-                      on:touchend|stopPropagation
-                    >
-                      <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        bind:value={volume}
-                        class="volume-bar"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          {:else if currentMedia.videoId}
-            <div
-              class="preview-wrapper"
-              on:click={() => loadVideo(currentMedia.videoId)}
-            >
-              <img
-                bind:this={mainMediaEl}
-                src={currentMedia.thumbnail}
-                alt=""
-                draggable="false"
-                class="video-preview"
-                style={heroPhase !== "idle" ? heroStyle : `transform: ${transformStyle};`}
-              />
-              <div class="play-overlay" style="opacity: {effectiveUiOpacity};">
+                  {#if paused}
+                    <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
+                  {:else}
+                    <svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg>
+                  {/if}
+                </button>
+              {/if}
+            {:else if currentMedia.videoId}
+              <div
+                class="play-overlay"
+                style="opacity: {effectiveUiOpacity};"
+                on:click|stopPropagation={() => loadVideo(currentMedia.videoId)}
+              >
                 {#if isLoading}
                   <div class="loader"></div>
                 {:else}
@@ -1598,12 +1698,12 @@
                   </div>
                 {/if}
               </div>
-            </div>
-          {:else if currentMedia.isEncryptedMedia}
-            <div class="preview-wrapper">
-              <div class="loader"></div>
-            </div>
-          {/if}
+            {:else if currentMedia.isEncryptedMedia}
+              <div class="play-overlay">
+                <div class="loader"></div>
+              </div>
+            {/if}
+          </div>
         {/if}
       {/key}
 
@@ -1623,8 +1723,8 @@
 
     <button
       class="nav-btn next"
-      class:hidden={index === allMedia.length - 1 || effectiveUiOpacity < 0.2}
-      style="opacity: {index === allMedia.length - 1 ? 0 : effectiveUiOpacity};"
+      class:hidden={currentIndex === allMedia.length - 1 || effectiveUiOpacity < 0.2}
+      style="opacity: {currentIndex === allMedia.length - 1 ? 0 : effectiveUiOpacity};"
       on:click|stopPropagation={() => animateSlideTransition(1, 0)}
     >
       <svg viewBox="0 0 24 24"
@@ -1633,11 +1733,11 @@
     </button>
   </div>
 
-  {#if currentMedia?._type === "PHOTO" || currentMedia?._type === "VIDEO"}
+  {#if (currentMedia?._type === "PHOTO" || currentMedia?._type === "VIDEO") && (currentMedia?._type !== "VIDEO" || showControls || paused)}
     <button
       type="button"
       class="viewer-rotate-fab"
-      style="opacity: {effectiveUiOpacity};"
+      style="opacity: {effectiveUiOpacity}; bottom: calc({infoPanelHeight > 0 ? infoPanelHeight + 12 : (currentMedia?._type === 'VIDEO' ? 116 : 74)}px + var(--safe-bottom, 0px));"
       on:click|stopPropagation={() => { rotationDeg = (rotationDeg + 90) % 360; }}
       title="Повернуть"
       aria-label="Повернуть"
@@ -1646,13 +1746,79 @@
     </button>
   {/if}
 
-  {#if currentMedia?._type !== "VIDEO" && (currentSenderName || currentMedia?.time || currentMedia?.text || currentMedia?.caption)}
-    <div class="viewer-info-panel" style="opacity: {effectiveUiOpacity};">
+  {#if (currentMedia?._type === "VIDEO" && (showControls || paused)) || (currentMedia?._type !== "VIDEO" && (currentSenderName || currentMedia?.time || currentMedia?.text || currentMedia?.caption))}
+    {@const seekPercent = duration > 0 ? Math.max(0, Math.min(100, ((isSeeking ? seekValue : currentTime) / duration) * 100)) : 0}
+    <div
+      class="viewer-info-panel"
+      bind:clientHeight={infoPanelHeight}
+      style="opacity: {effectiveUiOpacity};"
+      on:click|stopPropagation
+      on:pointerdown|stopPropagation
+      on:pointermove|stopPropagation
+      on:pointerup|stopPropagation
+      on:mousedown|stopPropagation
+      on:touchstart|stopPropagation
+      on:touchmove|stopPropagation
+      on:touchend|stopPropagation
+    >
       {#if currentMedia?.text || currentMedia?.caption}
         <div class="viewer-caption">{currentMedia.text || currentMedia.caption}</div>
       {/if}
+
+      {#if currentMedia?._type === "VIDEO"}
+        <div class="viewer-video-seek">
+          <div class="viewer-seek-times">
+            <span class="seek-time-text">{formatTime(isSeeking ? seekValue : currentTime)}</span>
+            <span class="seek-time-text">{formatTime(duration)}</span>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max={duration > 0 ? duration : 0.1}
+            step="any"
+            value={isSeeking ? seekValue : currentTime}
+            on:pointerdown={handleSeekStart}
+            on:input={handleSeekInput}
+            on:change={handleSeekChange}
+            class="viewer-seek-bar"
+            style="--seek-progress: {seekPercent}%;"
+            aria-label="Перемотка видео"
+          />
+        </div>
+      {/if}
+
       <div class="viewer-info-row">
-        <div class="viewer-info-spacer"></div>
+        <div class="viewer-info-left">
+          {#if currentMedia?._type === "VIDEO"}
+            <button
+              type="button"
+              class="viewer-panel-btn"
+              on:click|stopPropagation={toggleMute}
+              title={isMuted ? "Включить звук" : "Выключить звук"}
+              aria-label={isMuted ? "Включить звук" : "Выключить звук"}
+            >
+              <img
+                src={isMuted ? "/icons/stories/sound-off.svg" : "/icons/stories/sound-on.svg"}
+                alt=""
+                width="24"
+                height="24"
+              />
+            </button>
+            <button
+              type="button"
+              class="viewer-panel-btn settings-speed-btn"
+              on:click|stopPropagation={openPlaybackSettings}
+              title="Настройки воспроизведения"
+              aria-label="Настройки воспроизведения"
+            >
+              <img src="/icons/settings.svg" alt="" width="24" height="24" />
+              {#if Math.abs(basePlaybackRate - 1) >= 0.01}
+                <span class="speed-chip">{formatSpeedChip(basePlaybackRate)}</span>
+              {/if}
+            </button>
+          {/if}
+        </div>
+
         <div class="viewer-info-meta">
           {#if currentSenderName}
             <span class="sender-name">{currentSenderName}</span>
@@ -1661,15 +1827,16 @@
             <span class="media-date">{formatMediaDate(currentMedia.time)}</span>
           {/if}
         </div>
+
         <div class="viewer-info-actions">
           <button
             type="button"
-            class="viewer-icon-btn forward"
+            class="viewer-panel-btn forward"
             on:click|stopPropagation={handleForward}
             title="Переслать"
             aria-label="Переслать"
           >
-            <img src="/icons/forward.svg" alt="" width="22" height="22" />
+            <img src="/icons/forward.svg" alt="" width="24" height="24" />
           </button>
         </div>
       </div>
@@ -1757,13 +1924,13 @@
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 9px calc(14px + var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) calc(14px + var(--safe-left, 0px));
+    padding: 9px calc(0px + var(--safe-right, 0px)) calc(9px + var(--safe-bottom, 0px)) calc(0px + var(--safe-left, 0px));
     background: var(--viewer-bar-bg);
     color: var(--viewer-text);
     z-index: var(--z-header);
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 0;
     transition: opacity 200ms ease;
     pointer-events: auto;
   }
@@ -1776,28 +1943,139 @@
     overflow-y: auto;
     word-break: break-word;
     text-align: center;
+    padding: 0 14px 8px;
   }
 
-  .viewer-info-row {
+  .viewer-video-seek {
+    padding: 0 12px;
+    margin-bottom: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .viewer-seek-times {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    min-height: 36px;
   }
 
-  .viewer-info-spacer,
+  .seek-time-text {
+    font-size: 12px;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    color: var(--viewer-text);
+  }
+
+  .viewer-seek-bar {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 3px;
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+    margin: 2px 0;
+    background: linear-gradient(
+      to right,
+      var(--accent-primary, #3b82f6) 0%,
+      var(--accent-primary, #3b82f6) var(--seek-progress, 0%),
+      rgba(255, 255, 255, 0.25) var(--seek-progress, 0%),
+      rgba(255, 255, 255, 0.25) 100%
+    );
+  }
+
+  .viewer-seek-bar::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 4px;
+    height: 12px;
+    border-radius: 100px;
+    background: rgba(255, 255, 255, 0.88);
+    cursor: pointer;
+  }
+
+  .viewer-seek-bar::-moz-range-thumb {
+    width: 4px;
+    height: 12px;
+    border: none;
+    border-radius: 100px;
+    background: rgba(255, 255, 255, 0.88);
+    cursor: pointer;
+  }
+
+  .viewer-info-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px;
+    min-height: 40px;
+  }
+
+  .viewer-info-left {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px;
+    min-width: 0;
+  }
+
   .viewer-info-actions {
-    width: 40px;
-    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    min-width: 0;
+  }
+
+  .viewer-panel-btn {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    padding: 8px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--viewer-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease, transform 0.1s ease;
+  }
+
+  .viewer-panel-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .viewer-panel-btn:active {
+    transform: scale(0.92);
+  }
+
+  .viewer-panel-btn img {
+    display: block;
+    pointer-events: none;
+  }
+
+  .speed-chip {
+    position: absolute;
+    right: 2px;
+    top: 2px;
+    padding: 1px 4px;
+    border-radius: 999px;
+    background: var(--accent-primary, #3b82f6);
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
   }
 
   .viewer-info-meta {
-    flex: 1;
     min-width: 0;
+    max-width: 46vw;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1882,6 +2160,9 @@
   }
 
   .nav-btn {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
     width: 48px;
     height: 48px;
     border-radius: 50%;
@@ -1894,14 +2175,25 @@
     justify-content: center;
     transition: background 0.2s, opacity 0.2s, transform 0.15s;
     flex-shrink: 0;
-    margin: 0 14px;
+    margin: 0;
     z-index: var(--z-floating);
+  }
+  .nav-btn.prev {
+    left: 14px;
+  }
+  .nav-btn.next {
+    right: 14px;
   }
   .nav-btn:hover {
     background: var(--viewer-control-hover);
   }
   .nav-btn:active {
-    transform: scale(0.93);
+    transform: translateY(-50%) scale(0.93);
+  }
+  @media (max-width: 768px) {
+    .nav-btn {
+      display: none;
+    }
   }
   .nav-btn svg {
     width: 28px;
@@ -1969,20 +2261,6 @@
     }
   }
 
-  .preview-wrapper {
-    position: relative;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .video-preview {
-    filter: brightness(0.8);
-    transition: filter 0.3s;
-  }
-  .preview-wrapper:hover .video-preview {
-    filter: brightness(1);
-  }
   .play-overlay {
     position: absolute;
     display: flex;
@@ -2021,127 +2299,51 @@
   }
 
   .tg-video-wrapper {
+    position: relative;
+    width: 100%;
+    height: 100%;
     cursor: pointer;
   }
 
-  .video-player {
-    z-index: var(--z-panel);
+  .media-container :global(.video-preview) {
+    z-index: 1;
+  }
+
+  .media-container :global(.video-player) {
+    z-index: 2;
     display: block;
-    opacity: 0;
-    transition: opacity 0.3s;
-  }
-  .video-player.ready {
+    background: transparent;
     opacity: 1;
   }
 
-  .video-controls-bar {
+  .center-play-btn {
     position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    background: linear-gradient(
-      to top,
-      rgba(0, 0, 0, 0.8) 0%,
-      rgba(0, 0, 0, 0.4) 60%,
-      transparent 100%
-    );
-    padding: 10px 15px 15px 15px;
-    transition:
-      opacity 0.3s,
-      transform 0.3s;
-    z-index: var(--z-header);
-    cursor: default;
-  }
-  .video-controls-bar.hidden {
-    opacity: 0 !important;
-    transform: translateY(10px);
-    pointer-events: none;
-  }
-
-  .controls-main {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-top: 8px;
-  }
-  .controls-left,
-  .controls-right {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    color: var(--viewer-text);
-  }
-
-  .icon-btn {
-    background: none;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
     border: none;
-    color: var(--viewer-text);
-    cursor: pointer;
-    padding: 0;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
     display: flex;
-    opacity: 0.8;
-    transition:
-      opacity 0.2s,
-      color 0.2s;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: var(--z-header);
+    transition: opacity 0.2s ease, transform 0.15s ease, background-color 0.15s ease;
   }
-  .icon-btn:hover {
-    opacity: 1;
+  .center-play-btn:hover {
+    background: rgba(0, 0, 0, 0.72);
   }
-  .icon-btn.active {
-    color: var(--accent-primary);
-    opacity: 1;
+  .center-play-btn:active {
+    transform: translate(-50%, -50%) scale(0.92);
   }
-  .icon-btn svg {
+  .center-play-btn svg {
     width: 28px;
     height: 28px;
     fill: currentColor;
-  }
-
-  .time-text {
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    opacity: 0.9;
-  }
-  .volume-group {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .progress-row {
-    width: 100%;
-    display: flex;
-  }
-
-  input[type="range"] {
-    -webkit-appearance: none;
-    appearance: none;
-    background: var(--viewer-text-muted);
-    height: 4px;
-    border-radius: 2px;
-    cursor: pointer;
-    outline: none;
-    width: 100%;
-    margin: 0;
-  }
-  input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    height: 12px;
-    width: 12px;
-    border-radius: 50%;
-    background: var(--viewer-text);
-  }
-  input[type="range"]:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .seek-bar {
-    height: 6px;
-  }
-  .volume-bar {
-    width: 70px;
   }
 
   .tap-zones {

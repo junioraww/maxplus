@@ -1,10 +1,30 @@
 <script>
-  import { getProxiedMediaUrl } from "$lib/utils/images";
+  import { getProxiedMediaUrl, extractVideoFrameThumb } from "$lib/utils/images";
 
   export let attach;
 
-  $: thumbSrc = attach?.thumb_path ? getProxiedMediaUrl(attach.thumb_path) : null;
+  let extractedThumb = null;
+  let lastExtractedPath = null;
+
+  $: thumbSrc = attach?.thumb_path
+    ? (attach.thumb_path.startsWith("data:") || attach.thumb_path.startsWith("blob:")
+        ? attach.thumb_path
+        : getProxiedMediaUrl(attach.thumb_path))
+    : extractedThumb;
   $: videoSrc = attach?.path ? getProxiedMediaUrl(attach.path) : null;
+
+  $: if (!attach?.thumb_path && attach?.path && attach.path !== lastExtractedPath) {
+    lastExtractedPath = attach.path;
+    extractedThumb = null;
+    const targetPath = attach.path;
+    extractVideoFrameThumb(targetPath)
+      .then((res) => {
+        if (res && lastExtractedPath === targetPath) {
+          extractedThumb = res;
+        }
+      })
+      .catch(() => {});
+  }
 </script>
 
 <div class="video-wrapper" title={attach?.name || attach?.path || ""}>
@@ -14,10 +34,15 @@
     <!-- svelte-ignore a11y-media-has-caption -->
     <video
       src={videoSrc}
-      poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"
-      preload="metadata"
+      preload="auto"
       muted
       playsinline
+      on:loadedmetadata={(e) => {
+        const v = e.currentTarget;
+        if (v && v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0.05) {
+          try { v.currentTime = 0.001; } catch {}
+        }
+      }}
     ></video>
   {/if}
 
@@ -36,6 +61,8 @@
 
   .video-wrapper {
     position: relative;
+    width: 100%;
+    height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;

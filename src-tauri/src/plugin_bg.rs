@@ -938,5 +938,5 @@ pub fn dispatch_incoming_message(
             message,
         });
         cv.notify_one();
-    }
+    };
 }

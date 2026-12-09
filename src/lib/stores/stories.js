@@ -19,6 +19,9 @@ export const storyComposerState = writable({
   file: null,
   attach: null,
   onSave: null,
+  existingEditMeta: null,
+  audioFile: null,
+  initialDrawer: "none",
   disableVideoSwitch: false
 });
 export const isStoryComposerOpen = derived(storyComposerState, ($s) => $s.isOpen);
@@ -32,6 +35,8 @@ export async function openStoryComposer(options = null) {
     file: options?.file || null,
     attach: options?.attach || null,
     onSave: options?.onSave || null,
+    existingEditMeta: options?.existingEditMeta || null,
+    audioFile: options?.audioFile || null,
     initialDrawer: options?.initialDrawer || "none",
     disableVideoSwitch: Boolean(options?.disableVideoSwitch)
   });
@@ -42,6 +47,7 @@ export async function openStoryComposer(options = null) {
     mod.default || mod,
     { isOpen: true },
     {
+      canSwipe: false,
       onClose: () => {
         activeComposerLayerId = null;
         storyComposerState.set({
@@ -49,6 +55,8 @@ export async function openStoryComposer(options = null) {
           file: null,
           attach: null,
           onSave: null,
+          existingEditMeta: null,
+          audioFile: null,
           initialDrawer: "none",
           disableVideoSwitch: false
         });
@@ -64,6 +72,8 @@ export function closeStoryComposer() {
     file: null,
     attach: null,
     onSave: null,
+    existingEditMeta: null,
+    audioFile: null,
     initialDrawer: "none",
     disableVideoSwitch: false
   });

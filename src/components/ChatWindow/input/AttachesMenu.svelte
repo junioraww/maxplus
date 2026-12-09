@@ -2,14 +2,20 @@
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { fade } from "svelte/transition";
   import { registerBackHandler } from "$lib/utils/backButton";
-  import { invoke, convertFileSrc } from "@tauri-apps/api/core";
-  import { getProxiedMediaUrl } from "$lib/utils/images";
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import { openSheet, openScreen } from "$lib/services/layerManager";
   import { showAlert } from "$lib/utils/alert";
+  import {
+    getLocalMediaUrl,
+    formatMediaBytes,
+    mapMediaItemsToAttaches,
+    openMediaEditor,
+  } from "$lib/utils/mediaAttachments";
+  import { getProxiedVideoThumbUrl, extractVideoFrameThumb } from "$lib/utils/images";
   import FileSendChoiceSheet from "$components/ChatWindow/input/FileSendChoiceSheet.svelte";
   import CameraCaptureModal from "$components/ChatWindow/input/CameraCaptureModal.svelte";
-  import ChatMediaEditorScreen from "$components/ChatWindow/input/ChatMediaEditorScreen.svelte";
 
   const pluginAttachActions = getMountStore("attach:action");
 
@@ -25,7 +31,8 @@
   let sendAsFiles = false;
   let recentMedia = [];
   let loadingRecent = false;
-  let hasMediaPermission = true;
+  let permissionState = "full";
+  $: hasMediaPermission = permissionState === "full" || permissionState === "limited";
 
   // Check if we are in a mobile environment (Android / iOS)
   const isMobile =
@@ -51,8 +58,16 @@
     });
   }
 
+  let unlistenResumed = null;
+  let handleVisibilityRefresh = null;
+
   onDestroy(() => {
     if (unregisterBack) unregisterBack();
+    if (unlistenResumed) unlistenResumed();
+    if (handleVisibilityRefresh && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityRefresh);
+      window.removeEventListener("focus", handleVisibilityRefresh);
+    }
   });
 
   // Local drag-to-dismiss controller for the handle
@@ -176,32 +191,50 @@
     }, 180);
   }
 
-  function getMediaUrl(path) {
-    if (!path) return "";
-    try {
-      const proxied = getProxiedMediaUrl(path);
-      if (proxied) return proxied;
-    } catch {}
-    if (typeof convertFileSrc === "function") {
-      return convertFileSrc(path);
-    }
-    if (
-      typeof window !== "undefined" &&
-      typeof window.__TAURI_INTERNALS__?.convertFileSrc === "function"
-    ) {
-      return window.__TAURI_INTERNALS__.convertFileSrc(path);
-    }
-    return path;
-  }
+  const getMediaUrl = getLocalMediaUrl;
+  const formatBytes = formatMediaBytes;
 
   let failedImagePaths = new Set();
-  function handleImageError(e, item) {
-    if (!failedImagePaths.has(item.path)) {
-      failedImagePaths.add(item.path);
-      if (typeof convertFileSrc === "function") {
-        e.currentTarget.src = convertFileSrc(item.path);
+  let generatedVideoThumbs = {};
+  const pendingVideoThumbs = new Set();
+
+  function getVideoTileThumbSrc(item) {
+    if (!item) return "";
+    if (generatedVideoThumbs[item.path]) return generatedVideoThumbs[item.path];
+    if (item.thumb_path) return getMediaUrl(item.thumb_path);
+    return getProxiedVideoThumbUrl(item.path) || "";
+  }
+
+  async function handleVideoThumbError(e, item) {
+    if (!item?.path || pendingVideoThumbs.has(item.path)) {
+      if (e?.currentTarget) {
+        e.currentTarget.style.display = "none";
+        e.currentTarget.parentElement?.classList.add("has-load-error");
+      }
+      return;
+    }
+    pendingVideoThumbs.add(item.path);
+    try {
+      const dataUrl = await extractVideoFrameThumb(getMediaUrl(item.path));
+      if (dataUrl) {
+        generatedVideoThumbs = { ...generatedVideoThumbs, [item.path]: dataUrl };
+        if (e?.currentTarget) {
+          e.currentTarget.style.display = "block";
+        }
         return;
       }
+    } catch {}
+    if (e?.currentTarget) {
+      e.currentTarget.style.display = "none";
+      e.currentTarget.parentElement?.classList.add("has-load-error");
+    }
+  }
+
+  function handleImageError(e, item) {
+    if (!failedImagePaths.has(item.path) && item.thumb_path && item.path && item.path !== item.thumb_path) {
+      failedImagePaths.add(item.path);
+      e.currentTarget.src = getLocalMediaUrl(item.path);
+      return;
     }
     e.currentTarget.style.display = "none";
     if (e.currentTarget.parentElement) {
@@ -209,31 +242,32 @@
     }
   }
 
-  function formatBytes(bytes) {
-    if (!bytes || bytes <= 0) return "";
-    const k = 1024;
-    const sizes = ["Б", "КБ", "МБ", "ГБ"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i] || ""}`;
+  function getTauriInvoke() {
+    return typeof invoke === "function"
+      ? invoke
+      : window?.__TAURI_INTERNALS__?.invoke || (async () => null);
   }
 
   async function loadRecentMedia() {
     loadingRecent = true;
     try {
-      const invokeFn =
-        typeof invoke === "function"
-          ? invoke
-          : window?.__TAURI_INTERNALS__?.invoke || (async () => []);
+      const invokeFn = getTauriInvoke();
       if (isMobile) {
-        hasMediaPermission = await invokeFn("check_media_permission").catch(() => false);
-        if (!hasMediaPermission) {
+        const state = await invokeFn("check_media_permission_state").catch(() => null);
+        if (state === "full" || state === "limited" || state === "denied") {
+          permissionState = state;
+        } else {
+          const ok = await invokeFn("check_media_permission").catch(() => false);
+          permissionState = ok ? "full" : "denied";
+        }
+        if (permissionState === "denied" || permissionState === "blocked") {
           recentMedia = [];
           return;
         }
+      } else {
+        permissionState = "full";
       }
-      const res = await invokeFn("get_recent_media", { limit: 40 }).catch(
-        () => []
-      );
+      const res = await invokeFn("get_recent_media", { limit: 40 }).catch(() => []);
       recentMedia = Array.isArray(res) ? res : [];
     } catch (_) {
       recentMedia = [];
@@ -244,20 +278,43 @@
 
   async function handleRequestMediaPermission() {
     try {
-      const invokeFn =
-        typeof invoke === "function"
-          ? invoke
-          : window?.__TAURI_INTERNALS__?.invoke || (async () => false);
-      const granted = await invokeFn("request_media_permission").catch(() => false);
-      hasMediaPermission = Boolean(granted);
-      if (hasMediaPermission) {
+      const invokeFn = getTauriInvoke();
+      const nextState = await invokeFn("request_media_permission_state").catch(async () => {
+        const ok = await invokeFn("request_media_permission").catch(() => false);
+        return ok ? "full" : "denied";
+      });
+      if (nextState) {
+        permissionState = nextState;
+      }
+      if (permissionState === "full" || permissionState === "limited") {
         await loadRecentMedia();
       }
     } catch {}
   }
 
-  onMount(() => {
-    loadRecentMedia();
+  async function handleOpenMediaSettings() {
+    try {
+      await getTauriInvoke()("open_media_settings");
+    } catch {}
+  }
+
+  onMount(async () => {
+    await loadRecentMedia();
+    if (!isMobile) return;
+
+    unlistenResumed = await listen("app-resumed", () => {
+      loadRecentMedia();
+    }).catch(() => null);
+
+    handleVisibilityRefresh = () => {
+      if (typeof document === "undefined" || !document.hidden) {
+        loadRecentMedia();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityRefresh);
+      window.addEventListener("focus", handleVisibilityRefresh);
+    }
   });
 
   function handleSelect(type) {
@@ -296,14 +353,7 @@
 
   function sendSelectedItems() {
     if (selectedItems.length === 0) return;
-    const mapped = selectedItems.map((item) => ({
-      type: sendAsFiles ? "FILE" : (item.is_video ? "VIDEO" : "PHOTO"),
-      path: item.path,
-      name: item.name,
-      size: item.size,
-      mime: item.mime_type,
-      is_video: item.is_video,
-    }));
+    const mapped = mapMediaItemsToAttaches(selectedItems, sendAsFiles);
     const payload = { items: mapped, sendImmediately: true };
     selectedItems = [];
     if (typeof close === "function") close();
@@ -316,12 +366,11 @@
       0,
       recentMedia.findIndex((m) => m.path === item.path),
     );
-    openScreen(ChatMediaEditorScreen, {
+    openMediaEditor({
       items: recentMedia,
       initialIndex,
       selectedItems,
       sendAsFiles,
-      getMediaUrl,
       onToggleSendAsFiles: (nextVal) => setSendAsFiles(nextVal),
       onSelectionChange: (nextSel) => {
         selectedItems = nextSel;
@@ -329,21 +378,7 @@
       onItemEdited: (origPath, editedItem) => {
         recentMedia = recentMedia.map((m) => (m.path === origPath ? editedItem : m));
       },
-      onSend: ({ items: toSend, caption, sendAsFiles: asFiles, sendImmediately, setAsBackground, bgMeta }) => {
-        const mapped = toSend.map((it) => ({
-          type: asFiles ? "FILE" : (it.is_video ? "VIDEO" : "PHOTO"),
-          path: it.path,
-          name: it.name,
-          size: it.size,
-          mime: it.mime_type,
-          is_video: it.is_video,
-        }));
-        const payload = {
-          items: mapped,
-          ...(caption ? { caption } : {}),
-          sendImmediately: Boolean(sendImmediately),
-          ...(setAsBackground ? { setAsBackground: true, bgMeta } : {}),
-        };
+      onConfirm: (payload) => {
         selectedItems = [];
         if (typeof close === "function") close();
         if (typeof onSelect === "function") onSelect(payload);
@@ -439,16 +474,52 @@
 
   {#if isMobile && !hasMediaPermission}
     <div class="media-permission-section">
-      <div class="permission-title">Нет доступа к файлам и медиа</div>
-      <div class="permission-subtitle">
-        Разрешите доступ, чтобы отправлять фотографии и видео с этого устройства
-      </div>
-      <button type="button" class="permission-action-btn" on:click={handleRequestMediaPermission}>
-        Разрешить доступ
-      </button>
+      {#if permissionState === "blocked"}
+        <div class="permission-title">Доступ к галерее отключён</div>
+        <div class="permission-subtitle">
+          Разрешите доступ к фото и видео в настройках приложения, либо выберите файлы через системную галерею
+        </div>
+        <div class="permission-actions-row">
+          <button type="button" class="permission-action-btn" on:click={handleOpenMediaSettings}>
+            Открыть настройки
+          </button>
+          <button
+            type="button"
+            class="permission-secondary-btn"
+            on:click={() => handleSelect(sendAsFiles ? "FILE" : "MEDIA")}
+          >
+            Выбрать из галереи
+          </button>
+        </div>
+      {:else}
+        <div class="permission-title">Нет доступа к файлам и медиа</div>
+        <div class="permission-subtitle">
+          Разрешите доступ, чтобы видеть недавние фото и видео, либо откройте системный выбор галереи
+        </div>
+        <div class="permission-actions-row">
+          <button type="button" class="permission-action-btn" on:click={handleRequestMediaPermission}>
+            Разрешить доступ
+          </button>
+          <button
+            type="button"
+            class="permission-secondary-btn"
+            on:click={() => handleSelect(sendAsFiles ? "FILE" : "MEDIA")}
+          >
+            Выбрать из галереи
+          </button>
+        </div>
+      {/if}
     </div>
   {:else if activeTab === "gallery"}
     <div class="desktop-gallery-wrap" transition:fade={{ duration: 120 }}>
+      {#if isMobile && permissionState === "limited"}
+        <div class="limited-permission-bar">
+          <span>Выбран частичный доступ к галерее</span>
+          <button type="button" class="limited-permission-btn" on:click={handleRequestMediaPermission}>
+            Изменить выбор
+          </button>
+        </div>
+      {/if}
       <div class="gallery-top-bar">
         <div class="gallery-top-info">
           <span class="gallery-top-title">{sendAsFiles ? "Отправка как файл" : "Все медиа"}</span>
@@ -538,25 +609,24 @@
                     {/if}
                   </button>
                   {#if item.is_video}
+                    {@const vThumbSrc = getVideoTileThumbSrc(item)}
                     <div class="video-thumb-container">
-                      {#if item.thumb_path}
+                      {#if vThumbSrc}
                         <img
-                          src={getMediaUrl(item.thumb_path)}
+                          src={vThumbSrc}
                           alt={item.name}
                           class="recent-thumb-img"
                           loading="lazy"
                           decoding="async"
-                          on:error={(e) => handleImageError(e, item)}
+                          on:error={(e) => handleVideoThumbError(e, item)}
                         />
                       {:else}
-                        <video
-                          src={getMediaUrl(item.path)}
-                          class="recent-thumb-video"
-                          poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"
-                          preload="metadata"
-                          muted
-                          playsinline
-                        ></video>
+                        <img
+                          src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                          alt={item.name}
+                          class="recent-thumb-img"
+                          on:load={() => handleVideoThumbError(null, item)}
+                        />
                       {/if}
                       <div class="video-indicator">
                         <svg viewBox="0 0 24 24" class="video-indicator-svg">
@@ -857,6 +927,52 @@
     opacity: 0.9;
   }
 
+  .permission-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .permission-secondary-btn {
+    background: var(--bg-surface-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    padding: 11px 20px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .permission-secondary-btn:hover {
+    background: var(--bg-hover);
+  }
+
+  .limited-permission-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    margin: 0 12px 6px;
+    border-radius: 10px;
+    background: var(--bg-surface-secondary);
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .limited-permission-btn {
+    border: none;
+    background: transparent;
+    color: var(--accent-primary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 2px 4px;
+    white-space: nowrap;
+  }
+
   .desktop-gallery-wrap {
     display: flex;
     flex-direction: column;
@@ -1075,7 +1191,7 @@
   }
 
   .recent-media-cell:hover {
-    transform: scale(1.03);
+    filter: brightness(1.08);
     border-color: rgba(56, 189, 248, 0.5);
     z-index: 2;
   }
@@ -1104,13 +1220,6 @@
     align-items: center;
     justify-content: center;
     background: #000;
-  }
-
-  .recent-thumb-video {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    pointer-events: none;
   }
 
   .video-indicator {

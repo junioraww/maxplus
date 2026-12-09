@@ -36,6 +36,44 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "fileAssociations": [
+      {
+        "ext": ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "avif", "bmp"],
+        "name": "Images",
+        "description": "Send image in MAX",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["public.image"],
+        "androidIntentActionFilters": ["send", "sendMultiple"]
+      },
+      {
+        "ext": ["mp4", "mov", "m4v", "webm", "mkv", "avi", "3gp"],
+        "name": "Videos",
+        "description": "Send video in MAX",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["public.movie", "public.audiovisual-content"],
+        "androidIntentActionFilters": ["send", "sendMultiple"]
+      },
+      {
+        "ext": ["mp3", "m4a", "aac", "ogg", "opus", "wav", "flac"],
+        "name": "Audio",
+        "description": "Send audio in MAX",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["public.audio"],
+        "androidIntentActionFilters": ["send", "sendMultiple"]
+      },
+      {
+        "ext": ["pdf", "txt", "zip", "7z", "rar", "doc", "docx", "xls", "xlsx", "ppt", "pptx"],
+        "name": "Documents",
+        "description": "Send file in MAX",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["public.data"],
+        "androidIntentActionFilters": ["send", "sendMultiple"]
+      }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

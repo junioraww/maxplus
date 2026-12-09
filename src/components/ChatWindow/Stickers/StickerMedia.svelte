@@ -48,7 +48,9 @@
     }
     const promise = (async () => {
       try {
-        const res = await fetch(targetUrl);
+        const resolvedUrl = await resolveLottieFetchUrl(targetUrl);
+        if (!resolvedUrl) return null;
+        const res = await fetch(resolvedUrl);
         if (!res.ok) return null;
         const parsed = await res.json();
         if (lottieDataCache.size >= MAX_LOTTIE_CACHE) {
@@ -71,7 +73,17 @@
 <script>
   import { onMount, onDestroy, tick } from "svelte";
   import lottie from "lottie-web/build/player/lottie_light";
-  import { getAssetUrl } from "$lib/utils/images";
+  import { getAssetUrl, getProxiedMediaUrl } from "$lib/utils/images";
+
+  /** @param {string} targetUrl */
+  async function resolveLottieFetchUrl(targetUrl) {
+    if (!targetUrl) return null;
+    if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+      const cached = await getAssetUrl(targetUrl).catch(() => null);
+      return cached || getProxiedMediaUrl(targetUrl);
+    }
+    return targetUrl;
+  }
 
   export let url = "";
   export let lottieUrl = null;
@@ -109,11 +121,11 @@
     try {
       const assetUrl = await getAssetUrl(url);
       if (destroyed) return;
-      resolvedStaticUrl = assetUrl || url;
+      resolvedStaticUrl = assetUrl || getProxiedMediaUrl(url) || null;
       loading = false;
     } catch {
       if (destroyed) return;
-      resolvedStaticUrl = url;
+      resolvedStaticUrl = getProxiedMediaUrl(url) || null;
       loading = false;
     }
   }

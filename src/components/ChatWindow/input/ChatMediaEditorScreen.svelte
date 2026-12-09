@@ -1,9 +1,25 @@
 <script>
+  import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { openStoryComposer } from "$lib/stores/stories";
+  import { type as getOsType } from "@tauri-apps/plugin-os";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { sanitizeAndBakeWallpaper } from "$lib/utils/wallpaperImage";
   import { horizontalWheel } from "$lib/utils/horizontalWheel";
+  import { getProxiedVideoThumbUrl, extractVideoFrameThumb } from "$lib/utils/images";
+  import { openSheet } from "$lib/services/layerManager";
+  import { STORY_FILTERS } from "$lib/utils/storyCompositor";
+  import { getAvailableFonts } from "$lib/utils/fontDetector";
+  import StoryOverlayItem from "$components/stories/StoryOverlayItem.svelte";
+  import StoryDoodleCanvas from "$components/stories/StoryDoodleCanvas.svelte";
+  import StoryCropOverlay from "$components/stories/StoryCropOverlay.svelte";
+  import StoryDrawer from "$components/stories/StoryDrawer.svelte";
+  import StoryStickerSheet from "$components/stories/StoryStickerSheet.svelte";
+  import ColorPicker from "$components/ChatWindow/input/ColorPicker.svelte";
+
+  let isAndroid = false;
+  try {
+    isAndroid = getOsType() === "android";
+  } catch {}
 
   export let close = null;
   export let items = [];
@@ -27,9 +43,75 @@
   let dragDeltaX = 0;
   let isSwiping = false;
   let mutedMap = {};
+  let generatedThumbs = {};
+  let failedProxyThumbPaths = {};
+  let pagerVideoReadyPath = "";
+  const pendingThumbPaths = new Set();
+
+  function getStripThumbSrc(sel) {
+    if (!sel) return "";
+    if (sel.thumb_path && sel.thumb_path !== sel.path) {
+      return getMediaUrl(sel.thumb_path);
+    }
+    if (sel.is_video) {
+      if (generatedThumbs[sel.path]) return generatedThumbs[sel.path];
+      if (!failedProxyThumbPaths[sel.path]) {
+        return getProxiedVideoThumbUrl(sel.path) || "";
+      }
+      return "";
+    }
+    return getMediaUrl(sel.path);
+  }
+
+  function captureVideoElementThumb(item, videoEl) {
+    if (!item?.is_video || !item?.path || !videoEl || !videoEl.videoWidth || !videoEl.videoHeight) return;
+    if (generatedThumbs[item.path]) return;
+    try {
+      const maxSide = 320;
+      const scale = Math.min(1, maxSide / Math.max(videoEl.videoWidth, videoEl.videoHeight));
+      const cw = Math.max(1, Math.round(videoEl.videoWidth * scale));
+      const ch = Math.max(1, Math.round(videoEl.videoHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(videoEl, 0, 0, cw, ch);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+      if (dataUrl && dataUrl.length > 500) {
+        generatedThumbs = { ...generatedThumbs, [item.path]: dataUrl };
+      }
+    } catch {}
+  }
+
+  async function ensureVideoThumb(item) {
+    if (!item?.is_video || !item?.path) return;
+    if (generatedThumbs[item.path] || pendingThumbPaths.has(item.path)) return;
+    pendingThumbPaths.add(item.path);
+    try {
+      const dataUrl = await extractVideoFrameThumb(getMediaUrl(item.path));
+      if (dataUrl) {
+        generatedThumbs = { ...generatedThumbs, [item.path]: dataUrl };
+      }
+    } finally {
+      pendingThumbPaths.delete(item.path);
+    }
+  }
 
   $: currentItem = localItems[currentIndex] || null;
   $: currentSelNum = currentItem ? getSelectionIndex(currentItem, localSelected) : 0;
+
+  $: if (currentItem?.is_video && (!currentItem.thumb_path || currentItem.thumb_path === currentItem.path)) {
+    ensureVideoThumb(currentItem);
+  }
+
+  $: if (localSelected?.length) {
+    for (const sel of localSelected) {
+      if (sel?.is_video && !sel.thumb_path && !generatedThumbs[sel.path]) {
+        ensureVideoThumb(sel);
+      }
+    }
+  }
 
   function getSelectionIndex(item, selList = localSelected) {
     const idx = selList.findIndex((s) => s.path === item.path);
@@ -54,6 +136,7 @@
 
   function clearSelection() {
     syncSelection([]);
+    if (typeof close === "function") close();
   }
 
   function handleToggleFileMode() {
@@ -63,58 +146,369 @@
     }
   }
 
-  function replaceFileExtension(name, nextExt) {
-    if (!name || typeof name !== "string") return `edited.${nextExt}`;
-    const dotIdx = name.lastIndexOf(".");
-    const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
-    return `${base}.${nextExt}`;
+  let pagerVideoEl = null;
+  let pagerAudioEl = null;
+  let isVideoPlaying = false;
+  let pagerStageW = 0;
+  let pagerStageH = 0;
+  let mediaDimMap = {};
+  let pagerAudioUrl = "";
+  let pagerAudioBlobRef = null;
+
+  function observePagerStage(node) {
+    const update = () => {
+      pagerStageW = node.clientWidth || 0;
+      pagerStageH = node.clientHeight || 0;
+    };
+    update();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(update);
+      ro.observe(node);
+      return {
+        destroy() {
+          ro.disconnect();
+        },
+      };
+    }
+    return {};
   }
 
-  function applyEditedResult(item, { path, isVideo }) {
-    const nextIsVideo = Boolean(isVideo);
-    const nextMime = nextIsVideo ? "video/mp4" : "image/jpeg";
-    const nextName = replaceFileExtension(item.name, nextIsVideo ? "mp4" : "jpg");
-    const editedItem = {
-      ...item,
-      path,
-      thumb_path: path,
-      name: nextName,
-      is_video: nextIsVideo,
-      mime_type: nextMime,
-    };
+  function recordMediaDim(path, w, h, duration = 0) {
+    if (!path || !w || !h) return;
+    const prev = mediaDimMap[path];
+    const nextDur = Number.isFinite(duration) && duration > 0 ? duration : (prev?.duration || 0);
+    if (prev && prev.w === w && prev.h === h && prev.duration === nextDur) return;
+    mediaDimMap = { ...mediaDimMap, [path]: { w, h, ...(nextDur > 0 ? { duration: nextDur } : {}) } };
+  }
+
+  function computePagerFrameSize(item, stageW, stageH, dimsMap, ignoreCrop = false) {
+    if (!item || stageW <= 0 || stageH <= 0) return null;
+    const meta = item.editMeta;
+    const dims = dimsMap[item.path] || (item.originalPath ? dimsMap[item.originalPath] : null);
+    const natW = dims?.w || meta?.videoWidth || item.width || 0;
+    const natH = dims?.h || meta?.videoHeight || item.height || 0;
+    if (natW <= 0 || natH <= 0) return null;
+    const cr = ignoreCrop ? null : meta?.cropRect;
+    const hasCrop = Boolean(cr && (cr.w < 0.999 || cr.h < 0.999 || cr.x > 0.001 || cr.y > 0.001));
+    const aspect = hasCrop
+      ? (cr.w * natW) / Math.max(0.01, cr.h * natH)
+      : natW / natH;
+    let w = stageW;
+    let h = w / aspect;
+    if (h > stageH) {
+      h = stageH;
+      w = h * aspect;
+    }
+    return { w: Math.max(1, Math.floor(w)), h: Math.max(1, Math.floor(h)) };
+  }
+
+  function buildCroppedMediaTransform(cr) {
+    if (!cr || !(cr.w < 0.999 || cr.h < 0.999 || cr.x > 0.001 || cr.y > 0.001)) return "";
+    const sw = 1 / Math.max(0.05, cr.w);
+    const sh = 1 / Math.max(0.05, cr.h);
+    const cxOffset = (0.5 - (cr.x + cr.w / 2)) * 100 * sw;
+    const cyOffset = (0.5 - (cr.y + cr.h / 2)) * 100 * sh;
+    return `transform: translate(${cxOffset}%, ${cyOffset}%) scale(${sw}, ${sh}); transform-origin: center center;`;
+  }
+
+  $: pagerFrameSize = computePagerFrameSize(currentItem, pagerStageW, pagerStageH, mediaDimMap, activeDrawer === "crop");
+  $: {
+    const nextBlob = currentItem?.editMeta?.audioBlob || null;
+    if (nextBlob !== pagerAudioBlobRef) {
+      if (pagerAudioUrl) {
+        URL.revokeObjectURL(pagerAudioUrl);
+        pagerAudioUrl = "";
+      }
+      pagerAudioBlobRef = nextBlob;
+      if (nextBlob instanceof Blob) {
+        pagerAudioUrl = URL.createObjectURL(nextBlob);
+      }
+    }
+  }
+
+  onDestroy(() => {
+    if (pagerAudioUrl) {
+      URL.revokeObjectURL(pagerAudioUrl);
+      pagerAudioUrl = "";
+    }
+  });
+
+  function syncPagerAudioPlayback(playing) {
+    if (!pagerAudioEl || !pagerAudioUrl) return;
+    if (playing) {
+      pagerAudioEl.play().catch(() => {});
+    } else {
+      pagerAudioEl.pause();
+    }
+  }
+
+  function toggleVideoPlayback() {
+    if (!pagerVideoEl) return;
+    if (pagerVideoEl.paused) {
+      pagerVideoEl.play().catch(() => {});
+      syncPagerAudioPlayback(true);
+    } else {
+      pagerVideoEl.pause();
+      syncPagerAudioPlayback(false);
+    }
+  }
+
+  function resetActiveToolState() {
+    if (activeDrawer === "drawing") commitDoodleFromCanvas();
+    if (activeDrawer === "text") finishTextEditing();
+    activeDrawer = "none";
+    selectedLayerId = null;
+    editingLayerId = null;
+    isColorPickerOpen = false;
+  }
+
+  let activeDrawer = "none";
+  let doodleCanvas = null;
+  let doodleColor = "#ff4444";
+  let doodleSize = 6;
+  let doodleTool = "line";
+  let canUndoDoodle = false;
+
+  let cropOverlayRef = null;
+  let currentCropDraft = { x: 0, y: 0, w: 1, h: 1 };
+  let cropAspectMode = "free";
+  let cropAspectRatio = null;
+  let isCropModified = false;
+
+  const TEXT_BG_OPTIONS = [
+    { id: "transparent", label: "Без фона", value: "transparent" },
+    { id: "dark", label: "Темный", value: "rgba(0, 0, 0, 0.75)" },
+    { id: "light", label: "Светлый", value: "rgba(255, 255, 255, 0.9)" },
+  ];
+
+  const PRESET_COLORS = [
+    "#ffffff",
+    "#000000",
+    "#ef4444",
+    "#f59e0b",
+    "#10b981",
+    "#3b82f6",
+    "#8b5cf6",
+    "#ec4899",
+  ];
+
+  let selectedLayerId = null;
+  let editingLayerId = null;
+  let nextLayerId = 1;
+  let selectedTextColor = "#ffffff";
+  let selectedTextBg = "rgba(0,0,0,0.7)";
+  let availableFonts = [];
+  let selectedFontFamily = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  let fontDropdownOpen = false;
+
+  onMount(async () => {
+    try {
+      availableFonts = await getAvailableFonts();
+      if (availableFonts.length > 0) {
+        selectedFontFamily = availableFonts[0].family;
+      }
+    } catch {}
+  });
+
+  let isColorPickerOpen = false;
+  let colorPickerTarget = "doodle";
+
+  function patchCurrentEditMeta(patch) {
+    if (!currentItem) return;
+    const item = currentItem;
+    const prevMeta = item.editMeta || {};
+    const nextMeta = { ...prevMeta, ...patch };
+    const dims = mediaDimMap[item.path] || (item.originalPath ? mediaDimMap[item.originalPath] : null);
+    if (dims?.w > 0 && dims?.h > 0 && !nextMeta.videoWidth) {
+      nextMeta.videoWidth = dims.w;
+      nextMeta.videoHeight = dims.h;
+    }
+    if (dims?.duration > 0 && !nextMeta.videoDuration) {
+      nextMeta.videoDuration = dims.duration;
+    }
+    if (pagerFrameSize?.w > 0) {
+      nextMeta.previewWidth = pagerFrameSize.w;
+    }
+    const editedItem = { ...item, editMeta: nextMeta };
     localItems = localItems.map((m) => (m.path === item.path ? editedItem : m));
     if (typeof onItemEdited === "function") {
       onItemEdited(item.path, editedItem);
     }
-    const wasSelected = localSelected.some(
-      (s) => s.path === item.path || s.path === editedItem.path,
-    );
+    const wasSelected = localSelected.some((s) => s.path === item.path);
     if (wasSelected) {
-      syncSelection(
-        localSelected.map((s) =>
-          s.path === item.path || s.path === editedItem.path ? editedItem : s,
-        ),
-      );
+      syncSelection(localSelected.map((s) => (s.path === item.path ? editedItem : s)));
     } else {
       syncSelection([...localSelected, editedItem]);
     }
   }
 
-  function openToolEditor(initialDrawer = "none") {
-    if (!currentItem) return;
-    const item = currentItem;
-    openStoryComposer({
-      attach: {
-        path: item.path,
-        localPath: item.path,
-        type: item.is_video ? "VIDEO" : "PHOTO",
-        _type: item.is_video ? "VIDEO" : "PHOTO",
-        mime: item.mime_type,
-        name: item.name,
-        size: item.size,
-      },
-      initialDrawer,
-      onSave: ({ path, isVideo }) => applyEditedResult(item, { path, isVideo }),
+  function commitDoodleFromCanvas() {
+    if (!doodleCanvas) return;
+    const strokes = doodleCanvas.getStrokes?.() || [];
+    const hasDoodle = strokes.length > 0 || Boolean(doodleCanvas.hasContent?.());
+    const doodleDataUrl = hasDoodle && doodleCanvas.getCanvas?.()
+      ? doodleCanvas.getCanvas().toDataURL("image/png")
+      : null;
+    patchCurrentEditMeta({
+      doodleStrokes: hasDoodle ? strokes : null,
+      doodleDataUrl,
+    });
+  }
+
+  function finishTextEditing() {
+    editingLayerId = null;
+    if (activeDrawer === "text") activeDrawer = "none";
+  }
+
+  function addOverlayLayer(layerBase) {
+    const existing = currentItem?.editMeta?.layers || [];
+    const maxId = existing.reduce((acc, l) => Math.max(acc, Number(l.id) || 0), 0);
+    nextLayerId = Math.max(nextLayerId, maxId + 1);
+    const layer = {
+      id: nextLayerId++,
+      x: 0.5,
+      y: 0.5,
+      scale: 1,
+      rotation: 0,
+      ...layerBase,
+    };
+    patchCurrentEditMeta({ layers: [...existing, layer] });
+    selectedLayerId = layer.id;
+    return layer;
+  }
+
+  function handleStickerSelect(detail) {
+    const sticker = detail?.sticker || detail;
+    if (!sticker) return;
+    addOverlayLayer({
+      type: "sticker",
+      sticker,
+    });
+  }
+
+  function handleEmojiSelect(detail) {
+    const emoji = detail?.emoji || detail;
+    if (!emoji || typeof emoji !== "string") return;
+    addOverlayLayer({
+      type: "emoji",
+      emoji,
+    });
+  }
+
+  function handleLayerChange(e) {
+    const updated = e.detail;
+    const existing = currentItem?.editMeta?.layers || [];
+    patchCurrentEditMeta({
+      layers: existing.map((l) => (l.id === updated.id ? { ...l, ...updated } : l)),
+    });
+  }
+
+  function handleLayerDelete(e) {
+    const id = e.detail;
+    const existing = currentItem?.editMeta?.layers || [];
+    patchCurrentEditMeta({
+      layers: existing.filter((l) => l.id !== id),
+    });
+    if (selectedLayerId === id) selectedLayerId = null;
+    if (editingLayerId === id) editingLayerId = null;
+  }
+
+  function selectCropAspect(detail) {
+    const modeId = detail?.id || detail;
+    cropAspectMode = modeId;
+    if (modeId === "free" || detail?.ratio === null) {
+      cropAspectRatio = null;
+    } else if (modeId === "orig" || detail?.ratio === "original") {
+      const dims = mediaDimMap[currentItem?.path] || {};
+      cropAspectRatio = dims.w && dims.h ? dims.w / dims.h : null;
+    } else if (typeof detail?.ratio === "number" && detail.ratio > 0) {
+      cropAspectRatio = detail.ratio;
+    } else if (modeId === "1:1") cropAspectRatio = 1;
+    else if (modeId === "4:5") cropAspectRatio = 4 / 5;
+    else if (modeId === "16:9") cropAspectRatio = 16 / 9;
+    else if (modeId === "9:16") cropAspectRatio = 9 / 16;
+  }
+
+  function openColorPicker(target) {
+    colorPickerTarget = target || "doodle";
+    isColorPickerOpen = true;
+  }
+
+  function handleColorPick(color) {
+    if (colorPickerTarget === "doodle") {
+      doodleColor = color;
+    } else if (colorPickerTarget === "textColor") {
+      selectedTextColor = color;
+      if (selectedLayerId) {
+        const existing = currentItem?.editMeta?.layers || [];
+        patchCurrentEditMeta({
+          layers: existing.map((l) => (l.id === selectedLayerId && l.type === "text" ? { ...l, color } : l)),
+        });
+      }
+    } else if (colorPickerTarget === "textBg") {
+      selectedTextBg = color;
+      if (selectedLayerId) {
+        const existing = currentItem?.editMeta?.layers || [];
+        patchCurrentEditMeta({
+          layers: existing.map((l) => (l.id === selectedLayerId && l.type === "text" ? { ...l, bg: color } : l)),
+        });
+      }
+    }
+    isColorPickerOpen = false;
+  }
+
+  async function toggleDrawer(name) {
+    if (activeDrawer === "drawing" && name !== "drawing") {
+      commitDoodleFromCanvas();
+    }
+    if (name === "stickers") {
+      if (activeDrawer === "text") finishTextEditing();
+      activeDrawer = "none";
+      openSheet(StoryStickerSheet, {
+        initialTab: "emoji",
+        onSelectSticker: handleStickerSelect,
+        onSelectEmoji: handleEmojiSelect,
+      });
+      return;
+    }
+    if (activeDrawer === name) {
+      if (name === "drawing") commitDoodleFromCanvas();
+      if (name === "text") finishTextEditing();
+      activeDrawer = "none";
+      return;
+    }
+    if (activeDrawer === "text") finishTextEditing();
+    activeDrawer = name;
+    if (name === "crop") {
+      const cr = currentItem?.editMeta?.cropRect || { x: 0, y: 0, w: 1, h: 1 };
+      currentCropDraft = { ...cr };
+      isCropModified = cr.w < 0.999 || cr.h < 0.999 || cr.x > 0.001 || cr.y > 0.001;
+    } else if (name === "text") {
+      const existing = currentItem?.editMeta?.layers || [];
+      let activeText = existing.find((l) => l.id === selectedLayerId && l.type === "text");
+      if (!activeText) {
+        activeText = addOverlayLayer({
+          type: "text",
+          y: 0.45,
+          boxWidth: 260,
+          text: "Текст",
+          color: selectedTextColor,
+          bg: selectedTextBg,
+          fontFamily: selectedFontFamily,
+        });
+      }
+      editingLayerId = activeText.id;
+      await tick();
+    }
+  }
+
+  function handleMusicSelected(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    patchCurrentEditMeta({
+      audioBlob: file,
+      audioName: file.name || "audio",
     });
   }
 
@@ -122,7 +516,20 @@
 
   async function handleSendClick() {
     if (isSendingBg) return;
-    let toSend = localSelected.length > 0 ? localSelected : currentItem ? [currentItem] : [];
+    resetActiveToolState();
+    let toSend = (localSelected.length > 0 ? localSelected : currentItem ? [currentItem] : []).map((it) => {
+      let nextIt = it;
+      if (it?.is_video && !it.thumb_path && generatedThumbs[it.path]) {
+        nextIt = { ...nextIt, thumb_path: generatedThumbs[it.path] };
+      }
+      if (it?.is_video && Object.prototype.hasOwnProperty.call(mutedMap, it.path)) {
+        const nextMuted = Boolean(mutedMap[it.path]);
+        if (nextMuted || nextIt.editMeta) {
+          nextIt = { ...nextIt, editMeta: { ...(nextIt.editMeta || {}), muted: nextMuted } };
+        }
+      }
+      return nextIt;
+    });
     if (toSend.length === 0) return;
     const isSinglePhoto = toSend.length === 1 && !toSend[0]?.is_video && !localSendAsFiles;
 
@@ -162,37 +569,84 @@
 
   function goToIndex(idx) {
     if (idx < 0 || idx >= localItems.length) return;
+    resetActiveToolState();
     currentIndex = idx;
     dragDeltaX = 0;
   }
 
+  let activeSwipePointerId = null;
+  let swipeStartTime = 0;
+  let hasSwipeCaptured = false;
+
   function onPagerPointerDown(e) {
+    if (activeDrawer !== "none" || e.target?.closest?.(".overlay-item-wrapper, .doodle-canvas, .crop-overlay-container, button, input, label")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    activeSwipePointerId = e.pointerId;
     isSwiping = true;
+    hasSwipeCaptured = false;
     dragStartX = e.clientX;
+    swipeStartTime = Date.now();
     dragDeltaX = 0;
   }
 
   function onPagerPointerMove(e) {
-    if (!isSwiping) return;
-    dragDeltaX = e.clientX - dragStartX;
+    if (!isSwiping || (activeSwipePointerId !== null && e.pointerId !== activeSwipePointerId)) return;
+    const rawDx = e.clientX - dragStartX;
+    if (!hasSwipeCaptured) {
+      if (Math.abs(rawDx) <= 6) return;
+      hasSwipeCaptured = true;
+      try {
+        e.currentTarget?.setPointerCapture?.(e.pointerId);
+      } catch {}
+    }
+    dragDeltaX = rawDx;
+    if ((currentIndex === 0 && dragDeltaX > 0) || (currentIndex >= localItems.length - 1 && dragDeltaX < 0)) {
+      dragDeltaX *= 0.28;
+    }
   }
 
-  function onPagerPointerUp() {
+  function onPagerPointerUp(e) {
     if (!isSwiping) return;
+    if (activeSwipePointerId !== null && e?.pointerId !== undefined && e.pointerId !== activeSwipePointerId) return;
+    if (hasSwipeCaptured) {
+      try {
+        if (e?.currentTarget?.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {}
+    }
+    activeSwipePointerId = null;
     isSwiping = false;
-    if (dragDeltaX < -55 && currentIndex < localItems.length - 1) {
+    hasSwipeCaptured = false;
+    const dt = Math.max(1, Date.now() - swipeStartTime);
+    const velocity = Math.abs(dragDeltaX) / dt;
+    const shouldSwitch = Math.abs(dragDeltaX) > 40 || (velocity > 0.3 && Math.abs(dragDeltaX) > 16);
+    if (shouldSwitch && dragDeltaX < 0 && currentIndex < localItems.length - 1) {
+      resetActiveToolState();
       currentIndex += 1;
-    } else if (dragDeltaX > 55 && currentIndex > 0) {
+    } else if (shouldSwitch && dragDeltaX > 0 && currentIndex > 0) {
+      resetActiveToolState();
       currentIndex -= 1;
     }
     dragDeltaX = 0;
   }
 
   function handleKeydown(e) {
+    if (e.key === "Escape") {
+      if (isColorPickerOpen) {
+        isColorPickerOpen = false;
+        return;
+      }
+      if (activeDrawer !== "none") {
+        resetActiveToolState();
+        return;
+      }
+      if (typeof close === "function") close();
+      return;
+    }
+    if (activeDrawer !== "none") return;
     if (e.key === "ArrowLeft") goToIndex(currentIndex - 1);
     else if (e.key === "ArrowRight") goToIndex(currentIndex + 1);
-    else if (e.key === "Escape" && typeof close === "function") close();
   }
 </script>
 
@@ -256,28 +710,170 @@
 
     <div
       class="pager-track"
+      use:observePagerStage
       style="transform: translate3d({dragDeltaX}px, 0, 0); transition: {isSwiping ? 'none' : 'transform 180ms ease-out'};"
     >
       {#if currentItem}
         {#key currentItem.path}
-          {#if currentItem.is_video}
-            <!-- svelte-ignore a11y-media-has-caption -->
-            <video
-              src={getMediaUrl(currentItem.path)}
-              poster={currentItem.thumb_path ? getMediaUrl(currentItem.thumb_path) : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"}
-              class="pager-media"
-              controls
-              playsinline
-              muted={Boolean(mutedMap[currentItem.path])}
-            ></video>
-          {:else}
-            <img
-              src={getMediaUrl(currentItem.path)}
-              alt={currentItem.name}
-              class="pager-media"
-              draggable="false"
+          {@const frameStyle = pagerFrameSize ? `width: ${pagerFrameSize.w}px; height: ${pagerFrameSize.h}px;` : "width: 100%; height: 100%;"}
+          {@const cropTransform = activeDrawer === "crop" ? "" : buildCroppedMediaTransform(currentItem.editMeta?.cropRect)}
+          <div
+            class="pager-video-wrap"
+            class:is-cropping={activeDrawer === "crop"}
+            style={frameStyle}
+            on:click|stopPropagation={() => {
+              if (activeDrawer !== "none") return;
+              if (currentItem.is_video) toggleVideoPlayback();
+            }}
+            role="presentation"
+          >
+            {#if currentItem.is_video}
+              {@const posterThumb = getStripThumbSrc(currentItem)}
+              {#if posterThumb}
+                <img
+                  src={posterThumb}
+                  alt=""
+                  class="pager-media pager-media-fill pager-video-poster"
+                  class:is-cropped={Boolean(cropTransform)}
+                  draggable="false"
+                  on:load={(e) => recordMediaDim(currentItem.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+                  style="filter: {currentItem.editMeta?.filterCss || 'none'}; {cropTransform}"
+                />
+              {/if}
+              <!-- svelte-ignore a11y-media-has-caption -->
+              <video
+                bind:this={pagerVideoEl}
+                src={getMediaUrl(currentItem.originalPath || currentItem.path)}
+                crossorigin="anonymous"
+                class="pager-media pager-media-fill"
+                class:is-cropped={Boolean(cropTransform)}
+                preload="auto"
+                playsinline
+                loop
+                muted={Boolean(mutedMap[currentItem.path] ?? currentItem.editMeta?.muted)}
+                style="visibility: {pagerVideoReadyPath === currentItem.path && pagerFrameSize ? 'visible' : 'hidden'}; z-index: 2; filter: {currentItem.editMeta?.filterCss || 'none'}; {cropTransform}"
+                on:play={() => {
+                  isVideoPlaying = true;
+                  syncPagerAudioPlayback(true);
+                }}
+                on:pause={() => {
+                  isVideoPlaying = false;
+                  syncPagerAudioPlayback(false);
+                }}
+                on:timeupdate={(e) => {
+                  const trimS = currentItem.editMeta?.trimStart || 0;
+                  const trimE = currentItem.editMeta?.trimEnd || 0;
+                  if (trimE > trimS && e.currentTarget.currentTime >= trimE) {
+                    e.currentTarget.currentTime = trimS;
+                    if (pagerAudioEl && pagerAudioUrl) pagerAudioEl.currentTime = 0;
+                  }
+                }}
+                on:loadeddata={(e) => {
+                  const v = e.currentTarget;
+                  const targetPath = currentItem.path;
+                  recordMediaDim(targetPath, v.videoWidth, v.videoHeight, v.duration);
+                  captureVideoElementThumb(currentItem, v);
+                  requestAnimationFrame(() => {
+                    if (currentItem?.path === targetPath && v.videoWidth > 0) {
+                      pagerVideoReadyPath = targetPath;
+                    }
+                  });
+                }}
+                on:loadedmetadata={(e) => {
+                  isVideoPlaying = false;
+                  const v = e.currentTarget;
+                  recordMediaDim(currentItem.path, v.videoWidth, v.videoHeight, v.duration);
+                  const trimS = currentItem.editMeta?.trimStart || 0;
+                  if (trimS > 0 && Number.isFinite(v.duration) && trimS < v.duration) {
+                    try { v.currentTime = trimS; } catch {}
+                  } else if (v && v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0.05) {
+                    try { v.currentTime = 0.001; } catch {}
+                  }
+                }}
+              ></video>
+              {#if pagerAudioUrl}
+                <audio bind:this={pagerAudioEl} src={pagerAudioUrl} loop></audio>
+              {/if}
+            {:else}
+              <img
+                src={getMediaUrl(currentItem.originalPath || currentItem.path)}
+                alt={currentItem.name}
+                class="pager-media pager-media-fill"
+                class:is-cropped={Boolean(cropTransform)}
+                on:load={(e) => recordMediaDim(currentItem.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+                style="z-index: 2; filter: {currentItem.editMeta?.filterCss || 'none'}; {cropTransform}"
+                draggable="false"
+              />
+            {/if}
+
+            <StoryDoodleCanvas
+              bind:this={doodleCanvas}
+              isEnabled={activeDrawer === "drawing"}
+              tool={doodleTool}
+              brushColor={doodleColor}
+              brushSize={doodleSize}
+              width={pagerFrameSize?.w || 360}
+              height={pagerFrameSize?.h || 360}
+              initialStrokes={currentItem.editMeta?.doodleStrokes || []}
+              on:historyChange={(e) => {
+                canUndoDoodle = e.detail.canUndo;
+              }}
             />
-          {/if}
+
+            {#if currentItem.editMeta?.layers?.length && pagerFrameSize}
+              <div class="pager-layers-preview" class:interactive={activeDrawer === "none" || activeDrawer === "text"}>
+                {#each currentItem.editMeta.layers as layer (layer.id)}
+                  <StoryOverlayItem
+                    item={layer}
+                    isSelected={selectedLayerId === layer.id}
+                    isEditing={activeDrawer === "text" && editingLayerId === layer.id}
+                    containerWidth={pagerFrameSize.w}
+                    containerHeight={pagerFrameSize.h}
+                    zoom={1}
+                    on:select={(e) => {
+                      selectedLayerId = e.detail;
+                      editingLayerId = null;
+                    }}
+                    on:change={handleLayerChange}
+                    on:commit={handleLayerChange}
+                    on:edit={(e) => {
+                      selectedLayerId = e.detail.id;
+                      editingLayerId = e.detail.id;
+                      activeDrawer = "text";
+                    }}
+                    on:stopEdit={(e) => {
+                      editingLayerId = null;
+                      selectedLayerId = e.detail?.id || layer.id;
+                    }}
+                    on:delete={handleLayerDelete}
+                  />
+                {/each}
+              </div>
+            {/if}
+
+            {#if activeDrawer === "crop" && pagerFrameSize}
+              <StoryCropOverlay
+                bind:this={cropOverlayRef}
+                crop={currentCropDraft}
+                containerWidth={pagerFrameSize.w}
+                containerHeight={pagerFrameSize.h}
+                imageBounds={{ x: 0, y: 0, w: pagerFrameSize.w, h: pagerFrameSize.h }}
+                aspectRatio={cropAspectRatio}
+                on:change={(e) => {
+                  currentCropDraft = e.detail.crop;
+                  isCropModified = e.detail.isModified;
+                }}
+              />
+            {/if}
+
+            {#if currentItem.is_video && !isVideoPlaying && activeDrawer === "none"}
+              <div class="pager-play-badge">
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" class="pager-play-svg">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </div>
+            {/if}
+          </div>
         {/key}
       {/if}
     </div>
@@ -296,14 +892,132 @@
     {/if}
   </div>
 
+  {#if activeDrawer !== "none"}
+    <div class="editor-drawer-dock">
+      <StoryDrawer
+        {activeDrawer}
+        hasTrimmer={false}
+        disableTransitions={true}
+        filters={STORY_FILTERS}
+        selectedFilter={currentItem?.editMeta?.filterId || "none"}
+        filterThumbnailUrl={getStripThumbSrc(currentItem)}
+        mediaUrl={currentItem ? getMediaUrl(currentItem.originalPath || currentItem.path) : ""}
+        isVideoStory={Boolean(currentItem?.is_video)}
+        textBgOptions={TEXT_BG_OPTIONS}
+        selectedTextBg={selectedTextBg}
+        presetColors={PRESET_COLORS}
+        selectedTextColor={selectedTextColor}
+        availableFonts={availableFonts}
+        selectedFontFamily={selectedFontFamily}
+        bind:fontDropdownOpen
+        {doodleColor}
+        bind:doodleSize
+        bind:doodleTool
+        {canUndoDoodle}
+        {doodleCanvas}
+        cropModified={isCropModified}
+        {cropAspectMode}
+        on:selectFilter={(e) => {
+          const f = STORY_FILTERS.find((x) => x.id === e.detail);
+          patchCurrentEditMeta({
+            filterId: e.detail,
+            filterCss: f ? f.css : "none",
+          });
+        }}
+        on:selectCropAspect={(e) => selectCropAspect(e.detail)}
+        on:setTextBg={(e) => {
+          selectedTextBg = e.detail;
+          if (selectedLayerId) {
+            const existing = currentItem?.editMeta?.layers || [];
+            patchCurrentEditMeta({
+              layers: existing.map((l) => (l.id === selectedLayerId && l.type === "text" ? { ...l, bg: e.detail } : l)),
+            });
+          }
+        }}
+        on:setTextColor={(e) => {
+          selectedTextColor = e.detail;
+          if (selectedLayerId) {
+            const existing = currentItem?.editMeta?.layers || [];
+            patchCurrentEditMeta({
+              layers: existing.map((l) => (l.id === selectedLayerId && l.type === "text" ? { ...l, color: e.detail } : l)),
+            });
+          }
+        }}
+        on:setTextFont={(e) => {
+          selectedFontFamily = e.detail;
+          if (selectedLayerId) {
+            const existing = currentItem?.editMeta?.layers || [];
+            patchCurrentEditMeta({
+              layers: existing.map((l) => (l.id === selectedLayerId && l.type === "text" ? { ...l, fontFamily: e.detail } : l)),
+            });
+          }
+        }}
+        on:openColorPicker={(e) => openColorPicker(e.detail)}
+        on:finishText={finishTextEditing}
+        on:close={() => {
+          if (activeDrawer === "drawing") commitDoodleFromCanvas();
+          activeDrawer = "none";
+        }}
+        on:cropApply={() => {
+          const prevCr = currentItem?.editMeta?.cropRect || { x: 0, y: 0, w: 1, h: 1 };
+          const nextCr = { ...currentCropDraft };
+          const relX = (nextCr.x - prevCr.x) / Math.max(0.01, prevCr.w);
+          const relY = (nextCr.y - prevCr.y) / Math.max(0.01, prevCr.h);
+          const relW = nextCr.w / Math.max(0.01, prevCr.w);
+          const relH = nextCr.h / Math.max(0.01, prevCr.h);
+          const patch = { cropRect: nextCr };
+          const prevLayers = currentItem?.editMeta?.layers;
+          if (Array.isArray(prevLayers) && prevLayers.length > 0) {
+            patch.layers = prevLayers.map((l) => ({
+              ...l,
+              x: (l.x - relX) / Math.max(0.01, relW),
+              y: (l.y - relY) / Math.max(0.01, relH),
+              scale: (l.scale || 1) / Math.max(0.01, relW),
+            }));
+          }
+          const prevStrokes = currentItem?.editMeta?.doodleStrokes;
+          if (Array.isArray(prevStrokes) && prevStrokes.length > 0) {
+            patch.doodleStrokes = prevStrokes.map((s) => ({
+              ...s,
+              sizeNorm: (s.sizeNorm || 0.015) / Math.max(0.01, relW),
+              points: (s.points || []).map((pt) => ({
+                nx: (pt.nx - relX) / Math.max(0.01, relW),
+                ny: (pt.ny - relY) / Math.max(0.01, relH),
+              })),
+            }));
+            patch.doodleDataUrl = null;
+          }
+          patchCurrentEditMeta(patch);
+          activeDrawer = "none";
+          if (patch.doodleStrokes) {
+            requestAnimationFrame(() => commitDoodleFromCanvas());
+          }
+        }}
+        on:cropReset={() => {
+          cropOverlayRef?.reset?.();
+          const reset = { x: 0, y: 0, w: 1, h: 1 };
+          currentCropDraft = { ...reset };
+          cropAspectMode = "free";
+          cropAspectRatio = null;
+          isCropModified = false;
+          patchCurrentEditMeta({ cropRect: reset });
+        }}
+        on:cropCancel={() => {
+          activeDrawer = "none";
+        }}
+      />
+    </div>
+  {/if}
+
   <!-- Bottom Container (matches MediaEditScreen.java + SelectedMediaBottomBarWidget.java) -->
   <div class="editor-bottom-container">
     <div class="editor-actions-row">
-      <div class="editor-tools-center">
+      <div class="editor-tools-center" use:horizontalWheel>
         <button
           type="button"
           class="tool-circle-btn"
-          on:click={() => openToolEditor("crop")}
+          class:is-active={activeDrawer === "crop"}
+          on:click={() => toggleDrawer("crop")}
           title="Кадрировать"
           aria-label="Кадрировать"
         >
@@ -313,7 +1027,8 @@
         <button
           type="button"
           class="tool-circle-btn"
-          on:click={() => openToolEditor("drawing")}
+          class:is-active={activeDrawer === "drawing"}
+          on:click={() => toggleDrawer("drawing")}
           title="Рисовать"
           aria-label="Рисовать"
         >
@@ -323,7 +1038,7 @@
         <button
           type="button"
           class="tool-circle-btn"
-          on:click={() => openToolEditor("stickers")}
+          on:click={() => toggleDrawer("stickers")}
           title="Стикеры и эмодзи"
           aria-label="Стикеры и эмодзи"
         >
@@ -333,12 +1048,38 @@
         <button
           type="button"
           class="tool-circle-btn"
-          on:click={() => openToolEditor("text")}
-          title="Текст и эффекты"
-          aria-label="Текст и эффекты"
+          class:is-active={activeDrawer === "text"}
+          on:click={() => toggleDrawer("text")}
+          title="Текст"
+          aria-label="Текст"
         >
           <img src="/icons/stories/text.svg" alt="" width="20" height="20" />
         </button>
+
+        <button
+          type="button"
+          class="tool-circle-btn"
+          class:is-active={activeDrawer === "filters"}
+          on:click={() => toggleDrawer("filters")}
+          title="Фильтры и стили"
+          aria-label="Фильтры и стили"
+        >
+          <img src="/icons/stories/filters.svg" alt="" width="20" height="20" />
+        </button>
+
+        <label
+          class="tool-circle-btn"
+          title="Добавить музыку / видео"
+          aria-label="Добавить музыку / видео"
+        >
+          <img src="/icons/stories/music.svg" alt="" width="20" height="20" />
+          <input
+            type="file"
+            accept="audio/*"
+            on:change={handleMusicSelected}
+            style="display: none;"
+          />
+        </label>
 
         {#if currentItem?.is_video}
           <button
@@ -393,11 +1134,10 @@
           title="Очистить выбор"
           aria-label="Очистить выбор"
         >
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="3 6 5 6 21 6" />
-            <path d="M19 6l-1 14H6L5 6" />
-            <path d="M10 11v6M14 11v6" />
-          </svg>
+          <span
+            class="mask-icon"
+            style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 18px; height: 18px;"
+          ></span>
         </button>
 
         <div class="selected-strip-scroll" use:horizontalWheel>
@@ -411,7 +1151,24 @@
                 if (idx >= 0) goToIndex(idx);
               }}
             >
-              <img src={getMediaUrl(sel.thumb_path || sel.path)} alt="" class="strip-thumb-img" />
+              {#if getStripThumbSrc(sel)}
+                <img
+                  src={getStripThumbSrc(sel)}
+                  alt=""
+                  class="strip-thumb-img"
+                  on:error={() => {
+                    if (sel.is_video) {
+                      failedProxyThumbPaths = { ...failedProxyThumbPaths, [sel.path]: true };
+                      ensureVideoThumb(sel);
+                    }
+                  }}
+                />
+              {:else}
+                <span
+                  class="mask-icon"
+                  style="-webkit-mask-image: url('/icons/video.svg'); mask-image: url('/icons/video.svg'); width: 18px; height: 18px;"
+                ></span>
+              {/if}
             </button>
           {/each}
         </div>
@@ -445,6 +1202,26 @@
       </button>
     </div>
   </div>
+
+  {#if isColorPickerOpen}
+    <div
+      class="color-picker-portal"
+      on:click|self={() => (isColorPickerOpen = false)}
+      role="presentation"
+    >
+      <div class="color-picker-card">
+        <ColorPicker
+          color={colorPickerTarget === "doodle"
+            ? doodleColor
+            : colorPickerTarget === "textBg"
+              ? selectedTextBg
+              : selectedTextColor}
+          on:select={(e) => handleColorPick(e.detail)}
+          on:close={() => (isColorPickerOpen = false)}
+        />
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -458,6 +1235,7 @@
     padding-top: var(--safe-top, 0px);
     padding-bottom: var(--safe-bottom, 0px);
     box-sizing: border-box;
+    overflow: hidden;
     user-select: none;
   }
 
@@ -549,7 +1327,7 @@
     justify-content: center;
     overflow: hidden;
     background: var(--bg-app);
-    touch-action: pan-y;
+    touch-action: none;
   }
 
   .pager-track {
@@ -558,13 +1336,104 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
   }
 
   .pager-media {
+    width: auto;
+    height: auto;
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
     display: block;
+    transition: opacity 0.12s ease;
+  }
+
+  .pager-media-fill {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .pager-media-fill.is-cropped {
+    object-fit: fill;
+  }
+
+  .pager-video-poster {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .pager-video-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    caret-color: transparent;
+    outline: none;
+    cursor: pointer;
+    border-radius: 10px;
+  }
+
+  .pager-video-wrap.is-cropping {
+    overflow: visible;
+    border-radius: 0;
+  }
+
+  .pager-layers-preview {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 4;
+  }
+
+  .pager-layers-preview.interactive {
+    pointer-events: auto;
+  }
+
+  .editor-drawer-dock {
+    width: 100%;
+    flex-shrink: 0;
+    z-index: 10;
+  }
+
+  .color-picker-portal {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal, 20);
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+
+  .color-picker-card {
+    max-width: 340px;
+    width: 100%;
+  }
+
+  .pager-play-badge {
+    position: absolute;
+    box-sizing: border-box;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--bg-overlay, rgba(0, 0, 0, 0.55));
+    color: var(--accent-contrast, #ffffff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .pager-play-svg {
+    display: block;
+    transform: translateX(1px);
   }
 
   .pager-nav {
@@ -614,14 +1483,22 @@
   .editor-tools-center {
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
     gap: 10px;
     flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 2px 4px;
+  }
+  .editor-tools-center::-webkit-scrollbar {
+    display: none;
   }
 
   .tool-circle-btn {
     width: 38px;
     height: 38px;
+    flex-shrink: 0;
     border-radius: 50%;
     border: none;
     background: var(--bg-surface-secondary);

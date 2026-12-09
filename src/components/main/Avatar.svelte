@@ -109,22 +109,31 @@
   $: activeType = !safeVideoFailed && safeMediaUrl ? "video" : "image";
   $: activePoster = avatarUrl || (safeAvatarUid ? getSafeAvatarPreviewUrl(safeAvatarUid) : null);
 
+  $: avatarPhotoId = isMe
+    ? (selfDetails?.photoId || null)
+    : (chat?.photoId || chat?.avatarPhotoId || $contact?.photoId || null);
+  $: avatarStableKey = targetEntityId && avatarPhotoId ? `avatar_${targetEntityId}_${avatarPhotoId}` : null;
+
   let resolvedStaticSrc = null;
+  let lastResolvedAvatarKey = null;
   $: if (activeType === "image" && activeSrc) {
-    let current = activeSrc;
-    getAssetUrl(activeSrc)
+    const reqKey = avatarStableKey || activeSrc;
+    const current = activeSrc;
+    getAssetUrl(activeSrc, null, avatarStableKey)
       .then((url) => {
-        if (current === activeSrc && url) {
+        if ((current === activeSrc || reqKey === (avatarStableKey || activeSrc)) && url) {
           resolvedStaticSrc = url;
+          lastResolvedAvatarKey = reqKey;
         }
       })
       .catch(() => {});
   } else {
     resolvedStaticSrc = null;
+    lastResolvedAvatarKey = null;
   }
 
   $: if (targetEntityId && avatarUrl && !$disableMaxPlusAvatars) {
-    inspectAvatarStego(avatarUrl, targetEntityId, isMe || size >= 70);
+    inspectAvatarStego(avatarUrl, targetEntityId, isMe || size >= 70, avatarStableKey);
   }
 
   function handleMediaError(e) {

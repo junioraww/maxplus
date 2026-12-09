@@ -30,6 +30,9 @@ const DEFAULTS = {
   callSoundEnabled: true,
   callVibrationEnabled: true,
   desktopPreviewEnabled: true,
+  rememberVideoPlaybackSpeed: false,
+  videoPlaybackSpeed: 1.0,
+  loopVideo: true,
 };
 
 export const clientSettings = writable({ ...DEFAULTS });

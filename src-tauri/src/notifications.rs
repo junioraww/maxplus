@@ -1076,6 +1076,19 @@ pub extern "system" fn Java_me_junioraww_max_MainActivity_notifyChatClickedNativ
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_me_junioraww_max_MainActivity_notifyAppResumedNative<'local>(
+    _unowned_env: EnvUnowned<'local>,
+    _this: JObject<'local>,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(app) = GLOBAL_APP_HANDLE.get() {
+            let _ = app.emit("app-resumed", ());
+        }
+    }));
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "system" fn Java_me_junioraww_max_MainActivity_notifyCallActionNative<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _this: JObject<'local>,

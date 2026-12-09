@@ -49,6 +49,87 @@ export function applyFilterToImageData(imageData, filterId) {
   }
 }
 
+export function drawDoodleStrokes(ctx, strokes, logicalWidth, logicalHeight, options = {}) {
+  if (!ctx || !Array.isArray(strokes) || strokes.length === 0) return;
+  const cropRect = options.cropRect || null;
+  const hasCrop =
+    cropRect &&
+    (cropRect.w < 0.999 || cropRect.h < 0.999 || cropRect.x > 0.001 || cropRect.y > 0.001);
+  const cx = hasCrop ? cropRect.x : 0;
+  const cy = hasCrop ? cropRect.y : 0;
+  const cw = hasCrop ? Math.max(0.01, cropRect.w) : 1;
+  const ch = hasCrop ? Math.max(0.01, cropRect.h) : 1;
+
+  const mapPoint = (pt) => {
+    const nx = pt.nx !== undefined ? pt.nx : pt.x / Math.max(1, options.sourceWidth || logicalWidth);
+    const ny = pt.ny !== undefined ? pt.ny : pt.y / Math.max(1, options.sourceHeight || logicalHeight);
+    return {
+      x: ((nx - cx) / cw) * logicalWidth,
+      y: ((ny - cy) / ch) * logicalHeight,
+    };
+  };
+
+  for (const stroke of strokes) {
+    if (!stroke?.points?.length) continue;
+    const baseWidth = stroke.sizeNorm
+      ? stroke.sizeNorm * (logicalWidth / cw)
+      : (stroke.size || 6) * (logicalWidth / (Math.max(1, options.sourceWidth || logicalWidth) * cw));
+    const size = Math.max(1, baseWidth);
+
+    if (stroke.type === "arrow" && stroke.points.length >= 2) {
+      const start = mapPoint(stroke.points[0]);
+      const end = mapPoint(stroke.points[1]);
+      const angle = Math.atan2(end.y - start.y, end.x - start.x);
+      const headLen = Math.max(12, size * 3);
+      ctx.save();
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = size;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(end.x, end.y);
+      ctx.lineTo(end.x - headLen * Math.cos(angle - Math.PI / 6), end.y - headLen * Math.sin(angle - Math.PI / 6));
+      ctx.moveTo(end.x, end.y);
+      ctx.lineTo(end.x - headLen * Math.cos(angle + Math.PI / 6), end.y - headLen * Math.sin(angle + Math.PI / 6));
+      ctx.stroke();
+      ctx.restore();
+    } else if (stroke.points.length === 1) {
+      const p = mapPoint(stroke.points[0]);
+      ctx.save();
+      ctx.fillStyle = stroke.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, size / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = size;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      const first = mapPoint(stroke.points[0]);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < stroke.points.length; i++) {
+        const prev = mapPoint(stroke.points[i - 1]);
+        const curr = mapPoint(stroke.points[i]);
+        const xc = (curr.x + prev.x) / 2;
+        const yc = (curr.y + prev.y) / 2;
+        ctx.quadraticCurveTo(prev.x, prev.y, xc, yc);
+      }
+      const last = mapPoint(stroke.points[stroke.points.length - 1]);
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
 export async function renderStoryLayersToCanvas(
   ctx,
   layers,
@@ -57,6 +138,8 @@ export async function renderStoryLayersToCanvas(
   previewWidth = 360,
   doodleCanvas = null,
   cropRect = null,
+  doodleImage = null,
+  doodleStrokes = null,
 ) {
   const hasCrop =
     cropRect &&
@@ -66,9 +149,19 @@ export async function renderStoryLayersToCanvas(
   const cw = hasCrop ? Math.max(0.01, cropRect.w) : 1;
   const ch = hasCrop ? Math.max(0.01, cropRect.h) : 1;
 
-  if (doodleCanvas && typeof doodleCanvas.hasContent === "function" && doodleCanvas.hasContent()) {
-    const doodleEl = doodleCanvas.getCanvas();
-    if (doodleEl) {
+  if (Array.isArray(doodleStrokes) && doodleStrokes.length > 0) {
+    drawDoodleStrokes(ctx, doodleStrokes, canvasWidth, canvasHeight, {
+      cropRect: hasCrop ? cropRect : null,
+      sourceWidth: previewWidth,
+    });
+  } else {
+    const doodleEl =
+      doodleImage ||
+      (doodleCanvas && typeof doodleCanvas.hasContent === "function" && doodleCanvas.hasContent()
+        ? doodleCanvas.getCanvas()
+        : null);
+
+    if (doodleEl && doodleEl.width > 0 && doodleEl.height > 0) {
       if (hasCrop) {
         ctx.drawImage(
           doodleEl,

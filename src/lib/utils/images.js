@@ -39,7 +39,38 @@ function enqueueDownload(task) {
 
 const localFilePathCache = new Map();
 const proxiedUrlCache = new Map();
+const previewBlobUrlCache = new Map();
 const MAX_RESOLVED_CACHE = 1000;
+const MAX_PREVIEW_BLOB_CACHE = 300;
+
+export function previewDataToBlobUrl(previewData) {
+    if (!previewData || typeof previewData !== "string") return null;
+    if (previewData.startsWith("data:") || previewData.startsWith("blob:")) {
+        return previewData;
+    }
+    if (previewBlobUrlCache.has(previewData)) {
+        return previewBlobUrlCache.get(previewData);
+    }
+    if (typeof URL === "undefined" || typeof Blob === "undefined") return null;
+    try {
+        const bytes = Uint8Array.from(previewData, (c) => c.charCodeAt(0));
+        if (bytes.length < 8) return null;
+        const blob = new Blob([bytes], { type: "image/webp" });
+        const url = URL.createObjectURL(blob);
+        if (previewBlobUrlCache.size >= MAX_PREVIEW_BLOB_CACHE) {
+            const firstKey = previewBlobUrlCache.keys().next().value;
+            const firstUrl = previewBlobUrlCache.get(firstKey);
+            previewBlobUrlCache.delete(firstKey);
+            if (firstUrl) {
+                try { URL.revokeObjectURL(firstUrl); } catch {}
+            }
+        }
+        previewBlobUrlCache.set(previewData, url);
+        return url;
+    } catch {
+        return null;
+    }
+}
 
 function setCachedPath(src, path) {
     if (!src || !path) return;
@@ -78,7 +109,50 @@ export function clearSafeAvatarImageCache(targetUrl = null) {
     }
 }
 
-export async function getLocalFilePath(src, accountId = null) {
+export function deriveStableKeyFromUrl(src) {
+    if (!src || typeof src !== "string") return null;
+    if (src.includes("okcdn.ru")) {
+        const lower = src.toLowerCase();
+        const encodedIdx = lower.indexOf("videopreview%3fid%3d");
+        const plainIdx = lower.indexOf("videopreview?id=");
+        const pos = encodedIdx >= 0 ? encodedIdx : plainIdx;
+        if (pos >= 0) {
+            const offset = encodedIdx >= 0 ? "videopreview%3fid%3d".length : "videopreview?id=".length;
+            const m = src.slice(pos + offset).match(/^(\d{5,})/);
+            if (m) return `okcdn_prev_${m[1]}`;
+        }
+    }
+    return null;
+}
+
+export function buildStableMediaKey(item, kind = "photo", entityId = null) {
+    if (!item || typeof item !== "object") return null;
+    if (kind === "avatar") {
+        const pid = item.photoId || item.avatarPhotoId || null;
+        return entityId && pid ? `avatar_${entityId}_${pid}` : null;
+    }
+    if (kind === "vthumb") {
+        const vid = item.videoId || item.video_id || null;
+        return vid ? `vthumb_${vid}` : null;
+    }
+    const pid = item.photoId || item.photo_id || null;
+    if (pid) return `photo_${pid}`;
+    const vid = item.videoId || item.video_id || null;
+    if (vid) return `vthumb_${vid}`;
+    return null;
+}
+
+export function invalidateCachedAsset(src, stableKey = null) {
+    for (const map of [localFilePathCache, proxiedUrlCache]) {
+        for (const k of Array.from(map.keys())) {
+            if ((src && (k === src || k.endsWith(`:${src}`))) || (stableKey && (k === stableKey || k.endsWith(`:${stableKey}`)))) {
+                map.delete(k);
+            }
+        }
+    }
+}
+
+export async function getLocalFilePath(src, accountId = null, stableKey = null) {
     if (!src) return null;
     if (src.startsWith("data:") || src.startsWith("blob:") || src.startsWith("asset:") || src.startsWith("http://asset.localhost/")) {
         return null;
@@ -87,10 +161,19 @@ export async function getLocalFilePath(src, accountId = null) {
         return src;
     }
 
-    const cacheKey = accountId ? `${accountId}:${src}` : src;
+    const effectiveKey = stableKey || deriveStableKeyFromUrl(src);
+    const cacheKey = accountId
+        ? `${accountId}:${effectiveKey || src}`
+        : (effectiveKey || src);
+    const rawCacheKey = accountId ? `${accountId}:${src}` : src;
 
     if (localFilePathCache.has(cacheKey)) {
         return localFilePathCache.get(cacheKey);
+    }
+    if (effectiveKey && localFilePathCache.has(rawCacheKey)) {
+        const p = localFilePathCache.get(rawCacheKey);
+        setCachedPath(cacheKey, p);
+        return p;
     }
 
     if (inflightRequests.has(cacheKey)) {
@@ -107,9 +190,16 @@ export async function getLocalFilePath(src, accountId = null) {
     }
 
     try {
-        const directCached = await invoke("get_cached_file", { account: accId, src }).catch(() => null);
+        let directCached = null;
+        if (effectiveKey) {
+            directCached = await invoke("get_cached_file", { account: accId, src: effectiveKey }).catch(() => null);
+        }
+        if (!directCached) {
+            directCached = await invoke("get_cached_file", { account: accId, src }).catch(() => null);
+        }
         if (directCached) {
             setCachedPath(cacheKey, directCached);
+            if (effectiveKey) setCachedPath(rawCacheKey, directCached);
             return directCached;
         }
     } catch {}
@@ -124,9 +214,14 @@ export async function getLocalFilePath(src, accountId = null) {
                     if (!accountId) cachedAccountId = currentId;
                 }
             }
-            const res = await invoke("cache_url", { account: currentId, src });
+            const res = await invoke("cache_url", {
+                account: currentId,
+                src,
+                ...(effectiveKey ? { key: effectiveKey } : {}),
+            });
             if (res) {
                 setCachedPath(cacheKey, res);
+                if (effectiveKey) setCachedPath(rawCacheKey, res);
             }
             return res;
         } catch {
@@ -140,11 +235,20 @@ export async function getLocalFilePath(src, accountId = null) {
     return promise;
 }
 
-export async function getAssetUrl(src, accountId = null) {
+export async function getAssetUrl(src, accountId = null, stableKey = null) {
     if (!src) return null;
-    const cacheKey = accountId ? `${accountId}:${src}` : src;
+    const effectiveKey = stableKey || deriveStableKeyFromUrl(src);
+    const cacheKey = accountId
+        ? `${accountId}:${effectiveKey || src}`
+        : (effectiveKey || src);
+    const rawCacheKey = accountId ? `${accountId}:${src}` : src;
     if (proxiedUrlCache.has(cacheKey)) {
         return proxiedUrlCache.get(cacheKey);
+    }
+    if (effectiveKey && proxiedUrlCache.has(rawCacheKey)) {
+        const u = proxiedUrlCache.get(rawCacheKey);
+        setCachedProxied(cacheKey, u);
+        return u;
     }
     if (src.startsWith("data:") || src.startsWith("blob:") || isProxiedMediaUrl(src)) {
         return src;
@@ -156,17 +260,19 @@ export async function getAssetUrl(src, accountId = null) {
             const cfg = getProxyConfig();
             if (cfg.videoToken || !isProxiedMediaUrl(res)) {
                 setCachedProxied(cacheKey, res);
+                if (effectiveKey) setCachedProxied(rawCacheKey, res);
             }
         }
         return res;
     }
-    const path = await getLocalFilePath(src, accountId);
+    const path = await getLocalFilePath(src, accountId, effectiveKey);
     if (path) {
         const res = getProxiedMediaUrl(path);
         if (res) {
             const cfg = getProxyConfig();
             if (cfg.videoToken || !isProxiedMediaUrl(res)) {
                 setCachedProxied(cacheKey, res);
+                if (effectiveKey) setCachedProxied(rawCacheKey, res);
             }
         }
         return res;
@@ -200,6 +306,139 @@ export function unwrapProxiedMediaUrl(src) {
     return src;
 }
 
+export function getProxiedVideoThumbUrl(src) {
+    if (!src || typeof src !== "string") return null;
+    if (src.startsWith("data:") || src.startsWith("blob:")) return src;
+    const base = getVideoProxyBase();
+    if (!base) return null;
+    const clean = src.startsWith("file://") ? src.slice("file://".length) : src;
+    return `${base}/thumb/${encodeURIComponent(clean)}`;
+}
+
+const videoFrameThumbCache = new Map();
+
+export async function extractVideoFrameThumb(videoSrc) {
+    if (!videoSrc || typeof document === "undefined") return null;
+    if (videoFrameThumbCache.has(videoSrc)) {
+        return videoFrameThumbCache.get(videoSrc);
+    }
+
+    const proxied =
+        videoSrc.startsWith("data:") ||
+        videoSrc.startsWith("blob:") ||
+        isProxiedMediaUrl(videoSrc)
+            ? videoSrc
+            : getProxiedMediaUrl(videoSrc);
+    if (!proxied) return null;
+
+    return await new Promise((resolve) => {
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        video.crossOrigin = "anonymous";
+        video.style.cssText =
+            "position:fixed;left:0;top:0;width:32px;height:32px;opacity:0.005;pointer-events:none;z-index:-1;";
+
+        let done = false;
+        let retried = false;
+        const finish = (result) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            try {
+                video.pause();
+                video.removeAttribute("src");
+                video.load();
+                video.remove();
+            } catch {}
+            if (result) {
+                if (videoFrameThumbCache.size >= 150) {
+                    const first = videoFrameThumbCache.keys().next().value;
+                    videoFrameThumbCache.delete(first);
+                }
+                videoFrameThumbCache.set(videoSrc, result);
+            }
+            resolve(result);
+        };
+
+        const timer = setTimeout(() => finish(null), 4500);
+
+        const isFrameMostlyBlack = (ctx, cw, ch) => {
+            try {
+                const sw = Math.min(cw, 24);
+                const sh = Math.min(ch, 24);
+                const data = ctx.getImageData(0, 0, sw, sh).data;
+                for (let i = 0; i < data.length; i += 4) {
+                    if (data[i] > 14 || data[i + 1] > 14 || data[i + 2] > 14) {
+                        return false;
+                    }
+                }
+                return true;
+            } catch {
+                return false;
+            }
+        };
+
+        const capture = () => {
+            try {
+                const vw = video.videoWidth;
+                const vh = video.videoHeight;
+                if (!vw || !vh) {
+                    finish(null);
+                    return;
+                }
+                const maxSide = 320;
+                const scale = Math.min(1, maxSide / Math.max(vw, vh));
+                const cw = Math.max(1, Math.round(vw * scale));
+                const ch = Math.max(1, Math.round(vh * scale));
+                const canvas = document.createElement("canvas");
+                canvas.width = cw;
+                canvas.height = ch;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) {
+                    finish(null);
+                    return;
+                }
+                ctx.drawImage(video, 0, 0, cw, ch);
+                const dur = Number.isFinite(video.duration) ? video.duration : 0;
+                if (!retried && dur > 0.4 && isFrameMostlyBlack(ctx, cw, ch)) {
+                    retried = true;
+                    video.addEventListener("seeked", capture, { once: true });
+                    try {
+                        video.currentTime = Math.min(dur * 0.25, 1.5);
+                        return;
+                    } catch {}
+                }
+                finish(canvas.toDataURL("image/jpeg", 0.8));
+            } catch {
+                finish(null);
+            }
+        };
+
+        video.addEventListener("seeked", capture, { once: true });
+        video.addEventListener(
+            "loadeddata",
+            () => {
+                try {
+                    const dur = Number.isFinite(video.duration) ? video.duration : 0;
+                    video.currentTime = dur > 0.1 ? 0.05 : 0;
+                    if (video.currentTime === 0) {
+                        requestAnimationFrame(capture);
+                    }
+                } catch {
+                    capture();
+                }
+            },
+            { once: true },
+        );
+        video.addEventListener("error", () => finish(null), { once: true });
+
+        document.body.appendChild(video);
+        video.src = proxied;
+    });
+}
+
 export function getProxiedMediaUrl(src) {
     if (!src) return null;
     if (
@@ -229,7 +468,13 @@ export function getProxiedMediaUrl(src) {
         }
         return `${base}/${encodeURIComponent(decoded)}`;
     }
-    if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("/") || src.startsWith("file://")) {
+    if (
+        src.startsWith("http://") ||
+        src.startsWith("https://") ||
+        src.startsWith("/") ||
+        src.startsWith("file://") ||
+        src.startsWith("content://")
+    ) {
         let clean = src;
         if (clean.startsWith("file://")) {
             clean = clean.slice("file://".length);
@@ -306,6 +551,150 @@ export async function getFallbackAvatarLocalPath(id, name, type = "USER", accoun
         console.error("Failed to generate fallback avatar:", e);
         return null;
     }
+}
+
+/**
+ * Svelte action that resolves and caches remote media URLs via disk cache + local proxy,
+ * falling back cleanly and hiding broken images instead of showing a native [?] icon.
+ * @param {HTMLImageElement} node
+ * @param {string | null | undefined} src
+ */
+export function cachedImg(node, param) {
+    let seq = 0;
+    let currentKey = "";
+    let currentSrc = null;
+    let currentStableKey = null;
+    let retriedError = false;
+
+    const resolveParam = (p) => {
+        if (p && typeof p === "object") {
+            return { src: p.src || "", stableKey: p.stableKey || null };
+        }
+        return { src: p || "", stableKey: null };
+    };
+
+    const handleError = () => {
+        if (!retriedError && currentSrc && (currentSrc.startsWith("http://") || currentSrc.startsWith("https://"))) {
+            retriedError = true;
+            invalidateCachedAsset(currentSrc, currentStableKey);
+            const mySeq = ++seq;
+            getAssetUrl(currentSrc, null, currentStableKey)
+                .then((resolved) => {
+                    if (mySeq !== seq || !resolved) {
+                        node.style.display = "none";
+                        return;
+                    }
+                    node.style.display = "";
+                    node.src = resolved;
+                })
+                .catch(() => {
+                    node.style.display = "none";
+                });
+            return;
+        }
+        node.style.display = "none";
+    };
+    const handleLoad = () => {
+        node.style.display = "";
+    };
+    node.addEventListener("error", handleError);
+    node.addEventListener("load", handleLoad);
+
+    function apply(nextParam) {
+        const { src: nextSrc, stableKey } = resolveParam(nextParam);
+        const effKey = stableKey || deriveStableKeyFromUrl(nextSrc) || nextSrc;
+        if (effKey === currentKey && nextSrc === currentSrc) return;
+        if (effKey && effKey === currentKey && node.getAttribute("src")) {
+            currentSrc = nextSrc;
+            currentStableKey = stableKey;
+            return;
+        }
+        currentKey = effKey;
+        currentSrc = nextSrc;
+        currentStableKey = stableKey;
+        retriedError = false;
+        const mySeq = ++seq;
+
+        if (!nextSrc || typeof nextSrc !== "string") {
+            node.removeAttribute("src");
+            node.style.display = "none";
+            return;
+        }
+
+        if (nextSrc.startsWith("RIFF") || /[\x00-\x1f]/.test(nextSrc)) {
+            node.removeAttribute("src");
+            node.style.display = "none";
+            return;
+        }
+
+        if (
+            nextSrc.startsWith("data:") ||
+            nextSrc.startsWith("blob:") ||
+            isProxiedMediaUrl(nextSrc)
+        ) {
+            node.style.display = "";
+            node.src = nextSrc;
+            return;
+        }
+
+        if (!nextSrc.startsWith("http://") && !nextSrc.startsWith("https://")) {
+            const resolvedLocal =
+                nextSrc.startsWith("file://") ||
+                nextSrc.startsWith("content://") ||
+                nextSrc.startsWith("asset://") ||
+                /^[a-zA-Z]:[\\/]/.test(nextSrc) ||
+                /^\/(data|storage|sdcard|var|tmp|private|home|Users|mnt|media)\//.test(nextSrc)
+                    ? getProxiedMediaUrl(nextSrc)
+                    : nextSrc;
+            node.style.display = "";
+            node.src = resolvedLocal || nextSrc;
+            return;
+        }
+
+        const lookupKey = stableKey || deriveStableKeyFromUrl(nextSrc) || nextSrc;
+        const cachedKey = cachedAccountId ? `${cachedAccountId}:${lookupKey}` : lookupKey;
+        const hit = proxiedUrlCache.get(cachedKey) || proxiedUrlCache.get(lookupKey) || proxiedUrlCache.get(nextSrc);
+        if (hit) {
+            node.style.display = "";
+            node.src = hit;
+            return;
+        }
+
+        getAssetUrl(nextSrc, null, stableKey)
+            .then((resolved) => {
+                if (mySeq !== seq) return;
+                const finalUrl = resolved || getProxiedMediaUrl(nextSrc);
+                if (!finalUrl) {
+                    node.style.display = "none";
+                    return;
+                }
+                node.style.display = "";
+                node.src = finalUrl;
+            })
+            .catch(() => {
+                if (mySeq !== seq) return;
+                const fallback = getProxiedMediaUrl(nextSrc);
+                if (fallback) {
+                    node.style.display = "";
+                    node.src = fallback;
+                } else {
+                    node.style.display = "none";
+                }
+            });
+    }
+
+    apply(param);
+
+    return {
+        update(nextParam) {
+            apply(nextParam);
+        },
+        destroy() {
+            seq++;
+            node.removeEventListener("error", handleError);
+            node.removeEventListener("load", handleLoad);
+        },
+    };
 }
 
 export async function createBlurredAvatarPreview(rawSrc) {
