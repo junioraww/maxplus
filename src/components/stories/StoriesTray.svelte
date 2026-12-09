@@ -163,9 +163,9 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    background: #3b82f6;
-    color: #ffffff;
-    border: 2px solid #1c1d24;
+    background: var(--accent-primary, #007aff);
+    color: var(--accent-contrast, #ffffff);
+    border: 2px solid var(--bg-panel, #ffffff);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -185,7 +185,7 @@
     line-height: 16px;
     font-weight: 400;
     letter-spacing: 0.025em;
-    color: rgba(255, 255, 255, 0.85);
+    color: var(--text-primary);
     max-width: 62px;
     overflow: hidden;
     text-overflow: ellipsis;

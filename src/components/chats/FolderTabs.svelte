@@ -440,7 +440,7 @@
   }
 
   .tab:hover {
-    color: #cccccc;
+    color: var(--text-primary);
   }
 
   .tab.active {
@@ -466,8 +466,8 @@
     height: 18px;
     padding: 0 5px;
     border-radius: 9px;
-    background: #4b4b56;
-    color: #e5e7eb;
+    background: var(--bg-pill);
+    color: var(--text-primary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -477,8 +477,8 @@
   }
 
   .tab:not(.active) .tab-badge {
-    background: #4b4b56;
-    color: #c0c4cc;
+    background: var(--bg-surface-2);
+    color: var(--text-secondary);
   }
 
   .done-btn {
@@ -494,9 +494,9 @@
   }
 
   .add-tab-btn {
-    background: #282830;
-    border: 1px dashed #555;
-    color: #bbb;
+    background: var(--bg-surface-secondary);
+    border: 1px dashed var(--border-subtle);
+    color: var(--text-secondary);
     padding: 4px 10px;
     margin: 4px;
     border-radius: 6px;

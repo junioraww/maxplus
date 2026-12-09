@@ -686,7 +686,7 @@
   .rule-del-btn {
     background: none;
     border: none;
-    color: #888;
+    color: var(--settings-text-muted);
     cursor: pointer;
     padding: 4px;
     font-size: 13px;
