@@ -260,19 +260,14 @@ fn prune_msg_keys_map(map: &mut serde_json::Map<String, Value>) {
     }
 }
 
-pub fn load_dictionary_data(app: &AppHandle) -> Option<Arc<DictionaryData>> {
+pub fn load_dictionary_data_at(root: &std::path::Path) -> Option<Arc<DictionaryData>> {
     if let Ok(guard) = DICTIONARY_CACHE.read() {
         if let Some(ref d) = *guard {
             return Some(Arc::clone(d));
         }
     }
 
-    let dict_path = app
-        .path()
-        .app_data_dir()
-        .ok()?
-        .join("data")
-        .join("dictionary");
+    let dict_path = root.join("data").join("dictionary");
     let stored: Value = Storage::new(None).load(&dict_path)?;
     let data_val = stored.get("data")?;
     let mut parsed: DictionaryData = serde_json::from_value(data_val.clone()).ok()?;
@@ -284,6 +279,11 @@ pub fn load_dictionary_data(app: &AppHandle) -> Option<Arc<DictionaryData>> {
     }
 
     Some(arc_data)
+}
+
+pub fn load_dictionary_data(app: &AppHandle) -> Option<Arc<DictionaryData>> {
+    let root = app.path().app_data_dir().ok()?;
+    load_dictionary_data_at(&root)
 }
 
 pub fn invalidate_dictionary_cache() {
@@ -553,6 +553,15 @@ fn decrypt_v2_packet_with_session(
         return payload_to_dto(payload, obf_name);
     }
 
+    if active_err.is_none() {
+        match unpack_message_v2(bytes, effective_password, chat_id, |_| {
+            Err("Session key required to decrypt this message".into())
+        }) {
+            Ok(payload) => return payload_to_dto(payload, obf_name),
+            Err(e) => active_err = Some(e),
+        }
+    }
+
     let err_msg = active_err.unwrap_or_else(|| "Session key required to decrypt this message".into());
     DecryptedMessageDto {
         text: format!("<b style=\"color:#f66\">Ошибка!</b> {err_msg}"),
@@ -564,6 +573,83 @@ fn decrypt_v2_packet_with_session(
         handshake_data: None,
         error: Some(err_msg),
     }
+}
+
+#[cfg(target_os = "android")]
+pub fn try_decrypt_message_for_daemon(
+    root: &std::path::Path,
+    account: u64,
+    key: Option<[u8; 32]>,
+    chat_id: i64,
+    msg: &Value,
+) -> Option<Value> {
+    let raw_text = msg.get("text").and_then(|v| v.as_str())?.trim();
+    if raw_text.is_empty() {
+        return None;
+    }
+
+    let dict_opt = load_dictionary_data_at(root);
+    let (obf_name, bytes) = decode_obfuscated_packet(raw_text, dict_opt.as_deref())?;
+    if bytes.is_empty() || ((bytes[0] >> 6) & 0x03) != PROTOCOL_VERSION_V2 {
+        return None;
+    }
+
+    let mut settings = crate::stores::Storage::new(key)
+        .load(crate::stores::Paths::from_root(root, account).settings(chat_id))
+        .unwrap_or_else(|| json!({}));
+
+    let effective_password = settings
+        .get("password")
+        .and_then(|p| p.as_str())
+        .map(|s| s.to_string());
+
+    let mut settings_dirty = false;
+    let dto = decrypt_v2_packet_with_session(
+        &bytes,
+        obf_name,
+        chat_id,
+        effective_password.as_deref(),
+        &mut settings,
+        &mut settings_dirty,
+    );
+
+    let preview_text = if dto.is_handshake_request {
+        "Запрос секретного чата".to_string()
+    } else if dto.is_handshake_accept {
+        "Секретный чат".to_string()
+    } else if dto.error.is_some() {
+        "Зашифрованное сообщение".to_string()
+    } else if !dto.text.trim().is_empty() {
+        dto.text
+    } else if let Some(media) = dto.media {
+        match media.media_type.to_uppercase().as_str() {
+            "PHOTO" | "IMAGE" => "Изображение".to_string(),
+            "VIDEO" => {
+                if media.video_type == Some(1) {
+                    "Видеосообщение".to_string()
+                } else {
+                    "Видео".to_string()
+                }
+            }
+            "AUDIO" | "VOICE" => "Голосовое сообщение".to_string(),
+            "STICKER" => "Стикер".to_string(),
+            _ => {
+                if media.name.is_empty() {
+                    "Файл".to_string()
+                } else {
+                    media.name
+                }
+            }
+        }
+    } else {
+        "Зашифрованное сообщение".to_string()
+    };
+
+    let mut patched = msg.clone();
+    if let Some(obj) = patched.as_object_mut() {
+        obj.insert("text".to_string(), Value::String(preview_text));
+    }
+    Some(patched)
 }
 
 #[tauri::command]

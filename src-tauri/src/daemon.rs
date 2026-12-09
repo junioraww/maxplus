@@ -752,7 +752,17 @@ pub async fn handle_daemon_packet(
             if status == "EDITED" || msg.get("edited").and_then(|v| v.as_bool()) == Some(true) {
                 #[cfg(target_os = "android")]
                 {
-                    let new_text = format_message_preview(msg, "");
+                    let root = crate::stores::resolve_app_root(app_dir);
+                    let creds = crate::stores::get_background_creds(app_dir, account as u64);
+                    let local_id = creds.as_ref().map(|c| c.0).unwrap_or(0);
+                    let is_encrypted = crate::stores::is_account_encrypted_disk(app_dir, local_id);
+                    let key = crate::stores::get_crypto_key(local_id);
+                    let new_text = if is_encrypted && key.is_none() {
+                        "Сообщение изменено".to_string()
+                    } else {
+                        let resolved_msg = crate::crypto::commands::try_decrypt_message_for_daemon(&root, local_id, key, chat_id, msg);
+                        format_message_preview(resolved_msg.as_ref().unwrap_or(msg), "")
+                    };
                     dispatch_message_edited_to_jni(account, chat_id, &mid, &new_text);
                 }
                 return;
@@ -800,7 +810,14 @@ pub async fn handle_daemon_packet(
 
             #[cfg(target_os = "android")]
             {
-                let preview_text = format_message_preview(msg, &meta.sender_name);
+                let resolved_msg = crate::crypto::commands::try_decrypt_message_for_daemon(
+                    &root,
+                    local_id,
+                    key,
+                    chat_id,
+                    msg,
+                );
+                let preview_text = format_message_preview(resolved_msg.as_ref().unwrap_or(msg), &meta.sender_name);
 
                 dispatch_incoming_message_to_jni(
                     chat_id,

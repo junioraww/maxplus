@@ -19,7 +19,7 @@ import { getChat, getChatSettings } from "$lib/stores/messages";
 import { getCurrentAccount } from "$lib/stores/accounts";
 import { getContactDirect } from "$lib/stores/contacts";
 import { getMessagePreview } from "$lib/utils/text";
-import { batchDecrypt } from "$lib/crypto/messages";
+import { decryptMessages, resolveMessageView } from "$lib/crypto/messageCache";
 import Session from "$lib/stores/session";
 import { lockScreenState } from "$lib/stores/lockScreen";
 import { clientSettings, reloadClientSettings, updateClientSetting } from "$lib/stores/clientSettings";
@@ -406,16 +406,22 @@ export async function newMessage(chatId, chat, contact, message) {
   }
 
   let resolvedMsg = message;
+  let resolvedView = null;
   if (resolvedMsg && typeof resolvedMsg === "object" && resolvedMsg.id != null) {
     try {
       const acc = await getCurrentAccount().catch(() => null);
       if (acc?.id) {
         const settingsStore = getChatSettings(Number(chatId));
         const password = (settingsStore ? get(settingsStore)?.password : null) || null;
-        const decMap = await batchDecrypt(Number(acc.id), Number(chatId), [resolvedMsg], password).catch(() => null);
-        const dec = decMap?.[String(resolvedMsg.id)];
-        if (dec?.text) {
-          resolvedMsg = { ...resolvedMsg, text: dec.text };
+        const decMap = await decryptMessages(Number(acc.id), Number(chatId), [resolvedMsg], password).catch(() => null);
+        const dec = decMap?.[String(resolvedMsg.id)] || null;
+        if (dec) {
+          resolvedView = resolveMessageView(resolvedMsg, dec, { chat: chatInfo });
+          resolvedMsg = {
+            ...resolvedMsg,
+            text: resolvedView.previewText || resolvedView.previewAttachLabel || resolvedMsg.text,
+            attaches: resolvedView.effectiveAttaches,
+          };
         }
       }
     } catch {}
@@ -425,6 +431,8 @@ export async function newMessage(chatId, chat, contact, message) {
   const rawBody = typeof resolvedMsg === "string"
     ? resolvedMsg
     : (
+      resolvedView?.previewText ||
+      resolvedView?.previewAttachLabel ||
       getMessagePreview(resolvedMsg) ||
       resolvedMsg?.text ||
       (resolvedMsg?.link?.message ? getMessagePreview(resolvedMsg.link.message) || resolvedMsg.link.message.text : "") ||

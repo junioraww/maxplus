@@ -43,7 +43,8 @@
     if (password.length) {
       if (!$chatSettings.obfuscation) setObfuscation("ru");
     } else {
-      if ($chatSettings.obfuscation) setObfuscation(null);
+      const hasActiveSession = Boolean($chatSettings?.session?.shared_secret || $chatSettings?.session?.fingerprint);
+      if ($chatSettings.obfuscation && !hasActiveSession) setObfuscation(null);
     }
 
     clearTimeout(saveTimeout);
