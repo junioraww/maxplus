@@ -328,7 +328,7 @@
     inset: 0;
     width: 100vw;
     height: 100vh;
-    background: #16171b;
+    background: var(--bg-surface, #17181c);
     z-index: var(--z-modal, 7);
     display: flex;
     flex-direction: column;
@@ -340,8 +340,8 @@
     align-items: center;
     gap: 10px;
     padding: calc(10px + var(--safe-top, 0px)) 14px 10px;
-    background: #1c1d22;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--bg-surface, #17181c);
+    border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.09));
     flex-shrink: 0;
     box-sizing: border-box;
   }
@@ -349,7 +349,7 @@
   .back-btn {
     background: none;
     border: none;
-    color: #8c93a0;
+    color: var(--icon-secondary, #8c93a0);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -359,20 +359,20 @@
   }
 
   .back-btn:hover {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary, #ffffff);
+    background: var(--bg-hover, rgba(255, 255, 255, 0.08));
   }
 
   .search-input-field {
     flex: 1;
     height: 40px;
-    background: #24262e;
+    background: var(--bg-input, #25262d);
     border-radius: 12px;
     display: flex;
     align-items: center;
     padding: 0 12px;
     gap: 8px;
-    color: #ffffff;
+    color: var(--text-primary, #ffffff);
   }
 
   .search-input-field input {
@@ -380,25 +380,25 @@
     background: none;
     border: none;
     outline: none;
-    color: #ffffff;
+    color: var(--text-primary, #ffffff);
     font-size: 15px;
   }
 
   .search-input-field input::placeholder {
-    color: #6d7380;
+    color: var(--text-subtle, #6d7380);
   }
 
   .clear-query-btn {
     background: none;
     border: none;
-    color: #8c93a0;
+    color: var(--icon-secondary, #8c93a0);
     cursor: pointer;
     padding: 2px;
     display: flex;
   }
 
   .clear-query-btn:hover {
-    color: #ffffff;
+    color: var(--text-primary, #ffffff);
   }
 
   .search-results-body {
@@ -415,18 +415,18 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.6px;
-    color: #8c93a0;
+    color: var(--text-muted, #8c93a0);
   }
 
   .phone-result-card {
     margin: 8px 14px;
     padding: 12px;
     border-radius: 14px;
-    background: #202228;
+    background: var(--bg-surface-secondary, #25262d);
     display: flex;
     align-items: center;
     gap: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-card, rgba(255, 255, 255, 0.08));
   }
 
   .phone-result-info {
@@ -437,17 +437,17 @@
   .phone-result-name {
     font-size: 15px;
     font-weight: 600;
-    color: #ffffff;
+    color: var(--text-primary, #ffffff);
   }
 
   .phone-result-sub {
     font-size: 13px;
-    color: #0077ff;
+    color: var(--accent-primary, #007aff);
   }
 
   .action-btn-small {
-    background: #0077ff;
-    color: #ffffff;
+    background: var(--accent-primary, #007aff);
+    color: var(--accent-contrast, #ffffff);
     border: none;
     border-radius: 10px;
     padding: 6px 14px;
@@ -465,19 +465,19 @@
   }
 
   .local-contact-item:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg-hover, rgba(255, 255, 255, 0.05));
   }
 
   .local-contact-name {
     font-size: 15px;
-    color: #ffffff;
+    color: var(--text-primary, #ffffff);
     font-weight: 500;
   }
 
   .no-results-msg {
     padding: 40px 20px;
     text-align: center;
-    color: #6d7380;
+    color: var(--text-muted, #6d7380);
     font-size: 15px;
   }
 </style>
