@@ -44,6 +44,7 @@
   let loop = false;
 
   let windowWidth = typeof window !== "undefined" ? window.innerWidth : 1000;
+  let windowHeight = typeof window !== "undefined" ? window.innerHeight : 800;
   let isSeeking = false;
   let seekValue = 0;
   let currentSenderName = "";
@@ -196,10 +197,10 @@
   function getTargetMediaBox(mediaItem = currentMedia) {
     const { cx, cy } = getStageCenter();
     const activeEl = mainMediaEl || videoElement;
-    let natW = activeEl?.naturalWidth || activeEl?.videoWidth || mediaItem?.width || 0;
-    let natH = activeEl?.naturalHeight || activeEl?.videoHeight || mediaItem?.height || 0;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    let natW = (videoElement?.videoWidth || 0) || (activeEl?.naturalWidth || 0) || mediaItem?.width || 0;
+    let natH = (videoElement?.videoHeight || 0) || (activeEl?.naturalHeight || 0) || mediaItem?.height || 0;
+    const vw = windowWidth || window.innerWidth;
+    const vh = windowHeight || window.innerHeight;
     const maxW = vw * 0.95;
     const maxH = vh * 0.80;
     if (natW > 0 && natH > 0) {
@@ -212,20 +213,6 @@
     const size = Math.min(maxW, maxH, 540);
     return { width: size, height: size, cx, cy };
   }
-
-  $: videoDimensions = (() => {
-    const _v = videoMetaVersion;
-    let w = videoElement?.videoWidth || currentMedia?.width || 0;
-    let h = videoElement?.videoHeight || currentMedia?.height || 0;
-    if (!w || !h || !windowWidth) return null;
-    const maxW = windowWidth * 0.95;
-    const maxH = (typeof window !== "undefined" ? window.innerHeight : 800) * 0.80;
-    const ratio = Math.min(maxW / w, maxH / h, 1);
-    return {
-      width: Math.round(w * ratio),
-      height: Math.round(h * ratio)
-    };
-  })();
 
   function buildHeroTransform(rect, target, radiusPx) {
     const scale = Math.max(
@@ -1318,6 +1305,7 @@
   on:pointercancel={handlePointerUp}
   on:blur={handlePointerCancelAll}
   bind:innerWidth={windowWidth}
+  bind:innerHeight={windowHeight}
 />
 
 <div
@@ -1460,7 +1448,7 @@
                 on:ended={handleVideoEnded}
                 on:error={(e) => console.error("[MediaViewer] Video element error:", e.target?.error, "src:", effectiveVideoSrc)}
                 playsinline
-                style="{(videoDimensions ? `width: ${videoDimensions.width}px; height: ${videoDimensions.height}px; ` : '') + (heroPhase !== 'idle' ? heroStyle : `transform: ${transformStyle};`)}"
+                style={heroPhase !== 'idle' ? heroStyle : `transform: ${transformStyle};`}
               ></video>
 
               <div class="tap-zones" style={heroPhase !== "idle" ? "display: none;" : `transform: ${transformStyle};`}>
@@ -1645,7 +1633,7 @@
     </button>
   </div>
 
-  {#if currentMedia?._type === "PHOTO"}
+  {#if currentMedia?._type === "PHOTO" || currentMedia?._type === "VIDEO"}
     <button
       type="button"
       class="viewer-rotate-fab"
@@ -1849,6 +1837,8 @@
     top: 50%;
     left: 50%;
     transform: translate3d(-50%, -50%, 0) scale(1);
+    width: auto;
+    height: auto;
     object-fit: contain;
     max-width: 100vw;
     max-height: 100%;

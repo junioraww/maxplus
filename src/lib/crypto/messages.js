@@ -1,4 +1,5 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { getProxiedMediaUrl } from "$lib/utils/images";
 import { CryptoPluginRegistry } from "./plugins";
 
 import { dict } from "./text-codec";
@@ -278,8 +279,41 @@ export async function encryptMediaAttachment({
   const targetPath = attach.path || attach.localPath;
 
   let color = null;
+  let probedW = attach.width ? Number(attach.width) : null;
+  let probedH = attach.height ? Number(attach.height) : null;
+
   if (origType === "PHOTO") {
     color = await extractDominantColor(targetPath);
+  } else if (origType === "VIDEO" && (!probedW || !probedH) && typeof document !== "undefined" && targetPath) {
+    const dims = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), 1200);
+      const vid = document.createElement("video");
+      vid.preload = "metadata";
+      vid.muted = true;
+      vid.playsInline = true;
+      const cleanup = () => {
+        clearTimeout(timer);
+        vid.onloadedmetadata = null;
+        vid.onerror = null;
+        vid.removeAttribute("src");
+        vid.load();
+      };
+      vid.onloadedmetadata = () => {
+        const w = Number(vid.videoWidth) || 0;
+        const h = Number(vid.videoHeight) || 0;
+        cleanup();
+        resolve(w > 0 && h > 0 ? { width: w, height: h } : null);
+      };
+      vid.onerror = () => {
+        cleanup();
+        resolve(null);
+      };
+      vid.src = getProxiedMediaUrl(targetPath) || convertFileSrc(String(targetPath).replace(/^file:\/\//, ""));
+    }).catch(() => null);
+    if (dims) {
+      probedW = dims.width;
+      probedH = dims.height;
+    }
   }
 
   const encPath = await invoke("encrypt_media_file", {
@@ -296,8 +330,8 @@ export async function encryptMediaAttachment({
     mime: origMime,
     media_type: origType,
     size: Number(attach.size || 0),
-    width: attach.width ? Number(attach.width) : null,
-    height: attach.height ? Number(attach.height) : null,
+    width: probedW,
+    height: probedH,
     duration: attach.duration ? Number(attach.duration) : null,
     wave: Array.isArray(attach.wave) ? attach.wave : null,
     video_type: attach.videoType != null ? Number(attach.videoType) : (attach.video_type != null ? Number(attach.video_type) : null),
