@@ -18,6 +18,7 @@
   import { transcriptions, toggleTranscriptionExpanded } from "$lib/stores/transcription";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import { CryptoPluginRegistry } from "$lib/crypto/plugins";
+  import { getChatDecodedStore, decryptMessages, resolveMessageView } from "$lib/crypto/messageCache";
   import PluginMessageCard from "$components/plugins/PluginMessageCard.svelte";
   import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
 
@@ -47,47 +48,28 @@
   $: isRead = !isSending && !isFailed && (isBot || msg.read === true || msg.status === 3 || msg.status === "read" || (otherReadTime > 0 && otherReadTime >= (msg.time || 0)));
   $: isSystem = Boolean(msg.attaches?.some((x) => x._type === "CONTROL") || msg.type === "SYSTEM");
 
-  import { stripBgMarkerElements, parseBgMarker } from "$lib/utils/bgMarker";
-
-  $: msgRawSource = decoded ? (decoded.text ?? "") : (msg.text || "");
-  $: bgMarkerMeta = parseBgMarker(msgRawSource, msg.elements);
-  $: bgStrippedResult = stripBgMarkerElements(msgRawSource, msg.elements);
-  $: rawText = bgStrippedResult.cleanText;
-  $: cleanMsgElements = bgStrippedResult.elements;
-  $: isE2eDisable = Boolean(rawText && rawText.includes('"e2e_control":"disable"'));
+  $: msgView = resolveMessageView(msg, decoded, { isMe, chat });
+  $: msgRawSource = msgView.rawSource;
+  $: bgMarkerMeta = msgView.bgMarkerMeta;
+  $: rawText = msgView.cleanText;
+  $: cleanMsgElements = msgView.elements;
+  $: isE2eDisable = msgView.isE2eDisable;
   $: effectiveText = isE2eDisable ? (isMe ? "<b>Вы отключили сквозное шифрование</b>" : "<b>Собеседник отключил сквозное шифрование</b>") : rawText;
   $: matchedMessageCard = !isE2eDisable ? CryptoPluginRegistry.findMessageCard(effectiveText, msg) : null;
   $: lines = effectiveText ? effectiveText.split("\n") : [];
-  $: effectiveAttaches = (() => {
-    if (!msg.attaches || !msg.attaches.length) return [];
-    if (!decoded?.media) return msg.attaches;
-    const media = decoded.media;
-    const targetIdx = media.attach_index ?? 0;
-    return msg.attaches.map((att, idx) => {
-      if (idx === targetIdx) {
-        const resolvedType = media.media_type || att._type || "FILE";
-        return {
-          ...att,
-          _type: resolvedType,
-          type: resolvedType,
-          originalType: media.media_type,
-          name: media.name || att.name,
-          size: media.size || att.size,
-          mime: media.mime || att.mime,
-          width: media.width ?? att.width,
-          height: media.height ?? att.height,
-          duration: media.duration ?? att.duration,
-          wave: media.wave ?? att.wave,
-          videoType: media.video_type ?? att.videoType,
-          color: media.color || null,
-          isEncryptedMedia: true,
-          encryptedAttach: att,
-          localPath: att.localPath || (isMe ? att.path : null),
-        };
-      }
-      return att;
-    });
-  })();
+  $: effectiveAttaches = msgView.effectiveAttaches;
+
+  $: linkedChatId = linkedMsg?.chatId ?? chat?.id;
+  $: linkedDecodedStore = (linkedType === "FORWARD" && linkedChatId != null) ? getChatDecodedStore(linkedChatId) : null;
+  $: if (linkedType === "FORWARD" && linkedChatId != null && linkedMsg?.id != null && typeof linkedMsg?.text === "string" && linkedMsg.text.trim()) {
+    decryptMessages(0, linkedChatId, [linkedMsg]).catch(() => {});
+  }
+  $: linkedDecoded = (linkedDecodedStore && $linkedDecodedStore && linkedMsg?.id != null)
+    ? $linkedDecodedStore[String(linkedMsg.id)]
+    : null;
+  $: linkedView = (linkedType === "FORWARD" && linkedMsg)
+    ? resolveMessageView(linkedMsg, linkedDecoded, { chat })
+    : null;
   $: transcription = $transcriptions[String(msg?.id)];
 
   // Sender details for group header
@@ -537,20 +519,20 @@
                     </div>
                   </div>
 
-                  {#if linkedMsg.text}
+                  {#if linkedView?.cleanText || linkedMsg.text}
                     <div class="forward-content">
-                      <FormattedText text={linkedMsg.text} elements={linkedMsg.elements || []} />
+                      <FormattedText text={linkedView ? linkedView.cleanText : linkedMsg.text} elements={(linkedView ? linkedView.elements : linkedMsg.elements) || []} />
                     </div>
                   {/if}
 
-                  {#if linkedMsg.attaches}
+                  {#if linkedView?.effectiveAttaches?.length || linkedMsg.attaches}
                     <Attachments
                       {getFile}
-                      attaches={linkedMsg.attaches}
+                      attaches={linkedView ? linkedView.effectiveAttaches : linkedMsg.attaches}
                       {handleMediaClick}
                       chatId={linkedMsg.chatId || chat?.id}
                       messageId={linkedMsg.id}
-                      hasText={Boolean(linkedMsg.text && linkedMsg.text.trim())}
+                      hasText={Boolean((linkedView ? linkedView.cleanText : linkedMsg.text)?.trim())}
                     />
                   {/if}
                 </div>

@@ -36,6 +36,9 @@
   import { openVideoCropModal, closeVideoCropModal } from "$lib/stores/videoCrop";
   import { encodeAudioBufferToOggOpus } from "$lib/utils/audioEncoder";
   import { safetyLockouts, isChatSafetyLocked } from "$lib/stores/e2eSafety";
+  import { encryptMessage } from "$lib/crypto/messages";
+  import { setDecodedMessage } from "$lib/crypto/messageCache";
+  import { getCurrentAccount } from "$lib/stores/accounts";
   import { pickFile, pickMedia } from "$lib/utils/filePicker";
   import { openMediaEditor, prepareAndUploadAttachForChat } from "$lib/utils/mediaAttachments";
 
@@ -814,8 +817,36 @@
       }
 
       try {
-        await $API.editMessage(chat.id, targetMsgId, textToSend, _attaches, elementsToSend);
-        const textDiff = computeTextDiff(oldText, textToSend);
+        const s = get(chatSettings) || {};
+        const hasSession = Boolean(s?.session?.shared_secret);
+        const password = s?.password;
+        const isE2eActive = Boolean(hasSession || password);
+        const obf = s?.obfs ?? s?.obfuscation ?? (isE2eActive ? "ru" : "none");
+        const hasObf = Boolean(obf && obf !== "none");
+
+        let finalEditText = textToSend;
+        let plainEntry = null;
+        if (isE2eActive || hasObf) {
+          const account = await getCurrentAccount();
+          finalEditText = await encryptMessage({
+            account: Number(account?.id || 0),
+            chatId: Number(chat.id),
+            text: textToSend,
+            password,
+            useSession: hasSession,
+            obf,
+          });
+          plainEntry = {
+            text: textToSend,
+            media: null,
+            is_encrypted: true,
+            obf,
+            error: null,
+          };
+        }
+
+        await $API.editMessage(chat.id, targetMsgId, finalEditText, _attaches, elementsToSend);
+        const textDiff = computeTextDiff(oldText, finalEditText);
         const attsDiff = computeAttachesDiff(oldAtts, _attaches);
         const at = Date.now();
 
@@ -831,7 +862,7 @@
             ];
             const updated = {
               ...oldMsg,
-              text: textToSend,
+              text: finalEditText,
               elements: elementsToSend,
               attaches: _attaches,
               edited: true,
@@ -839,6 +870,9 @@
               history: newHistory,
             };
             msgs[idx] = updated;
+            if (plainEntry) {
+              setDecodedMessage(chat.id, updated, plainEntry);
+            }
             chatCache.updateMessages([updated]);
             chatCache.receivedMessage.set(updated);
             return [...msgs];

@@ -15,7 +15,8 @@
   import { openMiniApp } from "$lib/stores/webapp";
   import RestrictedSendSheet from "./ChatWindow/RestrictedSendSheet.svelte";
   import { canPinInChat } from "$lib/utils/chatPermissions";
-  import { registerDecodedMessagesStore, consumeCallHandshake } from "$lib/crypto/transports";
+  import { consumeCallHandshake } from "$lib/crypto/transports";
+  import { getChatDecodedStore } from "$lib/crypto/messageCache";
   import { verifyHandshakePacket } from "$lib/crypto/asymmetric";
 
   import Message from "$components/ChatWindow/Message.svelte";
@@ -616,9 +617,7 @@
       dateSeparatorsMap: dateSeparators,
     });
 
-    if (scrollController?.userHasScrolled) {
-      scrollController.checkUnreadMessagesOnScroll();
-    }
+    scrollController?.checkUnreadMessagesOnScroll();
   }
 
   let loader = null;
@@ -630,7 +629,7 @@
     getLoader: () => loader,
     getChat: () => chat,
     getChatId: () => chatId,
-    getChatSettings: () => chatSettings,
+    getChatSettings: () => get(chatSettings),
     getCurrentUser: () => $currentUser,
     getMessages: () => $messages,
     getUniqueMessages: () => uniqueMessages,
@@ -648,9 +647,8 @@
     onUserScrolled: () => {},
   });
 
-  const decodedMessages = writable({});
+  const decodedMessages = getChatDecodedStore(chat?.id ?? chatId);
   $: chatCache = getChat(chat?.id ?? chatId);
-  $: if ((chat?.id ?? chatId) != null) registerDecodedMessagesStore(chat?.id ?? chatId, decodedMessages);
 
   loader = createMessagesLoader({
     messages,
@@ -863,12 +861,21 @@
           virtualScroll.applyPendingHeights($messages);
           virtualScroll.computeCumulativeHeights($messages);
 
+          if (Number(message.sender) !== Number($currentUser)) {
+            scrollController.syncLiveUnread(message, chat?.newMessages);
+          }
+
           const isRecentSelfMessage = message.sender === $currentUser && (Date.now() - (message.time || Date.now()) < 5000);
           if (isRecentSelfMessage || wasAtBottom) {
             scrollToBottom(scrollElement, true);
           }
 
           await updateVisibleMessages();
+          if (wasAtBottom && Number(message.sender) !== Number($currentUser)) {
+            setTimeout(() => {
+              scrollController?.checkUnreadMessagesOnScroll();
+            }, 320);
+          }
         } else {
           await loader.decodeMessagesBatch([message]);
         }
@@ -909,6 +916,8 @@
     }
     window.removeEventListener("mouseup", stopDrag);
     window.removeEventListener("blur", stopDrag);
+    window.removeEventListener("focus", handleWindowFocusOrVisible);
+    document.removeEventListener("visibilitychange", handleWindowFocusOrVisible);
     if (unsubReceivedMessage) {
       unsubReceivedMessage();
       unsubReceivedMessage = null;
@@ -1279,9 +1288,17 @@
     scrollController.isInitialMounting = false;
     scrollController.isProgrammaticScroll = false;
     isMountedReady = true;
+    scrollController.checkUnreadMessagesOnScroll();
     window.addEventListener("mouseup", stopDrag);
     window.addEventListener("blur", stopDrag);
+    window.addEventListener("focus", handleWindowFocusOrVisible);
+    document.addEventListener("visibilitychange", handleWindowFocusOrVisible);
   });
+
+  function handleWindowFocusOrVisible() {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    scrollController?.checkUnreadMessagesOnScroll();
+  }
 
   let holdSelectTimer = null;
   let isHoldSelectTriggered = false;

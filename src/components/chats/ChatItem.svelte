@@ -17,6 +17,7 @@
   import { requestPresence } from "$lib/stores/presence";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentAccount } from "$lib/stores/accounts";
+  import { getChatDecodedStore, decryptMessages, resolveMessageView } from "$lib/crypto/messageCache";
   import {
     buildStableMediaKey,
     cachedImg,
@@ -92,9 +93,24 @@
     if (!fromChat) return fromReceived;
     return (fromReceived.time || 0) >= (fromChat.time || 0) ? fromReceived : fromChat;
   })();
-  $: attaches = getAttachText(currentChat || chat, shownMessage);
+  $: decodedStore = (!replace && chat?.id != null) ? getChatDecodedStore(chat.id) : null;
+  $: if (!replace && chat?.id != null && shownMessage?.id != null && typeof shownMessage?.text === "string" && shownMessage.text.trim()) {
+    decryptMessages(0, chat.id, [shownMessage]).catch(() => {});
+  }
+  $: matchedDecoded = (decodedStore && $decodedStore && shownMessage?.id != null)
+    ? $decodedStore[String(shownMessage.id)]
+    : null;
+  $: shownView = (!replace && shownMessage)
+    ? resolveMessageView(shownMessage, matchedDecoded, { isMe, chat: currentChat || chat })
+    : null;
 
-  $: rawMessageText = replace ? replace.text : (shownMessage?.text || getSystemText(shownMessage, false) || "");
+  $: attaches = replace
+    ? getAttachText(currentChat || chat, shownMessage)
+    : (shownView?.previewAttachLabel || getAttachText(currentChat || chat, shownMessage));
+
+  $: rawMessageText = replace
+    ? replace.text
+    : (shownView?.previewText ?? (shownMessage?.text || getSystemText(shownMessage, false) || ""));
   $: messageText = typeof rawMessageText === "string" ? rawMessageText.replace(/<[^>]*>/g, "").trim() : "";
   $: hasText = Boolean(messageText && messageText.length > 0);
   $: isVideoMsg = Boolean(shownMessage?.attaches?.some(x => {

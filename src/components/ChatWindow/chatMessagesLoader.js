@@ -1,5 +1,5 @@
 import { get } from "svelte/store";
-import { batchDecrypt } from "$lib/crypto/messages";
+import { decryptMessages, setDecodedMessage } from "$lib/crypto/messageCache";
 import { getCurrentAccount } from "$lib/stores/accounts";
 import { checkForEncryptionRequest } from "$components/ChatWindow/e2e";
 import { computeTextDiff } from "$lib/utils/diff";
@@ -28,7 +28,6 @@ export function createMessagesLoader({
   let all_loaded_newer = true;
   let initialized = false;
 
-  const checkedPlaintextIds = new Set();
   let decryptQueue = Promise.resolve();
 
   function getErroredMessages() {
@@ -39,50 +38,29 @@ export function createMessagesLoader({
   async function decodeMessagesBatchInner(list) {
     if (!list || !list.length) return;
     try {
-      const currentDecoded = get(decodedMessages);
-      const toDecode = list.filter((m) => {
-        const idStr = String(m.id);
-        const existing = currentDecoded[idStr];
-        if (existing?.error) return true;
-        if (checkedPlaintextIds.has(idStr) && !m.edited && m.status !== "EDITED") return false;
-        if (!existing) return true;
-        if (m.edited || m.status === "EDITED") return true;
-        return false;
-      });
-
-      if (!toDecode.length) return;
-
       const account = await getCurrentAccount();
       const settingsStore = getChatSettings();
       const password = (settingsStore ? get(settingsStore)?.password : null) || null;
       const currentChatId = getChatObj()?.id ?? getChatId();
       const hadSession = Boolean(settingsStore && get(settingsStore)?.session?.shared_secret);
-      const updates = await batchDecrypt(
+
+      const updates = await decryptMessages(
         Number(account?.id || 0),
         Number(currentChatId),
-        toDecode,
+        list,
         password
       );
 
-      for (const m of toDecode) {
+      for (const m of list) {
         const idStr = String(m.id);
         const cachedOutgoing = getOutgoingHandshakeDto(currentChatId, m.id);
         if (cachedOutgoing && !updates?.[idStr]) {
-          if (updates) updates[idStr] = cachedOutgoing;
-        }
-        if (!updates || !updates[idStr]) {
-          checkedPlaintextIds.add(idStr);
-        } else {
-          checkedPlaintextIds.delete(idStr);
+          updates[idStr] = cachedOutgoing;
+          setDecodedMessage(currentChatId, m, cachedOutgoing);
         }
       }
 
-      decodedMessages.update((old) => ({
-        ...old,
-        ...updates,
-      }));
-
-      const newReq = await checkForEncryptionRequest(getChatObj(), settingsStore, updates, toDecode, decodedMessages, get(messages));
+      const newReq = await checkForEncryptionRequest(getChatObj(), settingsStore, updates, list, decodedMessages, get(messages));
       if (newReq) {
         onSecretChatRequest(newReq);
       }
@@ -105,12 +83,12 @@ export function createMessagesLoader({
             .slice(-3)
             .map((m) => String(m.id))
         );
-        const stegoCandidates = toDecode.filter((m) => tailIds.has(String(m.id)));
+        const stegoCandidates = list.filter((m) => tailIds.has(String(m.id)));
         if (stegoCandidates.length) {
           enqueueStegoScan(stegoCandidates, currentChatId, async (msg, dto) => {
             const msgIdStr = String(msg.id);
             const patch = { [msgIdStr]: dto };
-            decodedMessages.update((old) => ({ ...old, ...patch }));
+            setDecodedMessage(currentChatId, msg, dto);
             const st = getChatSettings();
             const hadStegoSession = Boolean(st && get(st)?.session?.shared_secret);
             const stegoReq = await checkForEncryptionRequest(

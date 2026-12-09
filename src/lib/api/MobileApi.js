@@ -72,6 +72,7 @@ import {
   getMessagePreview
 } from "$lib/utils/text";
 import { batchDecrypt } from "$lib/crypto/messages";
+import { decryptMessages } from "$lib/crypto/messageCache";
 import { activeCall, CALL_PHASE } from "$lib/stores/calls";
 import { CallService } from "$lib/services/CallService";
 
@@ -240,10 +241,25 @@ export default class MobileApi extends BaseAPI {
           chat.markMessageDeleted?.(message.id);
           chat.deletedMessages?.set({ messageIds: [String(message.id)], chatId: message.chatId });
           pluginEmit("message:deleted", { messageId: message.id, chatId: message.chatId });
+          chat.chatInfo.update((c) => {
+            if (c && c.lastMessage && String(c.lastMessage.id) === String(message.id)) {
+              return {
+                ...c,
+                lastMessage: {
+                  ...c.lastMessage,
+                  deleted: true,
+                },
+              };
+            }
+            return c;
+          });
         } else if (message.status === "EDITED" || message.edited) {
           chat.updateMessages([ message ]);
           chat.receivedMessage.set(message);
           pluginEmit("message:edited", { message, chatId: message.chatId });
+          if (typeof message.text === "string" && message.text.trim()) {
+            decryptMessages(0, message.chatId, [message]).catch(() => {});
+          }
 
           chat.chatInfo.update((c) => {
             if (c && c.lastMessage && String(c.lastMessage.id) === String(message.id)) {
@@ -257,6 +273,9 @@ export default class MobileApi extends BaseAPI {
         } else {
           chat.receivedMessage.set(message);
           pluginEmit("message:received", { message, chatId: message.chatId });
+          if (typeof message.text === "string" && message.text.trim()) {
+            decryptMessages(0, message.chatId, [message]).catch(() => {});
+          }
 
           const myId = Number(get(currentUser));
           const isOutgoing = Number(message.sender) === myId || Number(message.from) === myId;

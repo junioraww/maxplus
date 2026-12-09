@@ -200,6 +200,7 @@ export function createChatScrollController(options) {
 
   function checkUnreadMessagesOnScroll() {
     if (isInitialMounting || isProgrammaticScroll) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     const chatSettings = getChatSettings?.();
     if (chatSettings?.reader === false) return;
     const chat = getChat?.();
@@ -570,6 +571,22 @@ export function createChatScrollController(options) {
     }
   }
 
+  function syncLiveUnread(message, chatNewMessages = null) {
+    if (!message || message.deleted) return;
+    const myId = Number(getCurrentUser?.());
+    if (Number(message.sender) === myId) return;
+
+    const msgTime = Number(message.time || 0);
+    if (unreadStartTime === 0 && msgTime > 0) {
+      unreadStartTime = msgTime;
+    }
+    const nextCount = Math.max(
+      unreadBadgeCount + 1,
+      Number(chatNewMessages || 0)
+    );
+    setUnreadBadgeCount(nextCount);
+  }
+
   function destroy() {
     if (savePositionTimeout) {
       clearTimeout(savePositionTimeout);
@@ -612,6 +629,7 @@ export function createChatScrollController(options) {
     queueSavePosition,
     removeUnreadSeparatorSafely,
     resolveUnreadState,
+    syncLiveUnread,
     checkUnreadMessagesOnScroll,
     handleScroll,
     startAutoScrollIfAtBottom,

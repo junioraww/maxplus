@@ -7,8 +7,8 @@ import { verifyHandshakePacket } from "$lib/crypto/asymmetric";
 import { markStegoMessageScanned } from "$lib/crypto/stegoScanner";
 import { sendMessage } from "$components/ChatWindow/actions";
 import { CallService } from "$lib/services/CallService";
+import { setDecodedMessage } from "$lib/crypto/messageCache";
 
-const decodedStoresByChat = new Map();
 const outgoingStegoDtos = new Map();
 const pendingCallHandshakes = new Map();
 
@@ -76,11 +76,6 @@ export function savePersistentStegoDto(chatId, msgId, dto) {
       invoke("common_store_save", { store: STEGO_STORE, data: stegoStoreCache }).catch(() => {});
     }
   } catch {}
-}
-
-export function registerDecodedMessagesStore(chatId, store) {
-  if (chatId == null || !store) return;
-  decodedStoresByChat.set(String(chatId), store);
 }
 
 export function getOutgoingHandshakeDto(chatId, msgId) {
@@ -159,10 +154,7 @@ async function sendViaStegoMedia(chat, packetBytes) {
   const dto = await verifyHandshakePacket(packetBytes, chat.id).catch(() => null);
   if (dto && (dto.is_handshake_request || dto.is_handshake_accept)) {
     savePersistentStegoDto(chat.id, res.message.id, dto);
-    const store = decodedStoresByChat.get(String(chat.id));
-    if (store) {
-      store.update((old) => ({ ...old, [String(res.message.id)]: dto }));
-    }
+    setDecodedMessage(chat.id, res.message, dto);
   }
 
   const fullMsg = {

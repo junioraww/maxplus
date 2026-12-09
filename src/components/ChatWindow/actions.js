@@ -8,6 +8,7 @@ import {
 } from "$lib/stores/messages";
 import { getCurrentAccount } from "$lib/stores/accounts";
 import { encryptMessage } from "$lib/crypto/messages";
+import { setDecodedMessage } from "$lib/crypto/messageCache";
 import { get } from "svelte/store";
 import { showAlert } from "$lib/utils/alert";
 import { parseApiError } from "$lib/utils/errors";
@@ -30,7 +31,7 @@ export async function sendMessage(
   let text = originalPlaintext;
 
   const settings = get(chatSettings) || {};
-  const hasSession = Boolean(settings?.keys?.current || settings?.session);
+  const hasSession = Boolean(settings?.session?.shared_secret);
   const password = settings?.password;
   const isE2eActive = Boolean(hasSession || password);
   const obf = settings?.obfs ?? settings?.obfuscation ?? (isE2eActive ? "ru" : "none");
@@ -69,7 +70,7 @@ export async function sendMessage(
   const id = Date.now();
   const cid = -id;
 
-  const plainEntry = isE2eActive ? {
+  const plainEntry = (!forceObfuscation && (isE2eActive || hasObf)) ? {
     text: originalPlaintext,
     media: effectiveMedia,
     is_encrypted: true,
@@ -250,6 +251,9 @@ export async function sendMessage(
 
     chatCache.receivedMessage.set(fullMsg);
     chatCache.updateMessages([fullMsg]);
+    if (plainEntry) {
+      setDecodedMessage(chat.id, fullMsg, plainEntry);
+    }
 
     if (messages?.update) {
       messages.update(msgs => {
