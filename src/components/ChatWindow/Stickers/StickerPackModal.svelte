@@ -233,7 +233,7 @@
 
   .pack-title {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -242,7 +242,7 @@
   }
 
   .pack-count {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
   }
 
@@ -287,7 +287,7 @@
     gap: 12px;
     padding: 40px 16px;
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .spinner,
@@ -343,7 +343,7 @@
     border-radius: 12px;
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     display: flex;

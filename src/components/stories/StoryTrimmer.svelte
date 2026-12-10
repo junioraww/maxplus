@@ -156,7 +156,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     color: rgba(255, 255, 255, 0.7);
     padding: 0 4px;
@@ -167,7 +167,7 @@
     color: #ffffff;
     padding: 2px 8px;
     border-radius: 10px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
   }
 

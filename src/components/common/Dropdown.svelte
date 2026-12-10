@@ -150,7 +150,7 @@
   }
 
   .mx-dropdown-label {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
@@ -158,13 +158,13 @@
   }
 
   .mx-dropdown-sub {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary, #8b929e);
     white-space: nowrap;
   }
 
   .mx-dropdown-placeholder {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-muted, #697282);
   }
 
@@ -232,12 +232,12 @@
   }
 
   .mx-dropdown-item-label {
-    font-size: 13.5px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
   }
 
   .mx-dropdown-item-sub {
-    font-size: 11.5px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--text-secondary, #8b929e);
   }
 

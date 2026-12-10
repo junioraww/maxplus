@@ -52,7 +52,7 @@
 
   .owner-name-label {
     margin-top: auto;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 16px;
     font-weight: 400;
     letter-spacing: 0.025em;

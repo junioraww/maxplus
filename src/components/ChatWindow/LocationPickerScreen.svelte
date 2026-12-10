@@ -1,13 +1,13 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { fade } from "svelte/transition";
-  import { registerBackHandler } from "$lib/utils/backButton";
   import { getProxiedMediaUrl } from "$lib/utils/images";
   import { isTauri } from "$lib/utils/browserShim";
 
   const dispatch = createEventDispatcher();
 
   export let close = null;
+  export let setBackHandler = null;
   export let onSelect = null;
 
   // Initial coordinates (Moscow center default fallback)
@@ -36,13 +36,14 @@
   let startWorldX = 0;
   let startWorldY = 0;
 
-  let unregisterBack = registerBackHandler(() => {
-    handleClose();
-    return true;
-  });
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      handleClose();
+      return false;
+    });
+  }
 
   onDestroy(() => {
-    if (unregisterBack) unregisterBack();
     if (noticeTimer) clearTimeout(noticeTimer);
     if (reverseGeocodeTimer) clearTimeout(reverseGeocodeTimer);
   });
@@ -465,7 +466,7 @@
 
   .header-title {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     color: var(--text-primary);
     line-height: 20px;
@@ -475,7 +476,7 @@
   }
 
   .header-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted);
     line-height: 16px;
     white-space: nowrap;
@@ -591,7 +592,7 @@
     border: 1px solid var(--border-subtle);
     box-shadow: var(--shadow-card);
     cursor: pointer;
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 500;
     display: flex;
     align-items: center;
@@ -663,7 +664,7 @@
     color: #e0a353;
     padding: 8px 16px;
     border-radius: 20px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     border: 1px solid rgba(224, 163, 83, 0.3);
     z-index: 5;
@@ -698,7 +699,7 @@
     border: none;
     color: var(--text-muted);
     border-radius: 8px;
-    font-size: 13.5px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -716,7 +717,7 @@
   }
 
   .live-period-label {
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted);
   }
 
@@ -732,7 +733,7 @@
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
     transition: all 0.15s ease;
   }
@@ -746,14 +747,14 @@
   .coords-box {
     display: flex;
     justify-content: space-between;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-muted);
   }
 
   .coords-val {
     color: var(--text-primary);
     font-family: var(--font-family-mono);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .send-location-btn {
@@ -763,7 +764,7 @@
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);
     border: none;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     cursor: pointer;
     display: flex;

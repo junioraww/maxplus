@@ -2838,7 +2838,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 10;
+    z-index: var(--z-floating, 5);
     pointer-events: all;
   }
 
@@ -2887,7 +2887,7 @@
     align-items: center;
     gap: 8px;
     color: #ffffff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     z-index: var(--z-header, 4);
@@ -3127,7 +3127,7 @@
     background: rgba(0, 0, 0, 0.65);
     border-radius: 6px;
     color: rgba(255, 255, 255, 0.8);
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
   }
 
@@ -3157,7 +3157,7 @@
     padding: 6px 14px;
     background: rgba(28, 42, 56, 0.92);
     color: #ffffff;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     border-radius: 20px;
     border: 1px solid rgba(59, 130, 246, 0.4);
@@ -3173,7 +3173,7 @@
     border: none;
     color: rgba(255, 255, 255, 0.6);
     cursor: pointer;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     padding: 0 4px;
   }
   .audio-del-btn:hover {
@@ -3338,7 +3338,7 @@
     background: transparent;
     border: none;
     color: rgba(255, 255, 255, 0.65);
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 500;
     cursor: pointer;
     border-radius: 14px;
@@ -3366,7 +3366,7 @@
     color: #ffffff;
     border: none;
     border-radius: 16px;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.18s, transform 0.18s;
@@ -3421,7 +3421,7 @@
   .sub-modal-card h3 {
     margin: 0;
     color: #ffffff;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
   }
 
@@ -3431,7 +3431,7 @@
     border-radius: 12px;
     padding: 12px 14px;
     color: #ffffff;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     outline: none;
     box-sizing: border-box;
   }
@@ -3450,7 +3450,7 @@
     border: none;
     border-radius: 10px;
     color: #ffffff;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
   }
   .sub-modal-confirm {
@@ -3459,7 +3459,7 @@
     border: none;
     border-radius: 10px;
     color: #ffffff;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
   }

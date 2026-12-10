@@ -1250,7 +1250,7 @@
   }
 
   .topbar-counter {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: var(--text-secondary);
   }
@@ -1290,7 +1290,7 @@
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
     background: var(--bg-surface, rgba(255, 255, 255, 0.08));
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     display: inline-flex;
     align-items: center;
@@ -1398,7 +1398,7 @@
   .editor-drawer-dock {
     width: 100%;
     flex-shrink: 0;
-    z-index: 10;
+    z-index: var(--z-floating, 5);
   }
 
   .color-picker-portal {
@@ -1526,7 +1526,7 @@
     border: 2px solid var(--text-muted);
     background: transparent;
     color: var(--accent-contrast);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 700;
     display: inline-flex;
     align-items: center;
@@ -1618,7 +1618,7 @@
     background: var(--bg-input);
     color: var(--text-primary);
     padding: 0 14px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     outline: none;
   }
 

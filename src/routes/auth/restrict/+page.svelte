@@ -1,6 +1,5 @@
 <script>
   import { goto } from "$app/navigation";
-  import { activeThemeId } from "$lib/stores/theme";
   import { registerBackHandler } from "$lib/utils/backButton";
 
   function handleGoLogin() {
@@ -14,7 +13,7 @@
   const unregisterBack = registerBackHandler(handleGoLogin);
 </script>
 
-<div class="auth-screen" class:dark-theme={$activeThemeId === "dark"}>
+<div class="auth-screen">
   <header class="top-nav">
     <button
       type="button"
@@ -72,35 +71,17 @@
 
 <style>
   .auth-screen {
-    --auth-bg: #ffffff;
-    --auth-text: #000000;
-    --auth-text-secondary: #8e8e93;
-    --auth-accent: #007aff;
-    --auth-glow: rgba(0, 122, 255, 0.08);
-    --auth-icon-color: #007aff;
-    --auth-sec-btn-text: #007aff;
-
     position: relative;
     display: flex;
     flex-direction: column;
     min-height: 100%;
     width: 100%;
-    background-color: var(--auth-bg);
-    color: var(--auth-text);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     box-sizing: border-box;
     padding-top: var(--safe-top, 0px);
     padding-bottom: var(--safe-bottom, 0px);
     overflow-x: hidden;
-  }
-
-  .auth-screen.dark-theme {
-    --auth-bg: #17181c;
-    --auth-text: #ffffff;
-    --auth-text-secondary: #8e8e93;
-    --auth-accent: #007aff;
-    --auth-glow: rgba(0, 122, 255, 0.14);
-    --auth-icon-color: #007aff;
-    --auth-sec-btn-text: #0a84ff;
   }
 
   .top-nav {
@@ -118,18 +99,14 @@
     height: 40px;
     border: none;
     background: transparent;
-    color: var(--auth-text);
+    color: var(--text-primary);
     cursor: pointer;
     border-radius: 50%;
     transition: background 0.15s ease;
   }
 
   .back-button:hover {
-    background: rgba(0, 0, 0, 0.05);
-  }
-
-  .dark-theme .back-button:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-hover);
   }
 
   .content-container {
@@ -157,7 +134,7 @@
     width: 180px;
     height: 180px;
     border-radius: 50%;
-    background: radial-gradient(circle, var(--auth-glow) 0%, transparent 70%);
+    background: radial-gradient(circle, var(--accent-subtle) 0%, transparent 70%);
   }
 
   .icon-holder {
@@ -166,8 +143,8 @@
     width: 88px;
     height: 88px;
     border-radius: 50%;
-    background-color: var(--auth-glow);
-    color: var(--auth-icon-color);
+    background-color: var(--accent-subtle);
+    color: var(--accent-primary);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -176,7 +153,7 @@
   .main-heading {
     margin: 0 0 8px 0;
     max-width: 320px;
-    font-size: 20px;
+    font-size: var(--font-size-title-2);
     font-weight: 700;
     line-height: 1.25;
     text-align: center;
@@ -186,10 +163,10 @@
   .sub-heading {
     margin: 0;
     max-width: 320px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle);
     line-height: 1.5;
     text-align: center;
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
   }
 
   .bottom-section {
@@ -205,11 +182,11 @@
     height: 52px;
     border-radius: 16px;
     border: none;
-    font-size: 16px;
+    font-size: var(--font-size-body);
     font-weight: 600;
     cursor: pointer;
-    background-color: var(--auth-accent);
-    color: #ffffff;
+    background-color: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
     transition: transform 0.1s ease, opacity 0.15s ease;
   }
 
@@ -223,9 +200,9 @@
     border-radius: 16px;
     border: none;
     background: transparent;
-    font-size: 15px;
+    font-size: var(--font-size-body-compact);
     font-weight: 500;
-    color: var(--auth-sec-btn-text);
+    color: var(--accent-primary);
     cursor: pointer;
     transition: opacity 0.15s ease;
   }

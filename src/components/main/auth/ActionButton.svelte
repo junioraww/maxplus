@@ -54,7 +54,7 @@
     padding: 0.75rem;
     border-radius: 8px;
     border: 1px solid #333;
-    font-size: 1rem;
+    font-size: var(--font-size-body-dynamic, 16px);
     background-color: #26262e;
     color: #ccc;
     outline: none;

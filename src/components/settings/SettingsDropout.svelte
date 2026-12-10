@@ -138,13 +138,13 @@
 
   .label {
     color: var(--settings-text-primary, var(--text-primary));
-    font-size: 0.92rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
   }
 
   .description {
     color: var(--settings-text-secondary, var(--text-secondary));
-    font-size: 0.78rem;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 1.3;
   }
 
@@ -157,7 +157,7 @@
     border-radius: 8px;
     padding: 6px 10px;
     color: var(--settings-accent, var(--accent-primary));
-    font-size: 0.88rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     flex-shrink: 0;
@@ -216,7 +216,7 @@
     border-radius: 8px;
     padding: 8px 12px;
     color: var(--dropout-text, var(--text-primary));
-    font-size: 0.88rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
     text-align: left;
     transition: background 0.12s, color 0.12s;

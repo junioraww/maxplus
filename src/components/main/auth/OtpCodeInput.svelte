@@ -146,7 +146,7 @@
     width: 48px;
     height: 58px;
     border-radius: 14px;
-    background: var(--auth-input-bg, #eff0f4);
+    background: var(--bg-input);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -154,16 +154,16 @@
   }
 
   .otp-cell.focused {
-    background: var(--auth-input-bg, #eff0f4);
+    background: var(--bg-input);
   }
 
   .otp-cell input {
     width: 100%;
     height: 100%;
     text-align: center;
-    font-size: 24px;
+    font-size: var(--font-size-title-1, 24px);
     font-weight: 700;
-    color: var(--auth-text, #000000);
+    color: var(--text-primary);
     background: transparent;
     border: none;
     outline: none;
@@ -178,7 +178,7 @@
     position: absolute;
     width: 2px;
     height: 24px;
-    background-color: #007aff;
+    background-color: var(--accent-primary);
     border-radius: 1px;
     pointer-events: none;
     animation: cursor-blink 1.05s infinite;
@@ -203,7 +203,7 @@
       border-radius: 12px;
     }
     .otp-cell input {
-      font-size: 20px;
+      font-size: var(--font-size-title-2, 20px);
     }
   }
 </style>

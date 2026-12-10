@@ -65,7 +65,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: bold;
     color: #fff;
     flex-shrink: 0;
@@ -90,16 +90,16 @@
   }
 
   .chat-name {
-    font-size: 14px;
+    font-size: var(--font-size-body-dynamic, 14px);
     font-weight: 500;
-    color: #fff;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .chat-type {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: #888;
   }
 </style>

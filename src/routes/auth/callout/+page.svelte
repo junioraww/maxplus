@@ -8,7 +8,6 @@
   import { registerBackHandler } from "$lib/utils/backButton";
   import API from "$lib/stores/api";
   import { parseApiError, isNo2FaError } from "$lib/api/MobileApi";
-  import { activeThemeId } from "$lib/stores/theme";
 
   let error = "";
   let loading = false;
@@ -191,7 +190,7 @@
   }
 </script>
 
-<div class="auth-screen" class:dark-theme={$activeThemeId === "dark"}>
+<div class="auth-screen">
   <header class="top-nav">
     <button
       type="button"
@@ -260,37 +259,17 @@
 
 <style>
   .auth-screen {
-    --auth-bg: #ffffff;
-    --auth-text: #000000;
-    --auth-text-secondary: #8e8e93;
-    --auth-accent: #007aff;
-    --auth-btn-disabled-bg: rgba(0, 0, 0, 0.06);
-    --auth-btn-disabled-text: rgba(0, 0, 0, 0.28);
-    --auth-badge-bg: rgba(0, 122, 255, 0.1);
-    --auth-pulse-color: rgba(0, 122, 255, 0.15);
-
     position: relative;
     display: flex;
     flex-direction: column;
     min-height: 100%;
     width: 100%;
-    background-color: var(--auth-bg);
-    color: var(--auth-text);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     box-sizing: border-box;
     padding-top: var(--safe-top, 0px);
     padding-bottom: var(--safe-bottom, 0px);
     overflow-x: hidden;
-  }
-
-  .auth-screen.dark-theme {
-    --auth-bg: #17181c;
-    --auth-text: #ffffff;
-    --auth-text-secondary: #8e8e93;
-    --auth-accent: #007aff;
-    --auth-btn-disabled-bg: rgba(255, 255, 255, 0.12);
-    --auth-btn-disabled-text: rgba(255, 255, 255, 0.28);
-    --auth-badge-bg: rgba(0, 122, 255, 0.18);
-    --auth-pulse-color: rgba(0, 122, 255, 0.2);
   }
 
   .top-nav {
@@ -308,18 +287,14 @@
     height: 40px;
     border: none;
     background: transparent;
-    color: var(--auth-text);
+    color: var(--text-primary);
     cursor: pointer;
     border-radius: 50%;
     transition: background 0.15s ease;
   }
 
   .back-button:hover {
-    background: rgba(0, 0, 0, 0.05);
-  }
-
-  .dark-theme .back-button:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-hover);
   }
 
   .content-container {
@@ -346,7 +321,7 @@
     width: 100%;
     height: 100%;
     border-radius: 50%;
-    background-color: var(--auth-pulse-color);
+    background-color: var(--accent-subtle);
     animation: pulseRing 2.4s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
   }
 
@@ -371,8 +346,8 @@
     width: 76px;
     height: 76px;
     border-radius: 50%;
-    background-color: var(--auth-badge-bg);
-    color: var(--auth-accent);
+    background-color: var(--accent-subtle);
+    color: var(--accent-primary);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -381,7 +356,7 @@
   .main-heading {
     margin: 0 0 8px 0;
     max-width: 320px;
-    font-size: 20px;
+    font-size: var(--font-size-title-2);
     font-weight: 700;
     line-height: 1.25;
     text-align: center;
@@ -391,16 +366,16 @@
   .sub-heading {
     margin: 0 0 24px 0;
     max-width: 300px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle);
     line-height: 1.35;
     text-align: center;
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
   }
 
   .error-notice {
     margin-top: 16px;
-    font-size: 14px;
-    color: #ff3b30;
+    font-size: var(--font-size-subtitle);
+    color: var(--status-danger);
     text-align: center;
   }
 
@@ -417,17 +392,17 @@
     height: 52px;
     border-radius: 16px;
     border: none;
-    font-size: 16px;
+    font-size: var(--font-size-body);
     font-weight: 600;
     cursor: pointer;
-    background-color: var(--auth-btn-disabled-bg);
-    color: var(--auth-btn-disabled-text);
+    background-color: var(--bg-hover);
+    color: var(--text-subtle);
     transition: background-color 0.2s ease, color 0.2s ease, transform 0.1s ease;
   }
 
   .submit-button.active {
-    background-color: var(--auth-accent);
-    color: #ffffff;
+    background-color: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
   }
 
   .submit-button.active:active {
@@ -435,12 +410,12 @@
   }
 
   .timer-notice {
-    font-size: 13px;
-    color: var(--auth-text-secondary);
+    font-size: var(--font-size-subtitle);
+    color: var(--text-muted);
     text-align: center;
   }
 
   .timer-notice.expired {
-    color: #ff3b30;
+    color: var(--status-danger);
   }
 </style>

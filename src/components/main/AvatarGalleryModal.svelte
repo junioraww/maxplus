@@ -1283,7 +1283,7 @@
   }
 
   .ag-counter {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     opacity: 0.95;
   }

@@ -865,7 +865,7 @@
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.48);
     color: #ffffff;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 500;
     line-height: 1.25;
     pointer-events: none;
@@ -949,12 +949,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     pointer-events: none;
   }
 
   .unsupported-attach {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     opacity: 0.5;
     margin-top: 5px;
     border-top: 1px solid rgba(255, 255, 255, 0.1);
@@ -999,7 +999,7 @@
   }
 
   .enc-size-label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     color: rgba(255, 255, 255, 0.9);
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
@@ -1058,7 +1058,7 @@
 
   .location-bubble-title,
   .contact-bubble-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: inherit;
     line-height: 18px;
@@ -1069,7 +1069,7 @@
 
   .location-bubble-coords,
   .contact-bubble-phone {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--msg-time-color, rgba(255, 255, 255, 0.65));
     margin-top: 2px;
     white-space: nowrap;

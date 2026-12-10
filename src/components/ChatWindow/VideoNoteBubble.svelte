@@ -493,7 +493,7 @@
     position: absolute;
     top: 0;
     left: 0;
-    z-index: 10;
+    z-index: var(--z-panel, 2);
     transform: rotate(-90deg);
     pointer-events: stroke;
   }
@@ -596,7 +596,7 @@
     margin-top: 4px;
     padding: 2px 6px;
     border-radius: 12px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: rgba(255, 255, 255, 0.8);
     opacity: 0;
     transition: opacity 0.15s;
@@ -622,7 +622,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     transition: background 0.15s;
   }
 

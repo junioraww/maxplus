@@ -166,13 +166,13 @@
   }
 
   .timer {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 700;
     color: #f87171;
   }
 
   .badge {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: #9ca3af;
   }
 

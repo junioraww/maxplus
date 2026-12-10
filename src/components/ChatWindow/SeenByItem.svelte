@@ -75,9 +75,9 @@
   }
 
   .seen-by-item.compact .user-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
-    color: #ffffff;
+    color: var(--text-primary);
   }
 
   .avatar-wrap {
@@ -93,7 +93,7 @@
   }
 
   .user-name {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     color: #edf0f5;
     white-space: nowrap;
@@ -102,13 +102,13 @@
   }
 
   .user-read-time {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: #8b98a5;
   }
 
   .reaction-badge {
     flex-shrink: 0;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     padding: 2px 6px;
     background: rgba(255, 255, 255, 0.08);
     border-radius: 8px;

@@ -148,7 +148,7 @@
   .settings-topbar-title {
     color: var(--settings-text-primary, var(--text-primary));
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 17px);
     font-weight: 600;
     letter-spacing: -0.2px;
     flex: 1;

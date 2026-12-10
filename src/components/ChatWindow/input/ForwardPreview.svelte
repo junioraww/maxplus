@@ -98,7 +98,7 @@
   }
 
   .forward-header {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: #a78bfa;
     white-space: nowrap;
     overflow: hidden;
@@ -106,7 +106,7 @@
   }
 
   .forward-text {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: rgba(255, 255, 255, 0.7);
     white-space: nowrap;
     overflow: hidden;
@@ -118,7 +118,7 @@
     border: none;
     color: #888;
     cursor: pointer;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     padding: 4px 8px;
     border-radius: 50%;
     display: flex;

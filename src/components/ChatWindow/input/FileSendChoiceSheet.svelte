@@ -72,7 +72,7 @@
   }
 
   .choice-title {
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 700;
     color: var(--text-primary);
     text-align: center;
@@ -93,7 +93,7 @@
     border-radius: 12px;
     background: transparent;
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     text-align: center;
     cursor: pointer;

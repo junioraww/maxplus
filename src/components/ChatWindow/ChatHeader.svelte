@@ -410,8 +410,8 @@
     border: none;
     outline: none;
     color: var(--text-primary, #ffffff);
-    font-size: 15px;
-    line-height: 20px;
+    font-size: var(--font-size-compact-dynamic, 15px);
+    line-height: var(--line-height-compact-dynamic, 20px);
     font-family: inherit;
   }
 
@@ -444,7 +444,7 @@
   }
 
   .search-counter {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 16px;
     font-weight: 500;
     color: var(--text-secondary, #828899);
@@ -522,8 +522,8 @@
 
   .title {
     color: var(--text-primary, #ffffff);
-    font-size: 16px;
-    line-height: 20px;
+    font-size: var(--font-size-body-dynamic, 16px);
+    line-height: var(--line-height-body-dynamic, 20px);
     font-weight: 600;
     letter-spacing: -0.01em;
     white-space: nowrap;
@@ -534,8 +534,8 @@
 
   .presence {
     color: var(--text-secondary, #828899);
-    font-size: 13px;
-    line-height: 16px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
+    line-height: var(--line-height-subtitle-dynamic, 16px);
     font-weight: 400;
     white-space: nowrap;
     overflow: hidden;
@@ -629,7 +629,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     text-align: left;
@@ -691,7 +691,7 @@
     align-items: center;
     justify-content: center;
     text-align: center;
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     line-height: 1;
     overflow: hidden;
   }

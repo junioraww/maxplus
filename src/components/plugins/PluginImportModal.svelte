@@ -210,7 +210,7 @@
 
   .modal-header h2 {
     margin: 0;
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     color: var(--text-primary);
     text-align: center;
@@ -278,13 +278,13 @@
   }
 
   .plugin-author {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--text-muted);
   }
 
   .plugin-name {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--text-primary);
     word-break: break-word;
@@ -295,7 +295,7 @@
   .badge {
     padding: 4px 10px;
     border-radius: 999px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
   }
 
@@ -306,7 +306,7 @@
   }
 
   .description {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-secondary);
     line-height: 1.4;
   }
@@ -314,7 +314,7 @@
   .status-banner {
     padding: 12px;
     border-radius: 12px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     text-align: center;
   }
@@ -351,7 +351,7 @@
   }
 
   .section-title {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: var(--text-primary);
     margin-bottom: 8px;
@@ -361,7 +361,7 @@
     margin: 0;
     padding-left: 20px;
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
 
@@ -375,7 +375,7 @@
     flex: 1;
     padding: 14px;
     border-radius: 12px;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     border: none;

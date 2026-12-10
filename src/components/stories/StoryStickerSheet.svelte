@@ -177,7 +177,7 @@
 
   .sheet-header h3 {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: var(--text-primary, #ffffff);
   }

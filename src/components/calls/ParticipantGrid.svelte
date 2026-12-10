@@ -307,7 +307,7 @@
 
   .participant-name {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     color: #ffffff;
     background: rgba(0, 0, 0, 0.72);
@@ -351,7 +351,7 @@
 
   .waiting-label {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: rgba(255, 255, 255, 0.45);
     text-align: center;
@@ -370,7 +370,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    z-index: 10;
+    z-index: var(--z-floating, 5);
     padding: 0;
     transition: background 0.15s, transform 0.15s;
   }

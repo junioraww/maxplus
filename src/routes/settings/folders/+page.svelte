@@ -430,7 +430,7 @@
   .toolbar-title {
     margin: 0 0 0 10px;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--settings-text-primary, #ffffff);
     letter-spacing: -0.2px;
@@ -556,7 +556,7 @@
   }
 
   .row-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     color: var(--text-primary, #ffffff);
     white-space: nowrap;
@@ -566,7 +566,7 @@
   }
 
   .row-sub {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary, #8b929e);
     white-space: nowrap;
     overflow: hidden;
@@ -576,7 +576,7 @@
   }
 
   .create-text {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     color: var(--accent-primary, #248bfe);
   }
@@ -652,7 +652,7 @@
     border: none;
     border-radius: 8px;
     color: var(--text-primary, #ffffff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
     text-align: left;
     transition: background 0.12s ease;
@@ -671,7 +671,7 @@
   }
 
   .section-label {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--text-secondary, #8b929e);
     text-transform: uppercase;

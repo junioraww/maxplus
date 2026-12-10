@@ -113,7 +113,7 @@
     border: 1px solid var(--camo-border, rgba(255, 255, 255, 0.12));
     border-radius: 8px;
     padding: 7px 12px;
-    font-size: 0.88rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-family: inherit;
     cursor: pointer;
     outline: none;
@@ -184,7 +184,7 @@
     border: none;
     border-radius: 6px;
     color: var(--camo-text, #ffffff);
-    font-size: 0.85rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-family: inherit;
     text-align: left;
     cursor: pointer;

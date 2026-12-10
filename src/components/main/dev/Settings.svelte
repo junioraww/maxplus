@@ -158,7 +158,7 @@
     display: flex;
     align-items: center;
     color: white;
-    font-size: 24px;
+    font-size: var(--font-size-title-1, 24px);
     font-weight: 600;
     padding-top: 24px;
     flex-direction: column;
@@ -176,7 +176,7 @@
     border: none;
     padding: 8px 20px;
     border-radius: 8px;
-    font-size: 0.92rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.2s;
@@ -191,7 +191,7 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     width: 80%;
   }
 

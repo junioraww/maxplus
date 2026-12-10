@@ -76,7 +76,7 @@
   }
 
   .title {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     color: #8b929e;
     text-transform: uppercase;
@@ -84,7 +84,7 @@
   }
 
   .count {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: #636b77;
     font-variant-numeric: tabular-nums;
   }

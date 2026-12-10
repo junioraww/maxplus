@@ -320,7 +320,7 @@
   }
 
   .url-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: #e5e7eb;
     white-space: nowrap;
@@ -329,7 +329,7 @@
   }
 
   .status-pill {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
     padding: 2px 7px;
     border-radius: 6px;
@@ -368,7 +368,7 @@
   }
 
   .method-pill {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
     padding: 2px 6px;
     border-radius: 6px;
@@ -431,7 +431,7 @@
     color: #d1d5db;
     padding: 5px 10px;
     border-radius: 8px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -472,7 +472,7 @@
     border: none;
     border-bottom: 2px solid transparent;
     color: #9ca3af;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     display: flex;
@@ -487,7 +487,7 @@
   }
 
   .tab-size {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     opacity: 0.7;
   }
 
@@ -522,7 +522,7 @@
   }
 
   .section-title {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -535,7 +535,7 @@
     color: #d1d5db;
     padding: 3px 8px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     cursor: pointer;
   }
 
@@ -544,7 +544,7 @@
   }
 
   .content-type-tag {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     text-transform: none;
     color: #60a5fa;
     margin-left: 6px;
@@ -558,7 +558,7 @@
     padding: 12px;
     border-radius: 10px;
     border: 1px solid #282a35;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
   }
 
   .key {
@@ -574,7 +574,7 @@
 
   .value.code {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption-dynamic, 11px);
   }
 
   .break-all {
@@ -592,7 +592,7 @@
     border-radius: 10px;
     padding: 12px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     line-height: 1.45;
     color: #e5e7eb;
     max-height: 380px;
@@ -605,7 +605,7 @@
   .empty-text {
     padding: 12px;
     color: #6b7280;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-style: italic;
   }
 
@@ -638,13 +638,13 @@
     }
 
     .key {
-      font-size: 11px;
+      font-size: var(--font-size-caption-dynamic, 11px);
       color: #9ca3af;
       margin-top: 4px;
     }
 
     .value {
-      font-size: 12px;
+      font-size: var(--font-size-caption-dynamic, 12px);
       margin-bottom: 4px;
     }
   }

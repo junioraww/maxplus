@@ -50,7 +50,7 @@
     border: none;
     background: transparent;
     color: var(--text-primary, #ffffff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     text-align: left;

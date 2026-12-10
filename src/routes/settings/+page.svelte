@@ -373,7 +373,7 @@
 
   .topbar-title {
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--settings-text-primary, #ffffff);
     transition: opacity 0.12s linear;
@@ -415,7 +415,7 @@
 
   .hero-name {
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 22px;
+    font-size: var(--font-size-title-1, 22px);
     font-weight: 600;
     line-height: 1.25;
     color: var(--settings-text-primary, #ffffff);
@@ -431,7 +431,7 @@
     justify-content: center;
     flex-wrap: wrap;
     gap: 6px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.3;
   }
 

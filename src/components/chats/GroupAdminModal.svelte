@@ -1,16 +1,26 @@
 <script>
-  import { fade, scale } from "svelte/transition";
-  import { createEventDispatcher, onMount } from "svelte";
+  import { fade } from "svelte/transition";
+  import { onMount } from "svelte";
   import API, { currentUser } from "$lib/stores/api";
   import Avatar from "$components/main/Avatar.svelte";
-  import ConfirmModal from "$components/main/ConfirmModal.svelte";
   import Switch from "$components/common/Switch.svelte";
   import { getContact } from "$lib/utils/caching";
+  import { openConfirmModal } from "$lib/stores/session";
 
-  export let chat;
+  export let chat = null;
+  export let chatId = null;
   export let member;
+  export let isChannel = false;
+  export let isOwner = false;
+  export let close = () => {};
+  export let setBackHandler = null;
 
-  const dispatch = createEventDispatcher();
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      close(null);
+      return false;
+    });
+  }
 
   const CHANNEL_PERMS = [
     { key: "CHANGE_CHAT_INFO", bit: 8, label: "Изменение профиля канала", desc: "Название, фото и описание" },
@@ -40,7 +50,6 @@
   let isSaving = false;
   let isRevoking = false;
   let isTransferring = false;
-  let showTransferConfirm = false;
   let errorMessage = "";
 
   $: memberId = Number(member?.contact?.id || member?.userId || member?.id || member);
@@ -132,14 +141,15 @@
         CHANNEL_PERMS.forEach(p => {
           if (permissionsMap[p.key]) mask |= p.bit;
         });
-        await $API.grantChannelAdmin(chat.id, memberId, mask, trimmedAlias);
-        dispatch("saved", { userId: memberId, permissions: mask, alias: trimmedAlias });
+        const targetChatId = chat?.id || chatId;
+        await $API.grantChannelAdmin(targetChatId, memberId, mask, trimmedAlias);
+        close({ action: "saved", userId: memberId, permissions: mask, alias: trimmedAlias });
       } else {
         const activeList = Object.keys(permissionsMap).filter(k => permissionsMap[k]);
-        await $API.grantGroupAdmin(chat.id, memberId, activeList, trimmedAlias);
-        dispatch("saved", { userId: memberId, permissions: activeList, alias: trimmedAlias });
+        const targetChatId = chat?.id || chatId;
+        await $API.grantGroupAdmin(targetChatId, memberId, activeList, trimmedAlias);
+        close({ action: "saved", userId: memberId, permissions: activeList, alias: trimmedAlias });
       }
-      dispatch("close");
     } catch (e) {
       errorMessage = typeof e === "string" ? e : (e?.message || "Ошибка сохранения прав");
     } finally {
@@ -148,17 +158,17 @@
   }
 
   async function handleRevoke() {
-    if (isRevoking || !memberId || !chat?.id) return;
+    const targetChatId = chat?.id || chatId;
+    if (isRevoking || !memberId || !targetChatId) return;
     isRevoking = true;
     errorMessage = "";
     try {
       if (isChannel) {
-        await $API.revokeChannelAdmin(chat.id, memberId);
+        await $API.revokeChannelAdmin(targetChatId, memberId);
       } else {
-        await $API.revokeGroupAdmin(chat.id, memberId);
+        await $API.revokeGroupAdmin(targetChatId, memberId);
       }
-      dispatch("revoked", { userId: memberId });
-      dispatch("close");
+      close({ action: "revoked", userId: memberId });
     } catch (e) {
       errorMessage = typeof e === "string" ? e : (e?.message || "Ошибка снятия прав");
     } finally {
@@ -166,30 +176,37 @@
     }
   }
 
+  async function promptTransferOwnership() {
+    const confirmed = await openConfirmModal({
+      title: "Передать права владельца",
+      message: `Вы действительно хотите передать права владельца пользователю ${displayName}? Вы останетесь администратором.`,
+      confirmText: "Передать права",
+      isDangerous: true,
+    });
+    if (confirmed) {
+      await handleTransferOwnershipConfirm();
+    }
+  }
+
   async function handleTransferOwnershipConfirm() {
-    if (isTransferring || !memberId || !chat?.id) return;
+    const targetChatId = chat?.id || chatId;
+    if (isTransferring || !memberId || !targetChatId) return;
     isTransferring = true;
     errorMessage = "";
     try {
-      await $API.transferChannelOwnership(chat.id, memberId);
-      showTransferConfirm = false;
-      dispatch("transferred", { newOwnerId: memberId });
-      dispatch("close");
+      await $API.transferChannelOwnership(targetChatId, memberId);
+      close({ action: "transferred", newOwnerId: memberId });
     } catch (e) {
       errorMessage = typeof e === "string" ? e : (e?.message || "Не удалось передать права");
-      showTransferConfirm = false;
     } finally {
       isTransferring = false;
     }
   }
-
-  function close() {
-    dispatch("close");
-  }
 </script>
 
-<div class="modal-backdrop" transition:fade={{ duration: 180 }} on:click={close}>
-  <div class="modal-card" transition:scale={{ duration: 200, start: 0.94 }} on:click|stopPropagation>
+<!-- svelte-ignore a11y-click-events-have-key-events -->
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div class="modal-card" on:click|stopPropagation>
     <div class="modal-head">
       <div class="user-preview">
         <Avatar
@@ -203,7 +220,7 @@
           <span class="user-subtitle">{subtitleText}</span>
         </div>
       </div>
-      <button type="button" class="btn-close" on:click={close} aria-label="Закрыть">
+      <button type="button" class="btn-close" on:click={() => close(null)} aria-label="Закрыть">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -245,7 +262,7 @@
         <button
           type="button"
           class="btn-transfer-owner"
-          on:click={() => (showTransferConfirm = true)}
+          on:click={promptTransferOwnership}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
@@ -287,30 +304,8 @@
       {/if}
     </div>
   </div>
-</div>
-
-{#if showTransferConfirm}
-  <ConfirmModal
-    title="Передать права владельца"
-    message={`Вы действительно хотите передать права владельца пользователю ${displayName}? Вы останетесь администратором.`}
-    confirmText="Передать права"
-    isDangerous={true}
-    on:confirm={handleTransferOwnershipConfirm}
-    on:cancel={() => (showTransferConfirm = false)}
-  />
-{/if}
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.75);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--z-modal, 7);
-    padding: 16px;
-  }
 
   .modal-card {
     background: var(--bg-surface, #1e2025);
@@ -347,7 +342,7 @@
   }
 
   .user-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: var(--text-primary, #ffffff);
     white-space: nowrap;
@@ -356,7 +351,7 @@
   }
 
   .user-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary, #8b929e);
   }
 
@@ -375,8 +370,8 @@
   }
 
   .btn-close:hover {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+    background: var(--bg-hover);
   }
 
   .modal-scroll-body {
@@ -396,18 +391,18 @@
   }
 
   .field-block label {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--text-secondary, #8b929e);
   }
 
   .field-block input {
-    background: var(--bg-input, #26262e);
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
     border-radius: 14px;
     padding: 12px 14px;
-    color: #ffffff;
-    font-size: 15px;
+    color: var(--text-primary);
+    font-size: var(--font-size-compact-dynamic, 15px);
     outline: none;
     transition: border-color 0.15s;
   }
@@ -417,12 +412,12 @@
   }
 
   .field-hint {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted, #697282);
   }
 
   .perms-header {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     text-transform: uppercase;
     font-weight: 600;
     color: var(--text-muted, #697282);
@@ -446,7 +441,7 @@
     padding: 14px 16px;
     cursor: pointer;
     transition: background 0.12s;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--border-subtle);
     min-height: 56px;
     box-sizing: border-box;
   }
@@ -456,7 +451,7 @@
   }
 
   .perm-row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg-hover);
   }
 
   .perm-row.disabled-row {
@@ -476,13 +471,13 @@
   }
 
   .perm-label {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--text-primary, #ffffff);
   }
 
   .perm-desc {
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary, #8b929e);
   }
 
@@ -490,10 +485,10 @@
     width: 100%;
     height: 48px;
     border-radius: 14px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-    color: var(--text-primary, #ffffff);
-    font-size: 14px;
+    background: var(--bg-hover);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     display: flex;
@@ -504,17 +499,17 @@
   }
 
   .btn-transfer-owner:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.15);
+    background: var(--bg-active);
+    border-color: var(--border-card);
   }
 
   .error-banner {
     padding: 10px 14px;
-    background: rgba(239, 68, 68, 0.12);
-    border: 1px solid rgba(239, 68, 68, 0.25);
+    background: var(--status-danger-subtle);
+    border: 1px solid var(--status-danger);
     border-radius: 12px;
-    color: var(--status-danger, #ef4444);
-    font-size: 13px;
+    color: var(--status-danger);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     text-align: center;
   }
 
@@ -524,15 +519,15 @@
     justify-content: flex-end;
     gap: 10px;
     padding: 14px 20px;
-    background: rgba(0, 0, 0, 0.18);
-    border-top: 1px solid var(--border-card, rgba(255, 255, 255, 0.06));
+    background: var(--bg-surface-secondary);
+    border-top: 1px solid var(--border-card);
   }
 
   .btn {
     padding: 0 20px;
     height: 48px;
     border-radius: 14px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     border: none;
     cursor: pointer;
@@ -543,17 +538,17 @@
   }
 
   .btn-secondary {
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--text-primary, #ffffff);
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .btn-secondary:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--bg-active);
   }
 
   .btn-primary {
     background: var(--accent-primary, #248bfe);
-    color: #ffffff;
+    color: var(--accent-contrast, #ffffff);
   }
 
   .btn-primary:hover:not(:disabled) {
@@ -568,12 +563,12 @@
   .btn-danger-action {
     margin-right: auto;
     background: transparent;
-    color: var(--status-danger, #ef4444);
+    color: var(--status-danger);
     padding: 0 12px;
     font-weight: 500;
   }
 
   .btn-danger-action:hover:not(:disabled) {
-    background: rgba(239, 68, 68, 0.1);
+    background: var(--status-danger-subtle);
   }
 </style>

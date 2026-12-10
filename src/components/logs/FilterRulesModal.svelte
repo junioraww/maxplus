@@ -1,21 +1,21 @@
 <script>
-  import { createEventDispatcher } from "svelte";
-  import { fly, fade } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
-
+  import { fade } from "svelte/transition";
   export let initialRule = null;
+  export let close = () => {};
+  export let setBackHandler = null;
 
-  const dispatch = createEventDispatcher();
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      close(null);
+      return false;
+    });
+  }
 
   let name = initialRule?.name || "";
   let pattern = initialRule?.pattern || "";
   let target = initialRule?.target || "url";
   let is_regex = initialRule?.is_regex ?? false;
   let errorMessage = "";
-
-  function close() {
-    dispatch("close");
-  }
 
   function handleSave() {
     errorMessage = "";
@@ -34,7 +34,7 @@
       }
     }
 
-    dispatch("save", {
+    close({
       id: initialRule?.id,
       name: name.trim() || cleanPattern,
       pattern: cleanPattern,
@@ -43,17 +43,11 @@
       enabled: initialRule ? initialRule.enabled : true,
     });
   }
-
-  function handleKeydown(e) {
-    if (e.key === "Escape") close();
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) handleSave();
-  }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
-
-<div class="modal-backdrop" on:click={close} transition:fade={{ duration: 150 }}>
-  <div class="modal-card" on:click|stopPropagation transition:fly={{ y: 20, duration: 200, easing: cubicOut }}>
+<!-- svelte-ignore a11y-click-events-have-key-events -->
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div class="modal-card" on:click|stopPropagation>
     <div class="modal-header">
       <div class="modal-title">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round">
@@ -62,7 +56,7 @@
         </svg>
         <span>{initialRule ? "Редактировать правило" : "Новое правило блокировки"}</span>
       </div>
-      <button class="icon-close" on:click={close}>
+      <button class="icon-close" on:click={() => close(null)}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -144,26 +138,14 @@
     </div>
 
     <div class="modal-actions">
-      <button class="btn-cancel" on:click={close}>Отмена</button>
+      <button class="btn-cancel" on:click={() => close(null)}>Отмена</button>
       <button class="btn-save" on:click={handleSave}>
         {initialRule ? "Сохранить" : "Добавить правило"}
       </button>
     </div>
-  </div>
 </div>
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-modal, 7);
-    background: rgba(0, 0, 0, 0.65);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-    box-sizing: border-box;
-  }
 
   .modal-card {
     background: var(--bg-surface);
@@ -189,7 +171,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--text-primary);
   }
@@ -222,7 +204,7 @@
     color: var(--status-danger);
     padding: 8px 12px;
     border-radius: 8px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
   }
 
   .field {
@@ -232,7 +214,7 @@
   }
 
   .field label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     color: var(--text-secondary);
   }
@@ -243,7 +225,7 @@
     border-radius: 8px;
     padding: 10px 12px;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     outline: none;
     transition: border-color 0.15s;
   }
@@ -271,7 +253,7 @@
     background: none;
     border: none;
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     padding: 7px 0;
     border-radius: 6px;
@@ -333,7 +315,7 @@
   }
 
   .checkbox-label {
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-primary);
   }
 
@@ -342,7 +324,7 @@
     border: 1px solid var(--accent-subtle-hover);
     border-radius: 8px;
     padding: 8px 12px;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--accent-primary);
     line-height: 1.4;
   }
@@ -363,7 +345,7 @@
     color: var(--text-primary);
     padding: 8px 16px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
   }
@@ -379,7 +361,7 @@
     color: var(--accent-contrast, #ffffff);
     padding: 8px 18px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s;

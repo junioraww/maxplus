@@ -119,7 +119,7 @@
   }
 
   .rec-timer {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: #edf0f5;
     font-variant-numeric: tabular-nums;
@@ -136,7 +136,7 @@
   }
 
   .rec-video-label {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: #94a3b8;
     flex: 1 1 0%;
     min-width: 0;
@@ -149,7 +149,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: #64748b;
     white-space: nowrap;
     transition: transform 0.05s linear;
@@ -160,7 +160,7 @@
   }
 
   .rec-slide-chevron {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     animation: slide-chevron 1.2s infinite;
     flex-shrink: 0;
   }

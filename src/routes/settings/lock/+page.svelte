@@ -23,7 +23,8 @@
     pluginCustomApps
   } from "$lib/camouflage/store";
   import DecoyApp from "$components/camouflage/DecoyApp.svelte";
-  import { keyboardOpen, keyboardHeight } from "$lib/stores/keyboard";
+  import PinSetupSheet from "$components/settings/PinSetupSheet.svelte";
+  import { openSheet } from "$lib/services/layerManager";
 
   export let onClose = null;
   $: from = $page.url.searchParams.get("from") || "/?card=settings";
@@ -34,9 +35,6 @@
   let biometryStatus = { available: false, biometryType: 0 };
   let loading = true;
 
-  let showPinModal = false;
-  let newPin = "";
-  let pinError = "";
   let showPreview = false;
 
   const APP_TYPES = [
@@ -116,19 +114,7 @@
   }
 
   function openPinModal() {
-    newPin = "";
-    pinError = "";
-    showPinModal = true;
-  }
-
-  async function savePin() {
-    if (!/^\d{4}$/.test(newPin)) {
-      pinError = "PIN должен содержать ровно 4 цифры";
-      return;
-    }
-    await saveCamouflageSettings({ pin: newPin, enabled: true });
-    showPinModal = false;
-    showAlert("PIN сохранен: " + newPin);
+    openSheet(PinSetupSheet);
   }
 
   async function lockNow() {
@@ -390,48 +376,6 @@
     {/if}
   </div>
 
-  {#if showPinModal}
-    <div
-      class="modal-backdrop"
-      class:has-keyboard={$keyboardOpen}
-      style={$keyboardOpen && $keyboardHeight > 0 ? `bottom: ${$keyboardHeight}px;` : ""}
-      on:click={() => showPinModal = false}
-      role="presentation"
-    >
-      <div class="modal-card" on:click|stopPropagation role="dialog">
-        <div class="bottom-sheet-handle"></div>
-        <h2>Секретный PIN-код</h2>
-        <p>Введите 4 цифры для разблокировки приложения из режима маскировки:</p>
-        <input
-          type="password"
-          maxlength="4"
-          inputmode="numeric"
-          pattern="[0-9]*"
-          bind:value={newPin}
-          placeholder="••••"
-          autofocus
-          on:keydown={(e) => {
-            if (e.key === "Enter" && newPin.length === 4) savePin();
-          }}
-          on:input={() => {
-            if (newPin.length === 4) pinError = "";
-          }}
-        />
-        {#if pinError}
-          <div class="modal-error">{pinError}</div>
-        {/if}
-        <div class="modal-actions">
-          <button type="button" class="modal-cancel-btn" on:click={() => showPinModal = false}>
-            Отмена
-          </button>
-          <button type="button" class="modal-save-btn" on:click={savePin}>
-            Сохранить
-          </button>
-        </div>
-      </div>
-    </div>
-  {/if}
-
   {#if showPreview}
     <DecoyApp
       isPreview={true}
@@ -460,11 +404,11 @@
     padding: 40px;
     text-align: center;
     color: var(--settings-text-muted, var(--text-muted));
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
   }
 
   .section-title {
-    font-size: 0.8rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.6px;
@@ -502,13 +446,13 @@
   }
 
   .row-title {
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--settings-text-primary, var(--text-primary));
   }
 
   .row-desc {
-    font-size: 0.82rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-secondary, var(--text-secondary));
     line-height: 1.35;
   }
@@ -520,19 +464,19 @@
   }
 
   .pin-display {
-    font-size: 1.1rem;
+    font-size: var(--font-size-toolbar, 18px);
     letter-spacing: 2px;
     color: var(--settings-text-muted, var(--text-muted));
   }
 
   .chevron {
-    font-size: 1.3rem;
+    font-size: var(--font-size-title-2, 20px);
     color: var(--settings-icon-muted, var(--icon-muted));
     line-height: 1;
   }
 
   .counter-text {
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--settings-text-primary, var(--text-primary));
   }
@@ -551,7 +495,7 @@
   }
 
   .sub-label {
-    font-size: 0.82rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-secondary, var(--text-secondary));
   }
 
@@ -572,7 +516,7 @@
     align-items: center;
     gap: 6px;
     color: var(--text-primary);
-    font-size: 0.84rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
     min-width: 0;
     overflow: hidden;
@@ -647,7 +591,7 @@
     min-width: 140px;
     padding: 10px 14px;
     border-radius: 10px;
-    font-size: 0.88rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     display: flex;
     align-items: center;
@@ -688,7 +632,7 @@
   .badge {
     padding: 4px 10px;
     border-radius: 20px;
-    font-size: 0.78rem;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
   }
 
@@ -702,124 +646,5 @@
     background: rgba(246, 196, 83, 0.15);
     color: #f6c453;
     border: 1px solid rgba(246, 196, 83, 0.3);
-  }
-
-  .modal-backdrop {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: var(--keyboard-inset, 0px);
-    background: rgba(0, 0, 0, 0.65);
-    z-index: var(--z-modal);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    box-sizing: border-box;
-    overflow-y: auto;
-    transition: bottom 0.18s cubic-bezier(0.1, 0.9, 0.2, 1);
-  }
-
-  .modal-backdrop.has-keyboard {
-    align-items: flex-end;
-  }
-
-  .modal-card {
-    background: var(--bg-sheet);
-    border-top: 1px solid var(--border-subtle);
-    border-radius: 20px 20px 0 0;
-    padding: 14px 20px calc(16px + max(var(--safe-bottom, 0px) - var(--keyboard-inset, 0px), 0px));
-    width: 100%;
-    max-width: 480px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    box-sizing: border-box;
-    color: var(--text-primary);
-  }
-
-  .modal-backdrop.has-keyboard .modal-card {
-    padding-bottom: 16px;
-  }
-
-  .bottom-sheet-handle {
-    width: 40px;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--text-subtle);
-    margin: 0 auto 6px;
-    flex-shrink: 0;
-  }
-
-  .modal-card h2 {
-    margin: 0;
-    font-size: 1.15rem;
-    text-align: center;
-    color: var(--text-primary);
-  }
-
-  .modal-card p {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--text-secondary);
-    line-height: 1.4;
-    text-align: center;
-  }
-
-  .modal-card input {
-    background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
-    border-radius: 12px;
-    color: var(--text-primary);
-    font-size: 1.6rem;
-    letter-spacing: 12px;
-    text-align: center;
-    padding: 12px;
-    outline: none;
-  }
-
-  .modal-error {
-    font-size: 0.8rem;
-    color: var(--status-danger);
-    text-align: center;
-  }
-
-  .modal-actions {
-    display: flex;
-    gap: 10px;
-    margin-top: 6px;
-  }
-
-  .modal-cancel-btn,
-  .modal-save-btn {
-    flex: 1;
-    height: 44px;
-    border: none;
-    border-radius: 22px;
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background 0.15s;
-  }
-
-  .modal-cancel-btn {
-    background: var(--bg-pill);
-    color: var(--text-primary);
-  }
-
-  .modal-cancel-btn:hover {
-    background: var(--bg-active);
-  }
-
-  .modal-save-btn {
-    background: var(--accent-primary);
-    color: var(--accent-contrast, #ffffff);
-  }
-
-  .modal-save-btn:hover {
-    background: var(--accent-primary-hover);
   }
 </style>

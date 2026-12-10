@@ -276,7 +276,7 @@
     border-radius: 10px;
     background: var(--settings-card-elevated, #25262d);
     color: var(--settings-text-secondary);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     display: inline-flex;
     align-items: center;
@@ -297,7 +297,7 @@
     border-radius: 10px;
     background: transparent;
     color: var(--settings-text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     transition: background-color 0.15s, color 0.15s;
@@ -321,14 +321,14 @@
 
   .empty-title {
     margin: 4px 0 0;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--settings-text-primary);
   }
 
   .empty-desc {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.4;
     max-width: 260px;
   }
@@ -351,7 +351,7 @@
   }
 
   .muted-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--settings-text-primary);
     white-space: nowrap;
@@ -360,7 +360,7 @@
   }
 
   .muted-sub {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--settings-text-muted);
   }
 
@@ -370,7 +370,7 @@
     padding: 6px 12px;
     background: var(--settings-accent-subtle);
     color: var(--settings-accent);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;

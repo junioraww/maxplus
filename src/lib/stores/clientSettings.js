@@ -4,13 +4,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { platform } from "@tauri-apps/plugin-os";
 import { clearAllSafeAvatarCaches } from "$lib/services/AvatarSyncManager";
+import {
+  DEFAULT_FONT_TIER,
+  clampFontTier,
+  resolveFontTierFromLegacyPx,
+  getMsgFontSizeForTier,
+  applyTypographyTier,
+} from "$lib/utils/typography";
 
 const STORE_NAME = "client_settings";
 const AVATAR_STORE_KEY = "avatar_settings";
 
 const DEFAULTS = {
   sendByEnter: true,
-  fontSize: 15,
+  fontSize: getMsgFontSizeForTier(DEFAULT_FONT_TIER),
+  fontSizeTier: DEFAULT_FONT_TIER,
   largeEmoji: true,
   autoDownloadPhotos: true,
   autoDownloadVideos: false,
@@ -93,7 +101,13 @@ export async function reloadClientSettings() {
     const next = { ...DEFAULTS };
     if (res && typeof res === "object") {
       Object.assign(next, res);
+      if (typeof res.fontSizeTier !== "number" && typeof res.fontSize === "number") {
+        next.fontSizeTier = resolveFontTierFromLegacyPx(res.fontSize);
+      }
     }
+    next.fontSizeTier = clampFontTier(next.fontSizeTier);
+    next.fontSize = getMsgFontSizeForTier(next.fontSizeTier);
+    applyTypographyTier(next.fontSizeTier);
     if (typeof lang === "string" && lang.trim()) {
       next.language = lang;
     }
@@ -119,7 +133,15 @@ export async function initClientSettings() {
     listen("client-settings:changed", (event) => {
       const patch = event?.payload;
       if (patch && typeof patch === "object") {
-        clientSettings.update((cur) => ({ ...cur, ...patch }));
+        clientSettings.update((cur) => {
+          const updated = { ...cur, ...patch };
+          if (typeof patch.fontSizeTier === "number") {
+            updated.fontSizeTier = clampFontTier(patch.fontSizeTier);
+            updated.fontSize = getMsgFontSizeForTier(updated.fontSizeTier);
+            applyTypographyTier(updated.fontSizeTier);
+          }
+          return updated;
+        });
       }
     }).catch(() => {});
   }
@@ -141,7 +163,13 @@ export async function setAndroidBackgroundNotifications(enabled) {
 export async function updateClientSetting(key, value) {
   let nextState;
   clientSettings.update((cur) => {
-    nextState = { ...cur, [key]: value };
+    if (key === "fontSizeTier") {
+      const tier = clampFontTier(value);
+      applyTypographyTier(tier);
+      nextState = { ...cur, fontSizeTier: tier, fontSize: getMsgFontSizeForTier(tier) };
+    } else {
+      nextState = { ...cur, [key]: value };
+    }
     return nextState;
   });
   if (!browser || !nextState) return;

@@ -1,6 +1,6 @@
 <script>
   import { switchEnc } from "$components/ChatWindow/e2e";
-  import { fade, fly, scale } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
   import { dict } from '$lib/crypto/text-codec';
   import API from "$lib/stores/api";
   import { isChatMuted } from "$lib/utils/notifications";
@@ -10,8 +10,16 @@
 
   export let chat;
   export let messages;
-  export let shown;
   export let chatSettings;
+  export let close = () => {};
+  export let setBackHandler = null;
+
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      close();
+      return false;
+    });
+  }
 
   $: muted = chat ? isChatMuted(chat) : false;
 
@@ -115,24 +123,12 @@
     }
   }
 
-  function close() {
-    shown = false;
+  function handleClose() {
+    close();
   }
 </script>
 
-{#if shown}
-<div
-  class="tg-overlay"
-  on:click={close}
-  in:fade={{ duration: 200 }}
-  out:fade={{ duration: 180 }}
->
-  <div
-    class="tg-modal"
-    on:click|stopPropagation
-    in:fly={{ y: 50, duration: 250 }}
-    out:fly={{ y: 50, duration: 200 }}
-  >
+<div class="tg-modal" on:click|stopPropagation role="dialog">
     <div class="tg-grabber"></div>
 
     <div class="tg-header">
@@ -142,7 +138,7 @@
           <div class="tg-chat-name">{chat.title}</div>
         {/if}
       </div>
-      <button class="tg-close-btn" on:click={close} aria-label="Закрыть">
+      <button class="tg-close-btn" on:click={handleClose} aria-label="Закрыть">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -383,27 +379,15 @@
       </div>
     {/if}
   </div>
-</div>
-{/if}
 
 <style>
-  .tg-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.7);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    z-index: var(--z-modal, 7);
-  }
-
   .tg-modal {
     position: relative;
     width: 100%;
     max-width: 500px;
-    background: #212121;
+    background: var(--bg-sheet);
     border-radius: 20px 20px 0 0;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-subtle);
     border-bottom: none;
     padding: 0 16px calc(24px + var(--safe-bottom, 0px));
     box-sizing: border-box;
@@ -417,7 +401,7 @@
     width: 38px;
     height: 4px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.2);
+    background: var(--text-subtle);
     margin: 8px auto 4px auto;
     flex-shrink: 0;
   }
@@ -427,7 +411,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 12px 4px 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
   }
 
@@ -439,15 +423,15 @@
 
   .tg-title {
     margin: 0;
-    color: #ffffff;
-    font-size: 20px;
+    color: var(--text-primary);
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     letter-spacing: -0.2px;
   }
 
   .tg-chat-name {
-    color: #8774e1;
-    font-size: 13px;
+    color: var(--accent-primary);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
   }
 
@@ -456,8 +440,8 @@
     height: 32px;
     border: none;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.08);
-    color: #aaaaaa;
+    background: var(--bg-hover);
+    color: var(--icon-secondary);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -466,8 +450,8 @@
   }
 
   .tg-close-btn:hover {
-    background: rgba(255, 255, 255, 0.14);
-    color: #ffffff;
+    background: var(--bg-active);
+    color: var(--text-primary);
   }
 
   .tg-close-btn:active {
@@ -486,8 +470,8 @@
 
   .tg-section-header {
     flex-shrink: 0;
-    color: #707579;
-    font-size: 13px;
+    color: var(--text-muted);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -500,9 +484,9 @@
 
   .tg-card {
     flex-shrink: 0;
-    background: #2b2b2b;
+    background: var(--bg-surface-secondary);
     border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border-card);
     overflow: hidden;
   }
 
@@ -513,7 +497,7 @@
     gap: 14px;
     padding: 12px 14px;
     min-height: 52px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid var(--border-subtle);
     box-sizing: border-box;
   }
 
@@ -528,7 +512,7 @@
   }
 
   .tg-toggle-row:hover {
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--bg-hover);
   }
 
   .tg-row-icon {
@@ -585,16 +569,16 @@
   }
 
   .tg-row-title {
-    color: #ffffff;
-    font-size: 15px;
+    color: var(--text-primary);
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     line-height: 1.35;
     word-break: break-word;
   }
 
   .tg-row-subtitle {
-    color: #707579;
-    font-size: 13px;
+    color: var(--text-muted);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.3;
     word-break: break-word;
   }
@@ -604,29 +588,29 @@
     align-items: center;
     padding: 2px 8px;
     border-radius: 6px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
   }
 
   .tg-badge-success {
-    background: rgba(46, 201, 113, 0.18);
-    color: #2ecc71;
+    background: var(--status-success-subtle);
+    color: var(--status-success);
   }
 
   .tg-badge-warning {
-    background: rgba(255, 160, 0, 0.18);
-    color: #ffa000;
+    background: var(--status-warning-subtle);
+    color: var(--status-warning);
   }
 
   .tg-badge-muted {
-    background: rgba(255, 255, 255, 0.08);
-    color: #aaaaaa;
+    background: var(--bg-hover);
+    color: var(--text-secondary);
   }
 
   .tg-badge-soon {
-    background: rgba(255, 255, 255, 0.08);
-    color: #707579;
-    font-size: 11px;
+    background: var(--bg-hover);
+    color: var(--text-muted);
+    font-size: var(--font-size-caption-dynamic, 11px);
     letter-spacing: 0.5px;
     text-transform: uppercase;
   }
@@ -635,9 +619,9 @@
     border: none;
     border-radius: 8px;
     padding: 7px 14px;
-    background: #3390ec;
-    color: #ffffff;
-    font-size: 13px;
+    background: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s, transform 0.12s, opacity 0.15s;
@@ -645,7 +629,7 @@
   }
 
   .tg-btn-action:hover {
-    background: #4ea4f6;
+    background: var(--accent-primary-hover);
   }
 
   .tg-btn-action:active {
@@ -653,12 +637,12 @@
   }
 
   .tg-btn-action.danger {
-    background: rgba(229, 57, 53, 0.18);
-    color: #ff595a;
+    background: var(--status-danger-subtle);
+    color: var(--status-danger);
   }
 
   .tg-btn-action.danger:hover {
-    background: rgba(229, 57, 53, 0.28);
+    opacity: 0.85;
   }
 
   .tg-fingerprint-row {
@@ -667,11 +651,11 @@
   }
 
   .tg-fingerprint-row:hover {
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--bg-hover);
   }
 
   .tg-fingerprint-emojis {
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     letter-spacing: 6px;
     margin-top: 2px;
   }
@@ -679,7 +663,7 @@
   .tg-copy-btn {
     border: none;
     background: transparent;
-    color: #707579;
+    color: var(--icon-muted);
     padding: 6px;
     border-radius: 6px;
     cursor: pointer;
@@ -690,26 +674,26 @@
   }
 
   .tg-copy-btn:hover {
-    color: #3390ec;
-    background: rgba(51, 144, 236, 0.1);
+    color: var(--accent-primary);
+    background: var(--accent-subtle);
   }
 
   .tg-caption {
     flex-shrink: 0;
-    color: #707579;
-    font-size: 13px;
+    color: var(--text-muted);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.4;
     margin: 8px 10px 4px;
   }
 
   .tg-caption-tag {
-    color: #3390ec;
+    color: var(--accent-primary);
     margin-top: 4px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
   }
 
   .tg-warn-text {
-    color: #ff595a;
+    color: var(--status-danger);
   }
 
   .tg-input-row {
@@ -720,20 +704,20 @@
     width: 100%;
     border: none;
     background: transparent;
-    color: #ffffff;
-    font-size: 15px;
+    color: var(--text-primary);
+    font-size: var(--font-size-compact-dynamic, 15px);
     outline: none;
     padding: 0;
   }
 
   .tg-input::placeholder {
-    color: #707579;
+    color: var(--text-muted);
   }
 
   .tg-eye-btn {
     border: none;
     background: transparent;
-    color: #707579;
+    color: var(--icon-muted);
     padding: 8px;
     border-radius: 8px;
     cursor: pointer;
@@ -744,18 +728,18 @@
   }
 
   .tg-eye-btn:hover {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    background: var(--bg-hover);
   }
 
   .tg-segmented {
     flex-shrink: 0;
     display: flex;
     gap: 6px;
-    background: #2b2b2b;
+    background: var(--bg-surface-secondary);
     border-radius: 12px;
     padding: 4px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border-card);
   }
 
   .tg-seg-btn {
@@ -777,24 +761,24 @@
   }
 
   .tg-seg-title {
-    color: #aaaaaa;
-    font-size: 13px;
+    color: var(--text-secondary);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
   }
 
   .tg-seg-sub {
-    color: #707579;
-    font-size: 11px;
+    color: var(--text-muted);
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
   }
 
   .tg-seg-btn.active {
-    background: #3390ec;
+    background: var(--accent-primary);
   }
 
   .tg-seg-btn.active .tg-seg-title,
   .tg-seg-btn.active .tg-seg-sub {
-    color: #ffffff;
+    color: var(--accent-contrast, #ffffff);
   }
 
   .tg-disabled-row {
@@ -807,21 +791,22 @@
     bottom: calc(20px + var(--safe-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(30, 30, 30, 0.95);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #ffffff;
-    font-size: 13px;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-card);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     padding: 8px 16px;
     border-radius: 999px;
     display: flex;
     align-items: center;
     gap: 8px;
-    z-index: 10;
+    z-index: var(--z-toast, 120);
     pointer-events: none;
   }
 
   .tg-toast svg {
-    color: #2ecc71;
+    color: var(--status-success);
   }
 </style>

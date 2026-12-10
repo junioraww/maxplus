@@ -18,6 +18,7 @@
     toggleFilterRule,
   } from "$lib/stores/webappLogs";
   import FilterRulesModal from "$components/logs/FilterRulesModal.svelte";
+  import { openDialog } from "$lib/services/layerManager";
   import { fade } from "svelte/transition";
   import SettingsPageWrapper from "$components/settings/SettingsPageWrapper.svelte";
 
@@ -30,8 +31,6 @@
   let expandedId = null;
   let expandedWebAppId = null;
 
-  let isFilterModalOpen = false;
-  let editingRule = null;
   let toastMessage = "";
   let toastTimer = null;
 
@@ -109,18 +108,22 @@
     }
   }
 
+  async function openFilterRuleDialog(initialRule = null) {
+    const data = await openDialog(FilterRulesModal, { initialRule });
+    if (data) {
+      applySavedRule(data);
+    }
+  }
+
   function openCreateRule() {
-    editingRule = null;
-    isFilterModalOpen = true;
+    openFilterRuleDialog(null);
   }
 
   function openEditRule(rule) {
-    editingRule = rule;
-    isFilterModalOpen = true;
+    openFilterRuleDialog(rule);
   }
 
-  function handleSaveRule(event) {
-    const data = event.detail;
+  function applySavedRule(data) {
     if (data.id) {
       updateFilterRule(data.id, data);
       showToast("Правило обновлено");
@@ -128,8 +131,6 @@
       addFilterRule(data);
       showToast("Правило добавлено");
     }
-    isFilterModalOpen = false;
-    editingRule = null;
   }
 
   function handleQuickBlock(log) {
@@ -143,14 +144,13 @@
       }
     } catch {}
 
-    editingRule = {
+    openFilterRuleDialog({
       name: `Блокировка ${defaultPattern}`,
       pattern: defaultPattern,
       target: targetMode,
       is_regex: false,
       enabled: true,
-    };
-    isFilterModalOpen = true;
+    });
   }
 </script>
 
@@ -371,17 +371,6 @@
     {/if}
   </div>
   </div>
-
-  {#if isFilterModalOpen}
-    <FilterRulesModal
-      initialRule={editingRule}
-      on:save={handleSaveRule}
-      on:close={() => {
-        isFilterModalOpen = false;
-        editingRule = null;
-      }}
-    />
-  {/if}
 </SettingsPageWrapper>
 
 <style>
@@ -399,7 +388,7 @@
   .tab-header h1 {
     margin: 0;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--settings-text-primary);
     white-space: nowrap;
@@ -424,7 +413,7 @@
     color: var(--accent-contrast, #ffffff);
     padding: 5px 14px;
     border-radius: 16px;
-    font-size: 0.8rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     z-index: var(--z-toast);
     pointer-events: none;
@@ -437,7 +426,7 @@
   }
 
   .count {
-    font-size: 0.75rem;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-primary);
     opacity: 0.85;
     background: var(--bg-pill);
@@ -458,7 +447,7 @@
     justify-content: center;
     padding: 0;
     border-radius: 6px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     transition: background 0.15s, color 0.15s;
     flex-shrink: 0;
@@ -495,7 +484,7 @@
   }
 
   .add-icon {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     line-height: 1;
   }
 
@@ -509,7 +498,7 @@
   .tab {
     flex: 1;
     padding: 7px 4px;
-    font-size: 0.8rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     border-radius: 6px;
     border: 1px solid var(--border-subtle);
@@ -565,7 +554,7 @@
     padding: 9px 12px;
     gap: 10px;
     font-family: "Fira Code", monospace;
-    font-size: 0.82rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .preview {
@@ -577,7 +566,7 @@
   }
 
   .badge {
-    font-size: 0.68rem;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: bold;
     padding: 2px 6px;
     border-radius: 4px;
@@ -629,7 +618,7 @@
     background: var(--bg-pill);
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
-    font-size: 0.72rem;
+    font-size: var(--font-size-caption-dynamic, 12px);
     padding: 3px 8px;
     border-radius: 5px;
     cursor: pointer;
@@ -647,7 +636,7 @@
 
   pre {
     margin: 6px 0 0;
-    font-size: 0.8rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
     line-height: 1.4;
     font-family: var(--font-family-mono);
@@ -689,7 +678,7 @@
     color: var(--settings-text-muted);
     cursor: pointer;
     padding: 4px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     border-radius: 4px;
     flex-shrink: 0;
   }
@@ -719,7 +708,7 @@
       display: none;
     }
     .tab-header h1 {
-      font-size: 1.05rem;
+      font-size: var(--font-size-headline, 17px);
     }
   }
 </style>

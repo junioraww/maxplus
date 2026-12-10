@@ -169,13 +169,18 @@ function generateRichDataset(chatId, count = 100) {
   return messages;
 }
 
-test.describe("Realistic Physics Wheel & Swipe Scroll Test", () => {
-  test.use({ viewport: { width: 1280, height: 800 } });
+async function runRealisticScrollTest(page, fontSizeTier = null) {
+  if (fontSizeTier !== null) {
+    await page.addInitScript((tier) => {
+      try {
+        localStorage.setItem("store_client_settings", JSON.stringify({ fontSizeTier: tier }));
+      } catch {}
+    }, fontSizeTier);
+  }
 
-  test("verifies realistic wheel scrolling up without visual jumps or jittering across all message types", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
-    await expect(page.locator(".chat-list-inner").first()).toBeVisible();
+  await page.goto("/");
+  await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
+  await expect(page.locator(".chat-list-inner").first()).toBeVisible();
 
     const chatId = 50001;
     const richMessages = generateRichDataset(chatId, 100);
@@ -315,11 +320,26 @@ test.describe("Realistic Physics Wheel & Swipe Scroll Test", () => {
       prevScrollTop = currentScrollTop;
     }
 
-    console.log(`[REALISTIC SCROLL TEST] Completed ${totalWheelTicks} wheel ticks. Anomalies found: ${anomalies.length}`);
-    if (anomalies.length > 0) {
-      console.log(`[ANOMALIES SAMPLE]`, JSON.stringify(anomalies.slice(0, 8), null, 2));
-    }
+  console.log(`[REALISTIC SCROLL TEST] (tier=${fontSizeTier ?? "default"}) Completed ${totalWheelTicks} wheel ticks. Anomalies found: ${anomalies.length}`);
+  if (anomalies.length > 0) {
+    console.log(`[ANOMALIES SAMPLE]`, JSON.stringify(anomalies.slice(0, 8), null, 2));
+  }
 
-    expect(anomalies, `Expected 0 jitter/jump anomalies, but found ${anomalies.length}`).toHaveLength(0);
+  expect(anomalies, `Expected 0 jitter/jump anomalies, but found ${anomalies.length}`).toHaveLength(0);
+}
+
+test.describe("Realistic Physics Wheel & Swipe Scroll Test", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("verifies realistic wheel scrolling up without visual jumps or jittering across all message types", async ({ page }) => {
+    await runRealisticScrollTest(page);
+  });
+
+  test("verifies realistic wheel scrolling up at minimum font size (tier -1)", async ({ page }) => {
+    await runRealisticScrollTest(page, -1);
+  });
+
+  test("verifies realistic wheel scrolling up at maximum font size (tier 6)", async ({ page }) => {
+    await runRealisticScrollTest(page, 6);
   });
 });

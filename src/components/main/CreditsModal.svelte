@@ -856,7 +856,7 @@
     border-radius: 20px;
     padding: 0 16px;
     gap: 8px;
-    font-size: 0.85rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     letter-spacing: 0.02em;
   }
@@ -930,7 +930,7 @@
     right: 0;
     text-align: center;
     color: rgba(255, 255, 255, 0.45);
-    font-size: 0.76rem;
+    font-size: var(--font-size-caption-dynamic, 12px);
     letter-spacing: 0.04em;
     pointer-events: none;
     z-index: var(--z-floating);

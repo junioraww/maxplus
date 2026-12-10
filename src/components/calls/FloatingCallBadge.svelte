@@ -193,7 +193,7 @@
   }
 
   .badge-avatar span {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 700;
     color: #fff;
   }
@@ -225,7 +225,7 @@
   }
 
   .badge-name {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: #fff;
     white-space: nowrap;
@@ -234,7 +234,7 @@
   }
 
   .badge-time {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: rgba(255,255,255,0.5);
     font-variant-numeric: tabular-nums;
     display: inline-flex;

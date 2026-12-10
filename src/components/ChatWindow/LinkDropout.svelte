@@ -199,7 +199,7 @@
   }
 
   .url-text {
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 18px;
     color: #60a5fa;
     user-select: text;
@@ -226,7 +226,7 @@
     border: none;
     background: transparent;
     color: #ffffff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
     text-align: left;
     transition: background 0.12s ease;

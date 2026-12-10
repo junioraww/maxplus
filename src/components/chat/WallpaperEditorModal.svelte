@@ -320,7 +320,7 @@
   }
 
   .wp-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
   }
 
@@ -331,7 +331,7 @@
     border: none;
     background: rgba(255, 255, 255, 0.16);
     color: #fff;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -353,7 +353,7 @@
     max-width: 80%;
     padding: 9px 14px;
     border-radius: 16px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     line-height: 1.35;
     display: inline-flex;
     flex-wrap: wrap;
@@ -377,7 +377,7 @@
   }
 
   .wp-time {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     opacity: 0.72;
     margin-left: auto;
   }
@@ -388,7 +388,7 @@
     border-radius: 14px;
     background: rgba(0, 0, 0, 0.65);
     color: #fff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .wp-status-pill.error {
@@ -420,7 +420,7 @@
 
   .wp-label {
     width: 86px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: rgba(255, 255, 255, 0.85);
   }
 
@@ -433,7 +433,7 @@
   .wp-val {
     width: 44px;
     text-align: right;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: rgba(255, 255, 255, 0.7);
   }
 
@@ -449,7 +449,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: rgba(255, 255, 255, 0.9);
     cursor: pointer;
     user-select: none;
@@ -464,7 +464,7 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
     background: rgba(255, 255, 255, 0.08);
     color: #fff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
   }
@@ -475,7 +475,7 @@
   }
 
   .pill-state {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     opacity: 0.8;
   }
 
@@ -486,7 +486,7 @@
     border: none;
     background: var(--accent-primary, #248bfe);
     color: #fff;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
   }

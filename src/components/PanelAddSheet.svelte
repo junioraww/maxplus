@@ -131,7 +131,7 @@
   }
 
   .catalog-name {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     color: var(--text-primary);
   }
@@ -167,6 +167,6 @@
     padding: 24px;
     text-align: center;
     color: var(--text-muted);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 </style>

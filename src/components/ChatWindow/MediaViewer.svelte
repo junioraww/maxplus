@@ -1892,7 +1892,7 @@
     color: var(--viewer-text);
     padding: 4px 10px;
     border-radius: 999px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
@@ -1907,13 +1907,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--viewer-text);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     line-height: 1.25;
   }
 
   .media-date {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 1.25;
     color: var(--viewer-text-muted);
     white-space: nowrap;
@@ -1936,7 +1936,7 @@
   }
 
   .viewer-caption {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.35;
     color: var(--viewer-text);
     max-height: 96px;
@@ -1961,7 +1961,7 @@
   }
 
   .seek-time-text {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
     color: var(--viewer-text);
@@ -2384,7 +2384,7 @@
     fill: currentColor;
   }
   .skip-anim span {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
   }
 
@@ -2397,7 +2397,7 @@
     color: var(--viewer-text);
     padding: 4px 10px;
     border-radius: 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     z-index: var(--z-chat);
     pointer-events: none;
   }

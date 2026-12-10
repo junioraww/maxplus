@@ -17,14 +17,6 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-body.auth-light-body {
-  background-color: #ffffff !important;
-}
-
-body.auth-dark-body {
-  background-color: #121316 !important;
-}
-
 html,
 body {
   -webkit-text-size-adjust: 100%;
@@ -114,6 +106,24 @@ img {
   --line-height-subtitle: 16px;
   --font-size-caption: 11px;
   --line-height-caption: 14px;
+
+  /* Dynamic typography tokens (MAX-decompiled lw6/c4l default LARGE tier = 1) */
+  --msg-font-size: 17px;
+  --msg-line-height: 22px;
+  --msg-letter-spacing: 0.0088em;
+  --font-size-body-dynamic: 16px;
+  --line-height-body-dynamic: 20px;
+  --letter-spacing-body-dynamic: 0.0094em;
+  --font-size-compact-dynamic: 15px;
+  --line-height-compact-dynamic: 20px;
+  --letter-spacing-compact-dynamic: 0.01em;
+  --font-size-subtitle-dynamic: 13px;
+  --line-height-subtitle-dynamic: 16px;
+  --letter-spacing-subtitle-dynamic: 0.015em;
+  --font-size-caption-dynamic: 11px;
+  --line-height-caption-dynamic: 14px;
+  --font-size-meta-dynamic: 10px;
+  --line-height-meta-dynamic: 12px;
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -542,8 +552,7 @@ img {
   --settings-input-border: rgba(255, 255, 255, 0.09);
 }
 
-[data-theme="light"],
-body.light {
+[data-theme="light"] {
   --bg-app: #edeef2;
   --bg-chat: #f0f2f5;
   --bg-surface: #ffffff;
@@ -787,82 +796,82 @@ input[type="checkbox"]:disabled {
 
 .type-display, .oneme-title-1 {
   font-family: var(--font-family-base);
-  font-size: 28px;
-  line-height: 32px;
+  font-size: var(--font-size-display);
+  line-height: var(--line-height-display);
   font-weight: 700;
 }
 
 .type-title-1, .oneme-title-2 {
   font-family: var(--font-family-base);
-  font-size: 24px;
-  line-height: 28px;
+  font-size: var(--font-size-title-1);
+  line-height: var(--line-height-title-1);
   font-weight: 700;
 }
 
 .type-title-2, .oneme-title-3 {
   font-family: var(--font-family-base);
-  font-size: 20px;
-  line-height: 24px;
+  font-size: var(--font-size-title-2);
+  line-height: var(--line-height-title-2);
   font-weight: 600;
 }
 
 .type-toolbar-title, .oneme-toolbar-title {
   font-family: var(--font-family-base);
-  font-size: 17px;
-  line-height: 24px;
+  font-size: var(--font-size-toolbar);
+  line-height: var(--line-height-toolbar);
   font-weight: 600;
 }
 
 .type-headline, .oneme-headline {
   font-family: var(--font-family-base);
-  font-size: 17px;
-  line-height: 20px;
+  font-size: var(--font-size-headline);
+  line-height: var(--line-height-headline);
   font-weight: 500;
 }
 
 .type-body, .oneme-body {
   font-family: var(--font-family-base);
-  font-size: 16px;
-  line-height: 20px;
+  font-size: var(--font-size-body-dynamic, var(--font-size-body));
+  line-height: var(--line-height-body-dynamic, var(--line-height-body));
   font-weight: 400;
-  letter-spacing: 0.009em;
+  letter-spacing: var(--letter-spacing-body-dynamic, 0.009em);
 }
 
 .type-body-compact, .oneme-body-compact {
   font-family: var(--font-family-base);
-  font-size: 15px;
-  line-height: 20px;
+  font-size: var(--font-size-compact-dynamic, var(--font-size-body-compact));
+  line-height: var(--line-height-compact-dynamic, var(--line-height-body-compact));
   font-weight: 400;
-  letter-spacing: 0.01em;
+  letter-spacing: var(--letter-spacing-compact-dynamic, 0.01em);
 }
 
 .type-subtitle, .oneme-subtitle {
   font-family: var(--font-family-base);
-  font-size: 13px;
-  line-height: 16px;
+  font-size: var(--font-size-subtitle-dynamic, var(--font-size-subtitle));
+  line-height: var(--line-height-subtitle-dynamic, var(--line-height-subtitle));
   font-weight: 400;
-  letter-spacing: 0.015em;
+  letter-spacing: var(--letter-spacing-subtitle-dynamic, 0.015em);
 }
 
 .type-caption-date, .oneme-caption-date {
   font-family: var(--font-family-base);
-  font-size: 11px;
-  line-height: 14px;
+  font-size: var(--font-size-caption-dynamic, var(--font-size-caption));
+  line-height: var(--line-height-caption-dynamic, var(--line-height-caption));
   font-weight: 400;
   letter-spacing: 0.027em;
 }
 
 .type-button-m, .oneme-button-m {
   font-family: var(--font-family-base);
-  font-size: 15px;
+  font-size: var(--font-size-body-compact);
   line-height: 18px;
   font-weight: 500;
 }
 
 .type-button-s, .oneme-button-s {
   font-family: var(--font-family-base);
-  font-size: 13px;
-  line-height: 16px;
+  font-size: var(--font-size-subtitle);
+  line-height: var(--line-height-subtitle);
   font-weight: 500;
 }
 

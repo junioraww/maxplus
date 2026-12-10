@@ -318,7 +318,7 @@
   .review-trim-times {
     display: flex;
     justify-content: space-between;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: #94a3b8;
     font-variant-numeric: tabular-nums;
   }

@@ -1,5 +1,5 @@
 <script>
-  import { createEventDispatcher, onMount, onDestroy } from "svelte";
+  import { createEventDispatcher, onMount } from "svelte";
   import { fly, fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "svelte/store";
@@ -15,7 +15,6 @@
   import CircleCheckbox from "$components/common/CircleCheckbox.svelte";
   import Signature from "$components/main/Signature.svelte";
   import { showAlert } from "$lib/utils/alert";
-  import { registerBackHandler } from "$lib/utils/backButton";
 
   export let close = null;
   export let setBackHandler = null;
@@ -38,7 +37,6 @@
   let selectedContactIds = [];
   let createdChannel = null;
   let isSubmitting = false;
-  let unregisterBack = null;
 
   function handleClose() {
     dispatch("close");
@@ -66,36 +64,11 @@
         return false;
       }
       handleClose();
-      return true;
+      return false;
     });
   }
 
   onMount(async () => {
-    if (!setBackHandler) {
-      unregisterBack = registerBackHandler(() => {
-        if (isSearching) {
-          isSearching = false;
-          searchQuery = "";
-          return false;
-        }
-        if (view === "group_profile") {
-          view = "group_members";
-          return false;
-        }
-        if (view === "group_members" || view === "channel_profile") {
-          view = "main";
-          searchQuery = "";
-          return false;
-        }
-        if (view === "channel_subscribers") {
-          view = "channel_profile";
-          return false;
-        }
-        handleClose();
-        return true;
-      });
-    }
-
     await refreshContacts();
     canImportAddressBook = await isMobileAddressBookSupported();
   });
@@ -121,10 +94,6 @@
       await refreshContacts();
     }
   }
-
-  onDestroy(() => {
-    if (unregisterBack) unregisterBack();
-  });
 
   function getName(c) {
     if (!c) return "Без имени";
@@ -559,11 +528,11 @@
   .content-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 
   .toolbar { height: calc(56px + var(--safe-top, 0px)); display: flex; align-items: center; padding: var(--safe-top, 0px) 12px 0; gap: 12px; border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)); flex-shrink: 0; background: var(--bg-surface, #18191e); box-sizing: border-box; }
-  .toolbar-title { font-size: 18px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar-title { font-size: var(--font-size-toolbar, 18px); font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .toolbar-title-box { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-  .toolbar-sub { font-size: 13px; color: var(--text-muted, #8b929e); }
+  .toolbar-sub { font-size: var(--font-size-subtitle-dynamic, 13px); color: var(--text-muted, #8b929e); }
   .toolbar-search-input-wrap { flex: 1; }
-  .toolbar-search-input-wrap input { width: 100%; border: none; background: transparent; color: var(--text-primary, #fff); font-size: 16px; outline: none; }
+  .toolbar-search-input-wrap input { width: 100%; border: none; background: transparent; color: var(--text-primary, #fff); font-size: var(--font-size-body-dynamic, 16px); outline: none; }
 
   .icon-btn { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border: none; background: transparent; border-radius: 50%; cursor: pointer; color: inherit; transition: background 0.15s ease; }
   .icon-btn:hover { background: var(--border-subtle, rgba(255, 255, 255, 0.08)); }
@@ -573,7 +542,7 @@
   .action-item, .contact-row { display: flex; align-items: center; cursor: pointer; transition: background 0.15s ease; }
   .action-item { padding: 10px 16px; gap: 16px; }
   .action-item:hover, .contact-row:hover { background: var(--border-card, rgba(255, 255, 255, 0.04)); }
-  .action-text { font-size: 15px; font-weight: 500; }
+  .action-text { font-size: var(--font-size-compact-dynamic, 15px); font-weight: 500; }
   .action-icon { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .action-icon--blue { background: #3478f6; }
   .action-icon--orange { background: #e67e22; }
@@ -582,33 +551,33 @@
   .action-icon--teal { background: var(--accent-primary, #248bfe); }
 
   .contacts-container { padding-bottom: max(24px, calc(16px + var(--safe-bottom, 0px))); }
-  .section-letter { padding: 10px 16px 4px; font-size: 13px; font-weight: 600; color: var(--accent-primary, #3478f6); text-transform: uppercase; }
+  .section-letter { padding: 10px 16px 4px; font-size: var(--font-size-subtitle-dynamic, 13px); font-weight: 600; color: var(--accent-primary, #3478f6); text-transform: uppercase; }
   .contact-row { padding: 8px 16px; gap: 14px; }
   .contact-info { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-  .contact-name { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .contact-status { font-size: 13px; color: var(--text-muted, #8b929e); }
+  .contact-name { font-size: var(--font-size-body-dynamic, 15px); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .contact-status { font-size: var(--font-size-subtitle-dynamic, 13px); color: var(--text-muted, #8b929e); }
 
   .sub-search-wrap { padding: 10px 16px; background: var(--bg-surface, #18191e); }
   .sub-search-box { display: flex; align-items: center; background: var(--bg-input, rgba(255, 255, 255, 0.06)); border-radius: 10px; padding: 0 12px; height: 38px; gap: 8px; }
   .sub-search-icon { opacity: 0.6; filter: brightness(0) invert(var(--icon-invert, 1)); }
-  .sub-search-box input { flex: 1; background: transparent; border: none; outline: none; color: var(--text-primary, #fff); font-size: 14px; }
+  .sub-search-box input { flex: 1; background: transparent; border: none; outline: none; color: var(--text-primary, #fff); font-size: var(--font-size-subtitle-dynamic, 14px); }
 
   .chips-scroll { display: flex; gap: 8px; padding: 8px 16px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05)); }
-  .chip { display: flex; align-items: center; gap: 6px; background: var(--bg-surface-secondary, rgba(255, 255, 255, 0.08)); border-radius: 16px; padding: 4px 10px 4px 4px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .chip { display: flex; align-items: center; gap: 6px; background: var(--bg-surface-secondary, rgba(255, 255, 255, 0.08)); border-radius: 16px; padding: 4px 10px 4px 4px; font-size: var(--font-size-subtitle-dynamic, 13px); cursor: pointer; white-space: nowrap; }
   .chip-x { opacity: 0.7; margin-left: 2px; }
 
   .form-content { padding: 24px 16px; gap: 16px; }
-  .step-hint { font-size: 14px; color: var(--text-muted, #8b929e); text-align: center; padding: 0 16px; }
+  .step-hint { font-size: var(--font-size-subtitle-dynamic, 14px); color: var(--text-muted, #8b929e); text-align: center; padding: 0 16px; }
   .avatar-center-wrap { display: flex; justify-content: center; padding: 12px 0; }
   .avatar-picker-circle { width: 96px; height: 96px; border-radius: 50%; background: var(--bg-input, rgba(255, 255, 255, 0.08)); border: 2px dashed var(--border-subtle, rgba(255, 255, 255, 0.25)); display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; padding: 0; transition: border-color 0.15s ease, background 0.15s ease; }
   .avatar-picker-circle:hover { border-color: var(--accent-primary, #0077ff); background: var(--accent-subtle, rgba(0, 119, 255, 0.1)); }
   .avatar-preview-img { width: 100%; height: 100%; object-fit: cover; }
 
   .form-input-card { background: var(--bg-input, rgba(255, 255, 255, 0.06)); border-radius: 14px; padding: 4px 14px; border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)); }
-  .form-input-card input, .form-input-card textarea { width: 100%; background: transparent; border: none; outline: none; color: var(--text-primary, #fff); font-size: 15px; padding: 10px 0; resize: none; box-sizing: border-box; }
+  .form-input-card input, .form-input-card textarea { width: 100%; background: transparent; border: none; outline: none; color: var(--text-primary, #fff); font-size: var(--font-size-compact-dynamic, 15px); padding: 10px 0; resize: none; box-sizing: border-box; }
 
   .bottom-action-bar { padding: 16px 16px calc(16px + var(--safe-bottom, 0px)); background: var(--bg-surface, #18191e); border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)); flex-shrink: 0; box-sizing: border-box; }
-  .main-action-btn { width: 100%; border-radius: 14px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.15s ease, opacity 0.15s ease; height: 48px; border: none; background: var(--accent-primary, #0077ff); color: #fff; font-size: 15px; }
+  .main-action-btn { width: 100%; border-radius: 14px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.15s ease, opacity 0.15s ease; height: 48px; border: none; background: var(--accent-primary, #0077ff); color: var(--accent-contrast, #fff); font-size: var(--font-size-compact-dynamic, 15px); }
   .main-action-btn:hover:not(:disabled) { background: var(--accent-primary-hover, #0066dd); }
   .main-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>

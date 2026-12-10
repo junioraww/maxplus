@@ -741,7 +741,7 @@
     background: none;
     border: none;
     color: var(--text-muted);
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     cursor: pointer;
     padding: 8px 14px;
@@ -779,7 +779,7 @@
 
   .lock-header h1 {
     margin: 0;
-    font-size: 1.45rem;
+    font-size: var(--font-size-title-1, 24px);
     font-weight: 600;
     color: var(--text-primary);
   }
@@ -789,7 +789,7 @@
     align-items: center;
     gap: 8px;
     color: var(--text-muted);
-    font-size: 0.9rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
   }
 
@@ -857,7 +857,7 @@
 
   .text {
     height: 24px;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     color: var(--status-danger);
   }
 
@@ -898,7 +898,7 @@
   .migration-card h2,
   .hardware-card h2 {
     margin: 0;
-    font-size: 1.15rem;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--text-primary);
   }
@@ -907,7 +907,7 @@
   .hardware-subtitle {
     margin: 0;
     color: var(--text-secondary);
-    font-size: 0.92rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     line-height: 1.4;
   }
 
@@ -917,7 +917,7 @@
     color: var(--accent-contrast, #ffffff);
     padding: 10px 24px;
     border-radius: 10px;
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s;

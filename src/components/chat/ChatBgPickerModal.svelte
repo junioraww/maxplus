@@ -124,7 +124,7 @@
   }
 
   .cbg-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
   }
 
@@ -199,7 +199,7 @@
     border-radius: 50%;
     background: var(--accent-primary, #248bfe);
     color: #fff;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
     display: flex;
     align-items: center;
@@ -207,7 +207,7 @@
   }
 
   .cbg-name {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     text-align: center;
     line-height: 1.2;
   }
@@ -223,7 +223,7 @@
     height: 42px;
     border-radius: 12px;
     border: none;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
   }

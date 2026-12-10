@@ -91,14 +91,14 @@
 
   .sferum-title {
     margin: 0 0 8px;
-    font-size: 24px;
+    font-size: var(--font-size-title-1, 24px);
     font-weight: 700;
     color: var(--text-primary);
   }
 
   .sferum-subtitle {
     margin: 0 0 24px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-secondary);
     line-height: 1.45;
   }
@@ -110,7 +110,7 @@
     border: 1px solid var(--status-danger);
     border-radius: 10px;
     color: var(--status-danger);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     width: 100%;
     box-sizing: border-box;
   }
@@ -126,7 +126,7 @@
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);
     border: none;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s ease, transform 0.1s ease;

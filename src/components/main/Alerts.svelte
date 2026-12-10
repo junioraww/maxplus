@@ -94,7 +94,7 @@
   }
 
   .text {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     line-height: 1.3;
     word-break: break-word;
@@ -102,7 +102,7 @@
   }
 
   .description {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
     line-height: 1.4;
     word-break: break-word;
@@ -111,7 +111,7 @@
 
   .caller-info {
     display: flex;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--text-muted);
     font-family: var(--font-family-mono);
     line-height: 1.2;

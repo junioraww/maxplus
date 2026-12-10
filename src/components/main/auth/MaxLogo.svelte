@@ -80,15 +80,10 @@
   }
 
   .logo-text {
-    font-size: 26px;
+    font-size: var(--font-size-display, 26px);
     font-weight: 700;
     line-height: 1;
     letter-spacing: -0.4px;
-    color: var(--auth-text, #000000);
-  }
-
-  :global(.dark-theme) .logo-text,
-  :global([data-theme="dark"]) .logo-text {
-    color: #ffffff;
+    color: var(--text-primary);
   }
 </style>

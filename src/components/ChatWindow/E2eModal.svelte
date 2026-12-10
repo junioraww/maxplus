@@ -173,7 +173,7 @@
 
   .sheet-title {
     margin: 0;
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 700;
     color: var(--text-primary, #ffffff);
     text-align: center;
@@ -182,7 +182,7 @@
 
   .sheet-desc {
     margin: 8px 0 20px 0;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.45;
     color: var(--text-secondary, rgba(255, 255, 255, 0.65));
     text-align: center;
@@ -237,7 +237,7 @@
   }
 
   .info-label {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--text-primary, #ffffff);
   }
@@ -247,7 +247,7 @@
   }
 
   .info-sub {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 1.4;
     color: var(--text-secondary, rgba(255, 255, 255, 0.6));
   }
@@ -280,7 +280,7 @@
     flex: 1;
     height: 48px;
     border-radius: 14px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     border: none;
@@ -317,7 +317,7 @@
     background: transparent;
     border: none;
     color: var(--text-muted, rgba(255, 255, 255, 0.45));
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     padding: 8px 12px;
     border-radius: 8px;

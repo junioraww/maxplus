@@ -165,7 +165,7 @@
   }
 </script>
 
-<div class="auth-screen" class:dark-theme={$activeThemeId === "dark"}>
+<div class="auth-screen">
   <AuroraBackground />
 
   <header class="top-nav">
@@ -270,41 +270,19 @@
 
 <style>
   .auth-screen {
-    --auth-bg: #ffffff;
-    --auth-text: #000000;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: rgba(0, 0, 0, 0.05);
-    --auth-accent: #007aff;
-    --auth-btn-disabled-bg: rgba(0, 0, 0, 0.06);
-    --auth-btn-disabled-text: rgba(0, 0, 0, 0.28);
-    --auth-card-bg: #ffffff;
-    --auth-border: #e5e5ea;
-
     position: relative;
     display: flex;
     flex-direction: column;
     min-height: 100%;
     width: 100%;
     max-width: 100vw;
-    background-color: var(--auth-bg);
-    color: var(--auth-text);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     box-sizing: border-box;
     padding-top: var(--safe-top, 0px);
     padding-bottom: var(--safe-bottom, 0px);
     overflow-x: hidden;
     contain: paint;
-  }
-
-  .auth-screen.dark-theme {
-    --auth-bg: #17181c;
-    --auth-text: #ffffff;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: rgba(255, 255, 255, 0.09);
-    --auth-accent: #007aff;
-    --auth-btn-disabled-bg: rgba(255, 255, 255, 0.12);
-    --auth-btn-disabled-text: rgba(255, 255, 255, 0.28);
-    --auth-card-bg: #1c1d22;
-    --auth-border: rgba(255, 255, 255, 0.1);
   }
 
   .top-nav {
@@ -330,13 +308,13 @@
     background: transparent;
     border: none;
     border-radius: 50%;
-    color: var(--auth-text);
+    color: var(--text-primary);
     cursor: pointer;
     transition: background-color 0.15s ease;
   }
 
   .icon-button:active {
-    background-color: rgba(127, 127, 127, 0.12);
+    background-color: var(--bg-active);
   }
 
   .logo-center {
@@ -365,10 +343,10 @@
   .main-heading {
     margin: 0 auto;
     max-width: 280px;
-    font-size: 18px;
+    font-size: var(--font-size-headline, 18px);
     font-weight: 600;
     line-height: 1.25;
-    color: var(--auth-text);
+    color: var(--text-primary);
     letter-spacing: -0.2px;
   }
 
@@ -376,7 +354,7 @@
     display: flex;
     align-items: center;
     height: 52px;
-    background-color: var(--auth-input-bg);
+    background-color: var(--bg-input);
     border-radius: 16px;
     padding: 0 14px;
     gap: 10px;
@@ -396,26 +374,26 @@
     border: none;
     padding: 0;
     cursor: pointer;
-    color: var(--auth-text);
+    color: var(--text-primary);
     font-family: inherit;
-    font-size: 15.5px;
+    font-size: var(--font-size-body-compact);
     font-weight: 500;
     flex-shrink: 0;
   }
 
   .country-flag {
-    font-size: 19px;
+    font-size: var(--font-size-title-2);
     line-height: 1;
   }
 
   .country-code {
-    font-size: 15.5px;
+    font-size: var(--font-size-body-compact);
     font-weight: 500;
-    color: var(--auth-text);
+    color: var(--text-primary);
   }
 
   .chevron-icon {
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
     margin-left: -2px;
   }
 
@@ -427,9 +405,9 @@
     background: transparent;
     border: none;
     outline: none;
-    font-size: 15.5px;
+    font-size: var(--font-size-body-compact);
     font-family: inherit;
-    color: var(--auth-text);
+    color: var(--text-primary);
     font-weight: 400;
     letter-spacing: 0.3px;
     padding: 0;
@@ -438,25 +416,25 @@
   }
 
   .phone-field::placeholder {
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
     opacity: 0.85;
   }
 
   .field-hint {
     margin: 10px 4px 0 4px;
-    font-size: 12.5px;
+    font-size: var(--font-size-subtitle);
     line-height: 1.35;
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
     text-align: left;
   }
 
   .error-notice {
     margin-top: 14px;
     padding: 10px 14px;
-    background-color: rgba(239, 68, 68, 0.12);
-    color: #ef4444;
+    background-color: var(--status-danger-subtle);
+    color: var(--status-danger);
     border-radius: 10px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle);
     text-align: center;
   }
 
@@ -480,9 +458,9 @@
     height: 52px;
     border-radius: 16px;
     border: none;
-    background-color: var(--auth-btn-disabled-bg);
-    color: var(--auth-btn-disabled-text);
-    font-size: 15.5px;
+    background-color: var(--bg-hover);
+    color: var(--text-subtle);
+    font-size: var(--font-size-body-compact);
     font-weight: 600;
     font-family: inherit;
     cursor: default;
@@ -490,8 +468,8 @@
   }
 
   .submit-button.active {
-    background-color: var(--auth-accent);
-    color: #ffffff;
+    background-color: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
     cursor: pointer;
   }
 
@@ -501,15 +479,15 @@
 
   .disclaimer-text {
     margin: 14px 0 0 0;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption);
     line-height: 1.32;
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
     text-align: center;
     max-width: 320px;
   }
 
   .disclaimer-text .highlight {
-    color: var(--auth-text);
+    color: var(--text-primary);
     font-weight: 500;
   }
 </style>

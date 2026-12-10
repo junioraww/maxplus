@@ -191,7 +191,7 @@
   }
 
   .pinbar-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     line-height: 1.25;
     color: var(--accent-primary);
@@ -201,7 +201,7 @@
   }
 
   .pinbar-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.3;
     color: var(--text-primary);
     white-space: nowrap;

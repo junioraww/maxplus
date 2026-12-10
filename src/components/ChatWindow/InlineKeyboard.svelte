@@ -303,7 +303,7 @@
     border: none;
     border-radius: 8px;
     color: #ffffff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     display: flex;

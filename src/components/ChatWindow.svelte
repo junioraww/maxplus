@@ -13,7 +13,7 @@
   import { invoke } from "$lib/utils/invoke";
   import { parseApiError } from "$lib/utils/errors";
   import { openMiniApp } from "$lib/stores/webapp";
-  import RestrictedSendSheet from "./ChatWindow/RestrictedSendSheet.svelte";
+
   import { canPinInChat } from "$lib/utils/chatPermissions";
   import { consumeCallHandshake } from "$lib/crypto/transports";
   import { getChatDecodedStore } from "$lib/crypto/messageCache";
@@ -78,7 +78,6 @@
   import { scrollToBottom } from "$lib/utils/scroll";
   import { getChatScroll } from "$lib/stores/chatScroll";
   import { openSheet, openDialog, dismissLayer } from "$lib/services/layerManager";
-  import Settings from "$components/ChatWindow/Settings.svelte";
   import E2eModal from "$components/ChatWindow/E2eModal.svelte";
   import Dropout from "$components/ChatWindow/Dropout.svelte";
   import { openMediaViewer, closeMediaViewer } from "$lib/stores/session";
@@ -103,7 +102,7 @@
     clearSelection,
   } from "$lib/stores/messageSelection";
   import { setForwardDraft } from "$lib/stores/forwardDraft";
-  import ConfirmModal from "$components/main/ConfirmModal.svelte";
+  import DeleteMessagesModal from "$components/ChatWindow/DeleteMessagesModal.svelte";
   import ComplaintModal from "$components/ChatWindow/ComplaintModal.svelte";
   import { copyMessageText, forwardMessages } from "$components/ChatWindow/actions";
   import { hideMyDeletedMessages, saveOthersDeletedMessages } from "$lib/stores/clientSettings";
@@ -218,20 +217,12 @@
     });
   }
 
-  let settingsShown = false;
   let dropoutActiveAt;
   let attachesDropout = null;
   let activeStickerPack = null;
   let inputComponent;
   let showStickerPanel = false;
 
-  let deleteConfirmActive = false;
-  let deleteForEveryone = false;
-  let pendingDeleteIds = [];
-  $: canDeleteForEveryone = pendingDeleteIds.some((id) => {
-    const m = $messages?.find((x) => String(x.id) === String(id));
-    return m && Number(m.sender) === Number($currentUser);
-  }) || (chat?.owner && Number(chat.owner) === Number($currentUser));
   let isDragSelecting = false;
   let dragSelectStartY = null;
   let dragSelectStartX = null;
@@ -1721,19 +1712,21 @@
     handleCloseChat();
   }
 
-  function promptDelete(messageIds) {
+  async function promptDelete(messageIds) {
     if (!messageIds || !messageIds.length) return;
-    pendingDeleteIds = messageIds.map(String);
-    deleteForEveryone = false;
-    deleteConfirmActive = true;
-  }
+    const ids = messageIds.map(String);
+    const canForEveryone = ids.some((id) => {
+      const m = $messages?.find((x) => String(x.id) === id);
+      return m && Number(m.sender) === Number($currentUser);
+    }) || Boolean(chat?.owner && Number(chat.owner) === Number($currentUser));
 
-  async function handleConfirmDelete() {
-    deleteConfirmActive = false;
-    const ids = [...pendingDeleteIds];
-    const forMe = !deleteForEveryone;
-    pendingDeleteIds = [];
-    if (!ids.length) return;
+    const res = await openDialog(DeleteMessagesModal, {
+      count: ids.length,
+      canDeleteForEveryone: canForEveryone,
+    });
+    if (!res?.confirmed) return;
+
+    const forMe = !res.deleteForEveryone;
 
     try {
       if (ids.length === 1) {
@@ -2351,7 +2344,7 @@
   class:is-selecting={$isSelecting || isDragSelecting}
   style={`${swipeStyle || ""}${activeBgBubbleStyle}`}
   use:swipeToClose={{
-    canSwipe: () => !viewerOpen && !settingsShown && !dropoutActiveAt && !isClosingBySwipe,
+    canSwipe: () => !viewerOpen && !dropoutActiveAt && !isClosingBySwipe,
     onClose: handleCloseChat,
     onStateChange: (state) => {
       currentDragX = state.currentDragX;
@@ -2431,15 +2424,6 @@
 
   {#if $activeMedia}
     <MediaPlaybackHeader isChatHeader={true} />
-  {/if}
-
-  {#if $chatSettings}
-    <Settings
-      {chat}
-      {chatSettings}
-      {messages}
-      bind:shown={settingsShown}
-    />
   {/if}
 
   {#if showReportLeaveBanner}
@@ -2727,27 +2711,6 @@
     on:click={scrollController.jumpToBottom}
   />
 
-  {#if deleteConfirmActive}
-    <ConfirmModal
-      title="Удалить {pendingDeleteIds.length > 1 ? `${pendingDeleteIds.length} сообщений` : 'сообщение'}?"
-      message="Вы уверены?"
-      confirmText="Удалить"
-      isDangerous={true}
-      on:cancel={() => {
-        deleteConfirmActive = false;
-        pendingDeleteIds = [];
-      }}
-      on:confirm={handleConfirmDelete}
-    >
-      {#if canDeleteForEveryone}
-        <label class="delete-everyone-label">
-          <input type="checkbox" bind:checked={deleteForEveryone} />
-          <span>Удалить для всех</span>
-        </label>
-      {/if}
-    </ConfirmModal>
-  {/if}
-
   {#if showPinnedListModal}
     <BottomSheet
       title="Закреплённые сообщения ({pinnedMessagesList.length})"
@@ -2792,7 +2755,7 @@
   {/if}
 </div>
 
-<RestrictedSendSheet />
+
 
 <style>
   .chat-window {
@@ -2832,7 +2795,7 @@
     -webkit-backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.14);
     color: #fff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
   }
 
@@ -2841,7 +2804,7 @@
     border: none;
     color: #4da3ff;
     font-weight: 600;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
     padding: 0;
   }
@@ -2850,7 +2813,7 @@
     background: none;
     border: none;
     color: rgba(255, 255, 255, 0.6);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     cursor: pointer;
     padding: 0 2px;
   }
@@ -2964,7 +2927,7 @@
   .pinned-list-preview {
     flex: 1;
     min-width: 0;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-primary, #f4f4f6);
     white-space: nowrap;
     overflow: hidden;
@@ -3038,7 +3001,7 @@
   }
 
   .selection-count {
-    font-size: 17px;
+    font-size: var(--font-size-toolbar, 17px);
     font-weight: 600;
     color: #fff;
   }
@@ -3070,24 +3033,6 @@
     transform: scale(0.95);
   }
 
-  .delete-everyone-label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 12px;
-    font-size: 14px;
-    color: #e0e0e0;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  .delete-everyone-label input[type="checkbox"] {
-    accent-color: #8b5cf6;
-    width: 16px;
-    height: 16px;
-    cursor: pointer;
-  }
-
   .unread-separator {
     display: flex;
     align-items: center;
@@ -3104,7 +3049,7 @@
   }
 
   .unread-separator-text {
-    font-size: var(--msg-unread-font-size, 13px);
+    font-size: var(--msg-unread-font-size, var(--font-size-subtitle-dynamic, 13px));
     font-weight: 500;
     color: var(--msg-unread-bar-text, var(--accent-primary, #3b82f6));
     white-space: nowrap;
@@ -3129,7 +3074,7 @@
     max-width: 480px;
     height: 44px;
     border-radius: 12px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     display: flex;
@@ -3220,7 +3165,7 @@
     border: none;
     border-radius: 12px;
     color: #eb5757;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     padding: 8px 18px;
@@ -3287,7 +3232,7 @@
 
   .group-hero-title {
     color: #ffffff;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     line-height: 1.25;
     margin-bottom: 8px;
@@ -3296,7 +3241,7 @@
 
   .group-hero-subtitle {
     color: rgba(255, 255, 255, 0.65);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.35;
     font-weight: 400;
     max-width: 250px;
@@ -3312,7 +3257,7 @@
   }
 
   .failed-msg-error {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: rgba(255, 255, 255, 0.65);
     margin-bottom: 4px;
   }
@@ -3322,7 +3267,7 @@
     height: 44px;
     border: none;
     border-radius: 12px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
   }

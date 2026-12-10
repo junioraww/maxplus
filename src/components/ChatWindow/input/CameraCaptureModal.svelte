@@ -203,7 +203,7 @@
   }
 
   .cam-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: var(--text-primary);
   }
@@ -253,7 +253,7 @@
     border-radius: 999px;
     background: var(--accent-primary);
     color: var(--accent-contrast);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
   }

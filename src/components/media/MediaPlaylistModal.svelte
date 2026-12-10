@@ -1,17 +1,26 @@
 <script>
   import {
     mediaPlaylist,
-    showPlaylistModal,
     playPlaylistItem,
     activeMedia,
   } from '$lib/stores/mediaPlayback';
+
+  export let close = () => {};
+  export let setBackHandler = null;
+
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      close();
+      return false;
+    });
+  }
 
   $: items = $mediaPlaylist?.items || [];
   $: currentIndex = $mediaPlaylist?.currentIndex ?? -1;
   $: isPlaying = $activeMedia?.isPlaying ?? false;
 
   function closeModal() {
-    showPlaylistModal.set(false);
+    close();
   }
 
   function handleSelectTrack(index) {
@@ -27,10 +36,8 @@
   }
 </script>
 
-{#if $showPlaylistModal}
-  <div class="modal-backdrop" on:click|self={closeModal}>
-    <div class="modal-dialog">
-      <div class="modal-header">
+<div class="modal-dialog" on:click|stopPropagation role="dialog">
+  <div class="modal-header">
         <div class="modal-title-wrap">
           <span class="modal-title">Очередь воспроизведения</span>
           <span class="modal-count">{items.length} медиа</span>
@@ -81,30 +88,18 @@
               </div>
             {/each}
           </div>
-        {/if}
-      </div>
+      {/if}
     </div>
   </div>
-{/if}
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.75);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--z-modal, 7);
-    padding: 16px;
-  }
   .modal-dialog {
     width: 100%;
     max-width: 420px;
     max-height: 80vh;
-    background: #1e2024;
+    background: var(--bg-sheet);
     border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -122,18 +117,18 @@
     gap: 8px;
   }
   .modal-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
-    color: #ffffff;
+    color: var(--text-primary);
   }
   .modal-count {
-    font-size: 12px;
-    color: #8e9aa8;
+    font-size: var(--font-size-caption-dynamic, 12px);
+    color: var(--text-muted);
   }
   .modal-close-btn {
     background: transparent;
     border: none;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     color: #8e9aa8;
     cursor: pointer;
     border-radius: 50%;
@@ -158,7 +153,7 @@
     padding: 32px 16px;
     text-align: center;
     color: #8e9aa8;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
   .playlist-items-list {
     display: flex;
@@ -206,7 +201,7 @@
     min-width: 0;
   }
   .track-sender {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     color: #ffffff;
     white-space: nowrap;
@@ -214,7 +209,7 @@
     text-overflow: ellipsis;
   }
   .track-type {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: #8e9aa8;
   }
   .row-right {
@@ -222,7 +217,7 @@
     flex-shrink: 0;
   }
   .track-dur {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: #8e9aa8;
   }
   .sound-wave-anim {

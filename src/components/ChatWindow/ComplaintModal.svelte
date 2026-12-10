@@ -162,21 +162,21 @@
 
   .sheet-title {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
-    color: #ffffff;
+    color: var(--text-primary);
   }
 
   .sheet-subtitle {
     margin: 2px 0 0 0;
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.5);
+    font-size: var(--font-size-caption-dynamic, 12px);
+    color: var(--text-muted);
   }
 
   .btn-close {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-hover);
     border: none;
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--text-secondary);
     width: 28px;
     height: 28px;
     border-radius: 50%;
@@ -184,12 +184,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .btn-close:hover {
-    background: rgba(255, 255, 255, 0.16);
-    color: #ffffff;
+    background: var(--bg-active);
+    color: var(--text-primary);
   }
 
   .reasons-list {
@@ -209,8 +209,8 @@
     background: transparent;
     border: none;
     border-radius: 10px;
-    color: #ffffff;
-    font-size: 14px;
+    color: var(--text-primary);
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
     transition: background 0.15s ease;
     text-align: left;

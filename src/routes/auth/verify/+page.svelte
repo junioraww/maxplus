@@ -8,7 +8,6 @@
   import { registerBackHandler } from "$lib/utils/backButton";
   import API from "$lib/stores/api";
   import { parseApiError, isNo2FaError } from "$lib/api/MobileApi";
-  import { activeThemeId } from "$lib/stores/theme";
   import OtpCodeInput from "$components/main/auth/OtpCodeInput.svelte";
 
   let error = "";
@@ -166,7 +165,7 @@
   }
 </script>
 
-<div class="auth-screen" class:dark-theme={$activeThemeId === "dark"}>
+<div class="auth-screen">
   <header class="top-nav">
     <button
       type="button"
@@ -226,31 +225,17 @@
 
 <style>
   .auth-screen {
-    --auth-bg: #ffffff;
-    --auth-text: #000000;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: #eff0f4;
-    --auth-accent: #007aff;
-
     position: relative;
     display: flex;
     flex-direction: column;
     min-height: 100%;
     width: 100%;
-    background-color: var(--auth-bg);
-    color: var(--auth-text);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     box-sizing: border-box;
     padding-top: var(--safe-top, 0px);
     padding-bottom: var(--safe-bottom, 0px);
     overflow-x: hidden;
-  }
-
-  .auth-screen.dark-theme {
-    --auth-bg: #121316;
-    --auth-text: #ffffff;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: #212228;
-    --auth-accent: #007aff;
   }
 
   .top-nav {
@@ -273,12 +258,12 @@
     background: transparent;
     border: none;
     border-radius: 50%;
-    color: var(--auth-text);
+    color: var(--text-primary);
     cursor: pointer;
   }
 
   .back-button:active {
-    background-color: rgba(127, 127, 127, 0.12);
+    background-color: var(--bg-active);
   }
 
   .content-container {
@@ -296,28 +281,28 @@
 
   .main-heading {
     margin: 0 0 8px 0;
-    font-size: 20px;
+    font-size: var(--font-size-title-2);
     font-weight: 700;
     line-height: 1.25;
-    color: var(--auth-text);
+    color: var(--text-primary);
     letter-spacing: -0.2px;
   }
 
   .sub-heading {
     margin: 0 0 24px 0;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle);
     line-height: 1.35;
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
     max-width: 320px;
   }
 
   .error-notice {
     margin-top: 10px;
     padding: 10px 14px;
-    background-color: rgba(239, 68, 68, 0.12);
-    color: #ef4444;
+    background-color: var(--status-danger-subtle);
+    color: var(--status-danger);
     border-radius: 10px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle);
   }
 
   .bottom-section {
@@ -333,16 +318,16 @@
   }
 
   .timer-text {
-    font-size: 14px;
-    color: #8e8e93;
+    font-size: var(--font-size-subtitle);
+    color: var(--text-muted);
     text-align: center;
   }
 
   .resend-btn {
     background: transparent;
     border: none;
-    color: #007aff;
-    font-size: 15px;
+    color: var(--accent-primary);
+    font-size: var(--font-size-body-compact);
     font-weight: 500;
     font-family: inherit;
     cursor: pointer;

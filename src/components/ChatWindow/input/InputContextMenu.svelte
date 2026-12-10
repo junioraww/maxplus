@@ -763,7 +763,7 @@
   }
 
   .header-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: #fff;
   }
@@ -779,7 +779,7 @@
     border: none;
     background: transparent;
     color: #ffffff;
-    font-size: 13.5px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
     text-align: left;
     transition: background 0.12s ease;
@@ -847,11 +847,11 @@
 
   .code-label {
     font-family: ui-monospace, SFMono-Regular, monospace;
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
   }
 
   .action-shortcut {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: rgba(255, 255, 255, 0.4);
     margin-left: auto;
     flex-shrink: 0;
@@ -893,7 +893,7 @@
   }
 
   .link-modal-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: #ffffff;
   }
@@ -903,7 +903,7 @@
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 8px;
     color: #ffffff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     padding: 7px 10px;
     outline: none;
     width: 100%;
@@ -924,7 +924,7 @@
     border: none;
     border-radius: 6px;
     padding: 6px 12px;
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     cursor: pointer;
     transition: background 0.12s;
   }

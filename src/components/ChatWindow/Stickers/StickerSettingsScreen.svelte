@@ -295,7 +295,7 @@
   .header-title {
     flex: 1;
     margin: 0;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -307,7 +307,7 @@
     border: none;
     background: transparent;
     color: var(--accent-primary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     padding: 6px 10px;
     border-radius: 8px;
@@ -372,7 +372,7 @@
   }
 
   .row-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--text-primary);
     white-space: nowrap;
@@ -381,7 +381,7 @@
   }
 
   .row-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
   }
 
@@ -398,7 +398,7 @@
   }
 
   .section-title {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     letter-spacing: 0.04em;
     color: var(--text-muted);
@@ -408,7 +408,7 @@
   .empty-packs-label {
     padding: 20px 14px;
     text-align: center;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-muted);
   }
 
@@ -430,7 +430,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     flex-shrink: 0;
   }
@@ -498,12 +498,12 @@
   }
 
   .empty-subview-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
   }
 
   .empty-subview-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: rgba(255, 255, 255, 0.5);
   }
 

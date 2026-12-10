@@ -403,7 +403,7 @@
 
   .topbar-title {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
@@ -412,7 +412,7 @@
   }
 
   .topbar-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary, #8e8e93);
     margin-top: 2px;
     white-space: nowrap;
@@ -447,7 +447,7 @@
 
   /* Indented blue caption strictly aligned directly above row text (to the right of icon) */
   .advanced-card-caption {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--accent-primary);
     text-transform: uppercase;
@@ -492,13 +492,13 @@
   }
 
   .advanced-item-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--text-primary);
   }
 
   .advanced-item-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
   }
 
@@ -506,7 +506,7 @@
     display: inline-block;
     padding: 2px 8px;
     border-radius: 6px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
   }
 
@@ -531,7 +531,7 @@
     border: none;
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     transition: opacity 0.15s;
@@ -546,7 +546,7 @@
   }
 
   .fingerprint-emojis {
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     letter-spacing: 2px;
     margin-top: 3px;
     word-break: break-all;
@@ -585,7 +585,7 @@
     border-radius: 8px;
     padding: 8px 12px;
     color: var(--text-primary, #ffffff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     outline: none;
     transition: border-color 0.15s;
   }
@@ -612,7 +612,7 @@
     border: 1px solid var(--border-light, rgba(255, 255, 255, 0.1));
     background: transparent;
     color: var(--text-secondary, #8e8e93);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     transition: all 0.15s;
@@ -634,7 +634,7 @@
     color: #ffffff;
     padding: 10px 20px;
     border-radius: 20px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     z-index: var(--z-toast, 120);
     animation: toastIn 0.2s cubic-bezier(0.1, 0.9, 0.2, 1);

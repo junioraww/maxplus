@@ -333,7 +333,7 @@
 
   .header-title {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     color: var(--text-primary);
     text-align: center;
@@ -375,7 +375,7 @@
     border: none;
     outline: none;
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-family: inherit;
     caret-color: var(--accent-primary);
   }
@@ -385,7 +385,7 @@
   }
 
   .counter-badge {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-muted);
     flex-shrink: 0;
   }
@@ -396,7 +396,7 @@
   }
 
   .section-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--text-muted);
     text-transform: uppercase;
@@ -405,7 +405,7 @@
   }
 
   .section-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-muted);
     padding: 8px 20px 0 20px;
   }
@@ -443,7 +443,7 @@
     border: none;
     outline: none;
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-family: inherit;
     caret-color: var(--accent-primary);
     box-sizing: border-box;
@@ -490,7 +490,7 @@
     background: transparent;
     border: none;
     color: var(--accent-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     cursor: pointer;
     text-align: left;
@@ -520,7 +520,7 @@
     background: transparent;
     border: none;
     color: var(--accent-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     cursor: pointer;
     padding: 0;
@@ -557,7 +557,7 @@
     color: #ffffff;
     border: none;
     border-radius: 50%;
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -566,7 +566,7 @@
   }
 
   .cover-name-label {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -583,7 +583,7 @@
     border: none;
     outline: none;
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-family: inherit;
     box-sizing: border-box;
     caret-color: var(--accent-primary);
@@ -608,7 +608,7 @@
   }
 
   .setting-label {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     color: var(--text-primary);
   }
 
@@ -624,7 +624,7 @@
     color: var(--accent-contrast, #ffffff);
     border: none;
     border-radius: 20px;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.15s ease, opacity 0.15s ease, transform 0.1s ease;

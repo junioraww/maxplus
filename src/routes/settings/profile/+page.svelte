@@ -412,7 +412,7 @@
     border: none;
     background: transparent;
     color: var(--dropout-text, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     text-align: left;
     padding: 11px 12px;
     border-radius: 10px;
@@ -484,7 +484,7 @@
     padding: 16px;
     box-sizing: border-box;
     font-family: var(--settings-font-body, var(--font-family-base));
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     outline: none;
   }
 
@@ -521,12 +521,12 @@
   }
 
   .ttl-label {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-muted, rgba(255, 255, 255, 0.52));
   }
 
   .ttl-value {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     color: var(--settings-text-primary, #ffffff);
   }
@@ -545,7 +545,7 @@
     background: var(--settings-card-bg, #25262d);
     color: var(--settings-text-primary, #ffffff);
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     cursor: pointer;
     transition: background-color 0.14s, transform 0.1s;
@@ -564,7 +564,7 @@
     background: var(--settings-card-elevated, #2e3038);
     border: 1px solid var(--settings-separator);
     color: var(--settings-text-primary);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     padding: 8px 16px;
     border-radius: 999px;
   }
@@ -583,7 +583,7 @@
     border: none;
     border-radius: 14px;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     background: var(--settings-accent, #007aff);

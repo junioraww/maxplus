@@ -143,14 +143,14 @@
   }
 
   .speed-title {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     line-height: 1.3;
     color: var(--text-primary);
   }
 
   .speed-value {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
@@ -217,7 +217,7 @@
     border: none;
     background: rgba(255, 255, 255, 0.1);
     color: var(--text-primary, #fff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     display: flex;
@@ -250,7 +250,7 @@
   }
 
   .remember-label {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     line-height: 1.35;
     color: var(--text-primary);
   }
