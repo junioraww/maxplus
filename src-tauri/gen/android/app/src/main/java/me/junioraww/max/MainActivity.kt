@@ -768,29 +768,30 @@ class MainActivity : TauriActivity() {
     webView.settings.mediaPlaybackRequiresUserGesture = false
     webView.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
     webView.clearCache(true)
-    val defaultChromeClient = RustWebChromeClient(this)
+    val defaultChromeClient = webView.webChromeClient
     webView.webChromeClient = object : android.webkit.WebChromeClient() {
       override fun getDefaultVideoPoster(): android.graphics.Bitmap {
         return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
       }
 
       override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
-        defaultChromeClient.onPermissionRequest(request)
+        defaultChromeClient?.onPermissionRequest(request) ?: super.onPermissionRequest(request)
       }
 
       override fun onGeolocationPermissionsShowPrompt(
         origin: String,
         callback: GeolocationPermissions.Callback
       ) {
-        defaultChromeClient.onGeolocationPermissionsShowPrompt(origin, callback)
+        defaultChromeClient?.onGeolocationPermissionsShowPrompt(origin, callback)
+          ?: super.onGeolocationPermissionsShowPrompt(origin, callback)
       }
 
       override fun onShowFileChooser(
-        webView: android.webkit.WebView?,
-        filePathCallback: android.webkit.ValueCallback<Array<android.net.Uri>>?,
-        fileChooserParams: FileChooserParams?
+        webView: android.webkit.WebView,
+        filePathCallback: android.webkit.ValueCallback<Array<android.net.Uri?>?>,
+        fileChooserParams: FileChooserParams
       ): Boolean {
-        return defaultChromeClient.onShowFileChooser(webView, filePathCallback, fileChooserParams)
+        return defaultChromeClient?.onShowFileChooser(webView, filePathCallback, fileChooserParams) ?: false
       }
     }
   }
