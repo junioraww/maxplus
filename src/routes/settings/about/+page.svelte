@@ -124,6 +124,10 @@
     openUrl("https://github.com/junioraww/maxplus");
   }
 
+  function openLab() {
+    openUrl("https://gitlab.com/junioraww/maxplus");
+  }
+
   function openBerg() {
     openUrl("https://codeberg.org/meowkie/maxplus");
   }
@@ -191,6 +195,9 @@
     <SettingsSection title="Исходный код">
       <SettingsRow title="GitHub" on:click={openGit}>
         <img slot="icon" class="src-icon github-icon" src="/icons/web/github.svg" alt="GitHub" />
+      </SettingsRow>
+      <SettingsRow title="GitLab" on:click={openLab}>
+        <img slot="icon" class="src-icon" src="/icons/web/gitlab.svg" alt="GitLab" />
       </SettingsRow>
       <SettingsRow title="Codeberg" on:click={openBerg}>
         <img slot="icon" class="src-icon" src="/icons/web/codeberg.svg" alt="Codeberg" />
