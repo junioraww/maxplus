@@ -12,7 +12,7 @@ function getMediaPoolHost() {
       mediaPoolHost = document.createElement("div");
       mediaPoolHost.id = "maxplus-media-pool-host";
       mediaPoolHost.setAttribute("aria-hidden", "true");
-      mediaPoolHost.style.cssText = "position:fixed;bottom:0px;right:0px;width:128px;height:128px;opacity:1;pointer-events:none;z-index:-9999;overflow:hidden;";
+      mediaPoolHost.style.cssText = "position:fixed;bottom:0px;right:0px;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:1;overflow:hidden;";
       document.body.appendChild(mediaPoolHost);
     }
   }
@@ -301,7 +301,7 @@ class MediaPoolEngine {
     video.muted = true;
     video.defaultMuted = true;
     video.volume = 0;
-    video.loop = false;
+    video.loop = true;
     video.playsInline = true;
     video.autoplay = true;
     video.crossOrigin = "anonymous";

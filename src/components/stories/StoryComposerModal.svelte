@@ -185,6 +185,7 @@
   let resizeObserver = null;
 
   let audience = 1;
+  let showAudienceModal = false;
   let isPublishing = false;
   let statusMessage = "";
 
@@ -658,8 +659,8 @@
 
   let cameraSeq = 0;
 
-  async function startCamera() {
-    if (cameraStream && cameraStream.getVideoTracks().some((t) => t.readyState === "live")) {
+  async function startCamera(forceRestart = false) {
+    if (!forceRestart && cameraStream && cameraStream.getVideoTracks().some((t) => t.readyState === "live")) {
       if (videoPreviewEl && videoPreviewEl.srcObject !== cameraStream) {
         videoPreviewEl.srcObject = cameraStream;
         videoPreviewEl.play().catch(() => {});
@@ -667,35 +668,72 @@
       }
       return;
     }
+    const prevDeviceId = cameraStream?.getVideoTracks()?.[0]?.getSettings?.()?.deviceId || null;
+    const targetFacing = facingMode;
     stopCamera();
     const currentSeq = ++cameraSeq;
-    let stream = null;
+
+    let nextDev = null;
+    let videoConstraint = { facingMode: { exact: targetFacing } };
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        },
-        audio: true
-      });
-    } catch (err) {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          },
-          audio: false
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter((d) => d.kind === "videoinput");
+      if (videoInputs.length > 1) {
+        const wantFront = targetFacing === "user";
+        const byLabel = videoInputs.find((d) => {
+          const lbl = (d.label || "").toLowerCase();
+          return wantFront
+            ? lbl.includes("front") || lbl.includes("user") || lbl.includes("selfie") || lbl.includes("facing front")
+            : lbl.includes("back") || lbl.includes("rear") || lbl.includes("environment") || lbl.includes("facing back");
         });
-      } catch (_) {}
-    }
+        if (byLabel && byLabel.deviceId && byLabel.deviceId !== prevDeviceId) {
+          nextDev = byLabel;
+        } else if (prevDeviceId) {
+          const idx = videoInputs.findIndex((d) => d.deviceId === prevDeviceId);
+          if (idx !== -1) {
+            nextDev = videoInputs[(idx + 1) % videoInputs.length];
+          }
+        }
+        if (!nextDev) {
+          nextDev = videoInputs.find((d) => d.deviceId && d.deviceId !== prevDeviceId) || null;
+        }
+        if (nextDev?.deviceId) {
+          videoConstraint = { deviceId: { exact: nextDev.deviceId } };
+        }
+      }
+    } catch {}
+
+    const tryGetStream = async (video, audio) => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({ video, audio });
+      } catch {
+        return null;
+      }
+    };
+
+    let stream =
+      (await tryGetStream({ ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 } }, true)) ||
+      (await tryGetStream(videoConstraint, true)) ||
+      (await tryGetStream({ ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 } }, false)) ||
+      (await tryGetStream(videoConstraint, false)) ||
+      (await tryGetStream({ facingMode: { ideal: targetFacing }, width: { ideal: 1280 }, height: { ideal: 720 } }, true)) ||
+      (await tryGetStream({ facingMode: { ideal: targetFacing } }, false));
+
     if (currentSeq !== cameraSeq || !stream) {
       if (stream) stream.getTracks().forEach((track) => track.stop());
       return;
     }
+
+    const trackSettings = stream.getVideoTracks()?.[0]?.getSettings?.();
+    if (trackSettings?.facingMode === "user" || trackSettings?.facingMode === "environment") {
+      facingMode = trackSettings.facingMode;
+    } else if (nextDev?.label) {
+      if (/back|rear|environment/i.test(nextDev.label)) facingMode = "environment";
+      else if (/front|user|selfie/i.test(nextDev.label)) facingMode = "user";
+    }
+
     cameraStream = stream;
+    cameraFreezeSnapshotUrl = "";
     if (videoPreviewEl) {
       videoPreviewEl.srcObject = cameraStream;
       videoPreviewEl.play().catch(() => {});
@@ -734,6 +772,7 @@
   }
 
   function toggleCamera() {
+    if (isRecording) return;
     if (videoPreviewEl && videoPreviewEl.videoWidth > 0) {
       try {
         const freezeCanvas = document.createElement("canvas");
@@ -745,7 +784,7 @@
       } catch (_) {}
     }
     facingMode = facingMode === "user" ? "environment" : "user";
-    startCamera();
+    startCamera(true);
   }
 
   async function handleCapturePhoto() {
@@ -2686,29 +2725,53 @@
               </div>
             {/if}
 
-            <div class="sliding-switch-container">
-              <div
-                class="sliding-switch-pill"
-                style="transform: translateX({audience === 2 ? '100%' : '0%'});"
-              ></div>
-              <button
-                type="button"
-                class="switch-tab-btn"
-                class:active={audience === 1}
-                on:click={() => (audience = 1)}
-              >
-                Все
-              </button>
-              <button
-                type="button"
-                class="switch-tab-btn"
-                class:active={audience === 2}
-                on:click={() => (audience = 2)}
-              >
-                Контакты
-              </button>
-            </div>
+            <button
+              type="button"
+              class="audience-modal-btn"
+              on:click={() => (showAudienceModal = true)}
+              title="Кто может видеть историю"
+            >
+              <span>{audience === 2 ? "Контакты" : "Все"}</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
           </div>
+
+          {#if showAudienceModal}
+            <!-- svelte-ignore a11y-click-events-have-key-events -->
+            <!-- svelte-ignore a11y-no-static-element-interactions -->
+            <div class="sub-modal-backdrop" on:click|self={() => (showAudienceModal = false)}>
+              <div class="sub-modal-card">
+                <h3>Кто видит историю</h3>
+                <div class="audience-options">
+                  <button
+                    type="button"
+                    class="audience-option-btn"
+                    class:active={audience === 1}
+                    on:click={() => { audience = 1; showAudienceModal = false; }}
+                  >
+                    <span>Все</span>
+                    <span class="audience-opt-sub">Видна всем пользователям</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="audience-option-btn"
+                    class:active={audience === 2}
+                    on:click={() => { audience = 2; showAudienceModal = false; }}
+                  >
+                    <span>Контакты</span>
+                    <span class="audience-opt-sub">Только ваши контакты</span>
+                  </button>
+                </div>
+                <div class="sub-modal-buttons">
+                  <button type="button" class="sub-modal-cancel" on:click={() => (showAudienceModal = false)}>
+                    Закрыть
+                  </button>
+                </div>
+              </div>
+            </div>
+          {/if}
 
           <button
             type="button"
@@ -3143,9 +3206,9 @@
   }
 
   .video-trimmer-section {
-    background: rgba(13, 14, 18, 0.95);
+    background: var(--bg-surface);
     padding: 6px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    border-top: 1px solid var(--border-subtle);
     z-index: var(--z-header, 4);
   }
 
@@ -3155,12 +3218,12 @@
     align-items: center;
     gap: 8px;
     padding: 6px 14px;
-    background: rgba(28, 42, 56, 0.92);
-    color: #ffffff;
+    background: var(--bg-surface-elevated);
+    color: var(--text-primary);
     font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     border-radius: 20px;
-    border: 1px solid rgba(59, 130, 246, 0.4);
+    border: 1px solid var(--accent-primary);
     z-index: var(--z-floating, 5);
   }
   .audio-info {
@@ -3171,13 +3234,13 @@
   .audio-del-btn {
     background: transparent;
     border: none;
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--text-muted);
     cursor: pointer;
     font-size: var(--font-size-caption-dynamic, 12px);
     padding: 0 4px;
   }
   .audio-del-btn:hover {
-    color: #ef4444;
+    color: var(--status-danger);
   }
 
   .attachment-bottom-slot {
@@ -3304,56 +3367,52 @@
     min-width: 0;
   }
 
-  .sliding-switch-container {
-    position: relative;
-    display: flex;
-    background: rgba(255, 255, 255, 0.08);
-    border-radius: 16px;
-    padding: 2px;
-    flex: 1;
-    min-width: 90px;
-    max-width: 136px;
+  .audience-modal-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     height: 32px;
-    box-sizing: border-box;
-    user-select: none;
-    flex-shrink: 1;
-  }
-
-  .sliding-switch-pill {
-    position: absolute;
-    top: 2px;
-    bottom: 2px;
-    left: 2px;
-    width: calc(50% - 2px);
-    background: linear-gradient(135deg, #3b82f6, #2563eb);
-    border-radius: 14px;
-    transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
-    pointer-events: none;
-  }
-
-  .switch-tab-btn {
-    flex: 1;
-    position: relative;
-    z-index: var(--z-base, 1);
-    background: transparent;
-    border: none;
-    color: rgba(255, 255, 255, 0.65);
-    font-size: var(--font-size-caption-dynamic, 11px);
+    padding: 0 12px;
+    border-radius: 16px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     cursor: pointer;
-    border-radius: 14px;
-    transition: color 0.18s ease;
-    padding: 0 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
-  .switch-tab-btn.active {
-    color: #ffffff;
-    font-weight: 600;
+
+  .audience-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .audience-option-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-size-compact-dynamic, 15px);
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .audience-option-btn.active {
+    border-color: var(--accent-primary);
+    background: var(--accent-subtle);
+  }
+
+  .audience-opt-sub {
+    font-size: var(--font-size-caption-dynamic, 12px);
+    font-weight: 400;
+    color: var(--text-muted);
   }
 
   .composer-send-btn {
@@ -3362,8 +3421,8 @@
     gap: 5px;
     padding: 0 10px;
     height: 32px;
-    background: #2563eb;
-    color: #ffffff;
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
     border: none;
     border-radius: 16px;
     font-size: var(--font-size-caption-dynamic, 11px);
@@ -3374,7 +3433,7 @@
     white-space: nowrap;
   }
   .composer-send-btn:hover:not(:disabled) {
-    background: #2563eb;
+    background: var(--accent-primary-hover);
     transform: scale(1.03);
   }
   .composer-send-btn:disabled {
@@ -3385,8 +3444,8 @@
   .btn-spinner {
     width: 14px;
     height: 14px;
-    border: 2px solid rgba(255, 255, 255, 0.3);
-    border-top-color: #ffffff;
+    border: 2px solid var(--viewer-control-border);
+    border-top-color: var(--accent-contrast);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
@@ -3397,7 +3456,7 @@
   .sub-modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.72);
+    background: var(--bg-overlay);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -3407,7 +3466,7 @@
   }
 
   .sub-modal-card {
-    background: #1c1d22;
+    background: var(--bg-surface-elevated);
     border-radius: 20px;
     padding: 20px;
     width: 100%;
@@ -3415,28 +3474,28 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border-subtle);
   }
 
   .sub-modal-card h3 {
     margin: 0;
-    color: #ffffff;
+    color: var(--text-primary);
     font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
   }
 
   .modal-input {
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: var(--bg-surface-secondary);
+    border: 1px solid var(--border-subtle);
     border-radius: 12px;
     padding: 12px 14px;
-    color: #ffffff;
+    color: var(--text-primary);
     font-size: var(--font-size-compact-dynamic, 15px);
     outline: none;
     box-sizing: border-box;
   }
   .modal-input:focus {
-    border-color: #3b82f6;
+    border-color: var(--accent-primary);
   }
 
   .sub-modal-buttons {
@@ -3446,19 +3505,19 @@
   }
   .sub-modal-cancel {
     padding: 9px 16px;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--bg-hover);
     border: none;
     border-radius: 10px;
-    color: #ffffff;
+    color: var(--text-primary);
     font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
   }
   .sub-modal-confirm {
     padding: 9px 18px;
-    background: #3b82f6;
+    background: var(--accent-primary);
     border: none;
     border-radius: 10px;
-    color: #ffffff;
+    color: var(--accent-contrast);
     font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
@@ -3467,7 +3526,7 @@
   .color-picker-portal {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.65);
+    background: var(--bg-overlay);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -3475,9 +3534,9 @@
     padding: 16px;
   }
   .color-picker-card {
-    background: #1c1d22;
+    background: var(--bg-surface-elevated);
     border-radius: 18px;
     padding: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid var(--border-subtle);
   }
 </style>

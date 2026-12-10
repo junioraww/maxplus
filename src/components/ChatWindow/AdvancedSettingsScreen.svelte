@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import Switch from "$components/common/Switch.svelte";
   import { getChat, getChatSettings } from "$lib/stores/messages";
-  import { autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
   import API, { currentUser } from "$lib/stores/api";
   import { registerBackHandler } from "$lib/utils/backButton";
   import { switchEnc } from "$components/ChatWindow/e2e";
@@ -164,9 +163,6 @@
     $chatSettings.reader = !$chatSettings.reader;
   }
 
-  function swapAutoDownload() {
-    $autoDownloadEncryptedMedia = !$autoDownloadEncryptedMedia;
-  }
 </script>
 
 <div class="advanced-settings-screen">
@@ -175,7 +171,7 @@
       <span class="mask-icon" style="-webkit-mask-image: url('/icons/arrow-left.svg'); mask-image: url('/icons/arrow-left.svg'); width: 22px; height: 22px;"></span>
     </button>
     <div class="topbar-title-wrap">
-      <h1 class="topbar-title">Расширенные настройки</h1>
+      <h1 class="topbar-title">Настройки шифрования</h1>
       {#if chat?.title}
         <span class="topbar-subtitle">{chat.title}</span>
       {/if}
@@ -187,7 +183,7 @@
       <div class="advanced-card">
         <div class="advanced-card-caption">Шифрование</div>
 
-        {#if chat?.type !== "CHAT"}
+        {#if chat?.type === "DIALOG"}
           <div class="advanced-item-row">
             <div class="advanced-item-icon">
               <span class="mask-icon" style="-webkit-mask-image: url('/icons/shield.svg'); mask-image: url('/icons/shield.svg'); width: 22px; height: 22px;"></span>
@@ -286,7 +282,7 @@
         </div>
       </div>
 
-      {#if chat?.type !== "CHAT"}
+      {#if chat?.type === "DIALOG"}
         <div class="advanced-card">
           <div class="advanced-card-caption">Способ обмена ключами</div>
           <div class="advanced-segmented-row transport-grid">
@@ -328,17 +324,6 @@
             <div class="advanced-item-subtitle">Отправлять статус «прочитано» собеседнику</div>
           </div>
           <Switch checked={Boolean($chatSettings?.reader)} ariaLabel="Отчеты о прочтении" />
-        </div>
-
-        <div class="advanced-item-row clickable" on:click={swapAutoDownload}>
-          <div class="advanced-item-icon">
-            <span class="mask-icon" style="-webkit-mask-image: url('/icons/image-plus.svg'); mask-image: url('/icons/image-plus.svg'); width: 22px; height: 22px;"></span>
-          </div>
-          <div class="advanced-item-content">
-            <div class="advanced-item-title">Автозагрузка медиа</div>
-            <div class="advanced-item-subtitle">Автоматически скачивать зашифрованные медиа</div>
-          </div>
-          <Switch checked={$autoDownloadEncryptedMedia} ariaLabel="Автозагрузка медиа" />
         </div>
       </div>
     </div>

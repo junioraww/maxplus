@@ -1634,7 +1634,7 @@
 
             {#if effectiveVideoSrc}
 
-              <div class="tap-zones" style={heroPhase !== "idle" ? "display: none;" : `transform: ${transformStyle};`}>
+              <div class="tap-zones" style={heroPhase !== "idle" ? "display: none;" : ""}>
                 <div
                   class="tap-zone left"
                   on:click|stopPropagation={() => handleVideoTouch("left")}
@@ -2088,8 +2088,8 @@
     flex: 1;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 34px 0 64px;
+    justify-content: center;
+    padding: 16px 0;
     box-sizing: border-box;
     position: relative;
     touch-action: none;
@@ -2263,6 +2263,7 @@
 
   .play-overlay {
     position: absolute;
+    inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;

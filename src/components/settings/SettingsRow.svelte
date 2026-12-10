@@ -6,6 +6,7 @@
   export let subtitle = "";
   export let value = "";
   export let icon = "";
+  export let iconColor = "";
   export let noIconInvert = false;
   export let badge = "";
   export let isToggle = false;
@@ -51,13 +52,22 @@
       <slot name="icon" />
     </div>
   {:else if icon}
-    <div class="settings-row-icon">
-      <img
-        src={icon.startsWith("/") || icon.startsWith("icons/") ? icon : `/icons/${icon}`}
-        alt=""
-        class="settings-row-img"
-        class:no-invert={noIconInvert}
-      />
+    {@const resolvedIcon = icon.startsWith("/") ? icon : icon.startsWith("icons/") ? `/${icon}` : `/icons/${icon}`}
+    <div class="settings-row-icon" style={iconColor ? `color: ${iconColor};` : ""}>
+      {#if (iconColor || accent) && !noIconInvert && resolvedIcon.endsWith(".svg")}
+        <span
+          class="settings-row-mask-icon"
+          aria-hidden="true"
+          style="-webkit-mask-image: url('{resolvedIcon}'); mask-image: url('{resolvedIcon}');"
+        ></span>
+      {:else}
+        <img
+          src={resolvedIcon}
+          alt=""
+          class="settings-row-img"
+          class:no-invert={noIconInvert}
+        />
+      {/if}
     </div>
   {/if}
 
@@ -147,6 +157,19 @@
     color: var(--settings-icon-secondary);
   }
 
+  .settings-row-mask-icon {
+    width: 22px;
+    height: 22px;
+    display: block;
+    background-color: currentColor;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+  }
+
   .settings-row-img {
     width: 22px;
     height: 22px;
@@ -174,8 +197,8 @@
   }
 
   .settings-row-title {
-    font-size: var(--font-size-body-dynamic, var(--font-size-body, 16px));
-    font-weight: 400;
+    font-size: var(--font-size-compact-dynamic, var(--font-size-compact, 15px));
+    font-weight: 500;
     line-height: 1.3;
     color: var(--settings-text-primary);
     overflow: hidden;

@@ -89,6 +89,7 @@
       if (active.length > 0) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         handleBackPress();
       }
     }

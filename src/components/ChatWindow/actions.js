@@ -250,7 +250,7 @@ export async function sendMessage(
     };
 
     chatCache.receivedMessage.set(fullMsg);
-    chatCache.updateMessages([fullMsg]);
+    await chatCache.updateMessages([fullMsg]);
     if (plainEntry) {
       setDecodedMessage(chat.id, fullMsg, plainEntry);
     }

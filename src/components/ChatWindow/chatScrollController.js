@@ -367,16 +367,23 @@ export function createChatScrollController(options) {
       scrollResizeObserver.disconnect();
     }
 
+    let prevClientHeight = getScrollElement?.()?.clientHeight || 0;
     scrollResizeObserver = new ResizeObserver(() => {
       const el = getScrollElement?.();
       if (!el || isProgrammaticScroll) return;
       const { scrollTop, scrollHeight, clientHeight } = el;
       const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
+      const clientDelta = prevClientHeight > 0 ? prevClientHeight - clientHeight : 0;
+      prevClientHeight = clientHeight;
 
       if (!userHasScrolled && !hasSavedScroll && !hasTargetJump && initialUnreadCount === 0) {
         el.scrollTop = scrollHeight;
         setShowScrollDown(false);
         return;
+      }
+
+      if (clientDelta !== 0 && distanceFromBottom - Math.max(0, clientDelta) <= 36) {
+        el.scrollTop = Math.max(0, scrollTop + clientDelta);
       }
 
       if (distanceFromBottom <= 30 && unreadBadgeCount === 0) {
@@ -387,6 +394,7 @@ export function createChatScrollController(options) {
     if (innerList) {
       scrollResizeObserver.observe(innerList);
     }
+    scrollResizeObserver.observe(scrollEl);
   }
 
   async function scrollToBottomDirect() {

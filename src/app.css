@@ -332,6 +332,7 @@ img {
   --settings-accent: #007aff;
   --settings-accent-hover: #1a88ff;
   --settings-accent-subtle: rgba(0, 122, 255, 0.14);
+  --settings-invite-icon: #9d7bff;
   --settings-danger: #ce4257;
   --settings-danger-subtle: rgba(206, 66, 87, 0.12);
   --settings-icon-primary: #ffffff;
@@ -543,6 +544,7 @@ img {
   --settings-accent: #007aff;
   --settings-accent-hover: #1a88ff;
   --settings-accent-subtle: rgba(0, 122, 255, 0.14);
+  --settings-invite-icon: #9d7bff;
   --settings-danger: #ce4257;
   --settings-danger-subtle: rgba(206, 66, 87, 0.12);
   --settings-icon-primary: #ffffff;
@@ -704,6 +706,7 @@ img {
   --settings-accent: #007aff;
   --settings-accent-hover: #0066d6;
   --settings-accent-subtle: rgba(0, 122, 255, 0.1);
+  --settings-invite-icon: #7b4cd6;
   --settings-danger: #ff303c;
   --settings-danger-subtle: rgba(255, 48, 60, 0.1);
   --settings-icon-primary: rgba(6, 7, 8, 0.84);

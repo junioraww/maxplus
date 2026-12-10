@@ -199,7 +199,7 @@
         disabled={availableCatalogItems.length === 0}
         on:click|stopPropagation={openAddSheet}
       >
-        <span class="toolbar-plus-icon" aria-hidden="true" style="--icon-src: url('icons/plus.svg');"></span>
+        <span class="toolbar-plus-icon" aria-hidden="true" style="-webkit-mask-image: url('/icons/plus.svg'); mask-image: url('/icons/plus.svg');"></span>
         <span>Добавить</span>
       </button>
 
@@ -285,7 +285,7 @@
                 class="nav-icon"
                 role="img"
                 aria-label={page.name}
-                style="--icon-src: url('icons/{page.icon}.svg');"
+                style="-webkit-mask-image: url('/icons/{page.icon}.svg'); mask-image: url('/icons/{page.icon}.svg');"
               ></span>
             {/if}
             {#if page.id === "chats" && unreadChatsCount > 0}
@@ -373,8 +373,6 @@
     height: 16px;
     display: block;
     background-color: currentColor;
-    -webkit-mask-image: var(--icon-src);
-    mask-image: var(--icon-src);
     -webkit-mask-size: contain;
     mask-size: contain;
     -webkit-mask-repeat: no-repeat;
@@ -639,8 +637,6 @@
     height: 28px;
     display: block;
     background-color: currentColor;
-    -webkit-mask-image: var(--icon-src);
-    mask-image: var(--icon-src);
     -webkit-mask-size: contain;
     mask-size: contain;
     -webkit-mask-repeat: no-repeat;

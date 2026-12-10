@@ -20,7 +20,15 @@
   import Reply from "$components/ChatWindow/input/Reply.svelte";
   import ForwardPreview from "$components/ChatWindow/input/ForwardPreview.svelte";
   import { forwardDraft, clearForwardDraft } from "$lib/stores/forwardDraft";
-  import { getChatDraft, setChatDraft, clearChatDraft, chatDrafts } from "$lib/stores/drafts";
+  import {
+    getChatDraft,
+    setChatDraft,
+    clearChatDraft,
+    chatDrafts,
+    setChatPendingAttaches,
+    getChatPendingAttaches,
+    clearChatPendingAttaches,
+  } from "$lib/stores/drafts";
   import BotCommandsMenu from "$components/ChatWindow/BotCommandsMenu.svelte";
   import API, { currentUser } from "$lib/stores/api";
   import { getChat } from "$lib/stores/messages";
@@ -154,6 +162,7 @@
       } else {
         clearChatDraft(previousChatId);
       }
+      setChatPendingAttaches(previousChatId, attaches);
     }
     previousChatId = chat?.id;
     initialDraftLoadedChatId = chat?.id;
@@ -167,6 +176,7 @@
         newMessage = "";
         previousMessageText = "";
       }
+      attaches = getChatPendingAttaches(chat.id);
     }
   }
 
@@ -589,7 +599,7 @@
 
     if (
       attachesDropout &&
-      !e.target.closest(".attaches-bottom-sheet, .attaches-dropout, .attaches-sheet-backdrop, .portal-sheet-wrapper, .portal-layer-sheet-container") &&
+      !e.target.closest(".attaches-bottom-sheet, .attaches-dropout, .attaches-sheet-backdrop, .portal-sheet-wrapper, .portal-layer-sheet-container, .portal-root") &&
       !e.target.closest(".attach-toggle-btn")
     ) {
       attachesDropout = null;
@@ -905,6 +915,8 @@
     const _replyTo = replyTo;
     replyTo = null;
 
+    const targetChat = chat;
+    const targetMessages = (chat?.id != null ? getChat(chat.id)?.messages : null) || messages;
     let mediaDescriptor = null;
     for (const attach of attaches) {
       const aType = attach._type || attach.type;
@@ -961,7 +973,7 @@
           attach.uploading = false;
           attach.uploaded = false;
           attaches = attaches;
-          alert("Не удалось загрузить!\n" + JSON.stringify(attach));
+          showAlert("Не удалось загрузить вложение");
         }
       } catch (err) {
         clearInterval(progressTimer);
@@ -991,10 +1003,11 @@
       }
       if (textToSend || _attaches.length) {
         attaches = [];
+        clearChatPendingAttaches(targetChat?.id);
         await sendMessage(
-          chat,
+          targetChat,
           chatSettings,
-          messages,
+          targetMessages,
           textToSend,
           _replyTo,
           _attaches,
@@ -1020,12 +1033,13 @@
   }
 
   let unregisterStickerBack = null;
-  let unregisterAttachesBack = null;
+  let emojiBtnEl = null;
 
   $: if (showStickerPanel) {
     if (!unregisterStickerBack) {
       unregisterStickerBack = registerBackHandler(() => {
         showStickerPanel = false;
+        emojiBtnEl?.blur?.();
         return true;
       });
     }
@@ -1034,23 +1048,14 @@
       unregisterStickerBack();
       unregisterStickerBack = null;
     }
-  }
-
-  $: if (attachesDropout) {
-    if (!unregisterAttachesBack) {
-      unregisterAttachesBack = registerBackHandler(() => {
-        attachesDropout = null;
-        return true;
-      });
-    }
-  } else {
-    if (unregisterAttachesBack) {
-      unregisterAttachesBack();
-      unregisterAttachesBack = null;
-    }
+    emojiBtnEl?.blur?.();
   }
 
   onDestroy(() => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("e2e_safety_lockout", handleSafetyLockoutEvent);
+    }
+    session.cancel(videoPreviewEl);
     if (chat?.id != null && !editingMessage) {
       const trimmed = newMessage?.trim();
       if (trimmed) {
@@ -1058,14 +1063,11 @@
       } else {
         clearChatDraft(chat.id);
       }
+      setChatPendingAttaches(chat.id, attaches);
     }
     if (unregisterStickerBack) {
       unregisterStickerBack();
       unregisterStickerBack = null;
-    }
-    if (unregisterAttachesBack) {
-      unregisterAttachesBack();
-      unregisterAttachesBack = null;
     }
   });
 
@@ -1377,7 +1379,7 @@
           const target = msgs.find(m => m.id === tempId);
           if (target) {
             target.sending = false;
-            target.deleted = true;
+            target.failed = true;
             target.status = 'failed';
           }
           return [...msgs];
@@ -1388,7 +1390,7 @@
         const target = msgs.find(m => m.id === tempId);
         if (target) {
           target.sending = false;
-          target.deleted = true;
+          target.failed = true;
           target.status = 'failed';
         }
         return [...msgs];
@@ -1493,13 +1495,12 @@
   }
 
   async function selectFile(type) {
-    if (type === "POLL" || type === "LOCATION" || type === "CONTACT") {
-      attachesDropout = null;
-    }
-
     if (type === "POLL") {
       openScreen(PollCreateScreen, {
-        onCreate: (detail) => handleCreatePoll({ detail }),
+        onCreate: (detail) => {
+          closeAttachesSheet();
+          return handleCreatePoll({ detail });
+        },
       });
       return;
     }
@@ -1507,6 +1508,7 @@
     if (type === "LOCATION") {
       openScreen(LocationPickerScreen, {
         onSelect: (loc) => {
+          closeAttachesSheet();
           attaches = [
             ...attaches,
             {
@@ -1527,6 +1529,7 @@
     if (type === "CONTACT") {
       openScreen(ContactPickerScreen, {
         onSelect: (contact) => {
+          closeAttachesSheet();
           const vcf = `BEGIN:VCARD\nVERSION:3.0\nFN:${contact.name || "Контакт"}\nTEL;TYPE=CELL:${contact.phone || ""}\nEND:VCARD`;
           attaches = [
             ...attaches,
@@ -1767,7 +1770,7 @@
           const target = msgs.find(m => m.id === tempId);
           if (target) {
             target.sending = false;
-            target.deleted = true;
+            target.failed = true;
             target.status = "failed";
           }
           return [...msgs];
@@ -1778,7 +1781,7 @@
         const target = msgs.find(m => m.id === tempId);
         if (target) {
           target.sending = false;
-          target.deleted = true;
+          target.failed = true;
           target.status = "failed";
         }
         return [...msgs];
@@ -1903,7 +1906,7 @@
           const target = msgs.find(m => m.id === tempId2);
           if (target) {
             target.sending = false;
-            target.deleted = true;
+            target.failed = true;
             target.status = 'failed';
           }
           return [...msgs];
@@ -1914,7 +1917,7 @@
         const target = msgs.find(m => m.id === tempId2);
         if (target) {
           target.sending = false;
-          target.deleted = true;
+          target.failed = true;
           target.status = 'failed';
         }
         return [...msgs];
@@ -1997,7 +2000,7 @@
           const target = msgs.find(m => m.id === tempId);
           if (target) {
             target.sending = false;
-            target.deleted = true;
+            target.failed = true;
             target.status = 'failed';
           }
           return [...msgs];
@@ -2008,7 +2011,7 @@
         const target = msgs.find(m => m.id === tempId);
         if (target) {
           target.sending = false;
-          target.deleted = true;
+          target.failed = true;
           target.status = 'failed';
         }
         return [...msgs];
@@ -2103,13 +2106,6 @@
       stopAndSendRecording();
     }
   }
-
-  onDestroy(() => {
-    if (typeof window !== "undefined") {
-      window.removeEventListener("e2e_safety_lockout", handleSafetyLockoutEvent);
-    }
-    session.cancel(videoPreviewEl);
-  });
 </script>
 
 <svelte:window on:click={handleWindowClick} />
@@ -2192,6 +2188,7 @@
         />
       {:else}
         <button
+          bind:this={emojiBtnEl}
           class="button emoji-btn"
           class:active={showStickerPanel}
           type="button"
@@ -2307,7 +2304,9 @@
                   }
                   if (showStickerPanel) {
                     e.preventDefault();
+                    e.stopPropagation();
                     showStickerPanel = false;
+                    emojiBtnEl?.blur?.();
                     return;
                   }
                   if (isMenuVisible) {
@@ -2658,10 +2657,12 @@
     flex-shrink: 0;
   }
 
-  .emoji-btn:hover {
-    opacity: 1;
-    color: var(--text-primary, #ffffff);
-    background: rgba(255, 255, 255, 0.08);
+  @media (hover: hover) and (pointer: fine) {
+    .emoji-btn:hover {
+      opacity: 1;
+      color: var(--text-primary, #ffffff);
+      background: rgba(255, 255, 255, 0.08);
+    }
   }
 
   .emoji-btn.active {

@@ -36,7 +36,7 @@
               class="nav-icon catalog-nav-icon"
               role="img"
               aria-label={item.name}
-              style="--icon-src: url('icons/{item.icon}.svg');"
+              style="-webkit-mask-image: url('/icons/{item.icon}.svg'); mask-image: url('/icons/{item.icon}.svg');"
             ></span>
           {/if}
         </div>
@@ -44,7 +44,7 @@
           <span class="catalog-name">{item.name}</span>
         </div>
         <span class="add-action-btn" aria-hidden="true">
-          <span class="add-plus-icon" style="--icon-src: url('icons/plus.svg');"></span>
+          <span class="add-plus-icon" style="-webkit-mask-image: url('/icons/plus.svg'); mask-image: url('/icons/plus.svg');"></span>
         </span>
       </button>
     {/each}
@@ -153,8 +153,6 @@
     height: 18px;
     display: block;
     background-color: currentColor;
-    -webkit-mask-image: var(--icon-src);
-    mask-image: var(--icon-src);
     -webkit-mask-size: contain;
     mask-size: contain;
     -webkit-mask-repeat: no-repeat;

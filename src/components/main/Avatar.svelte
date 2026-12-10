@@ -210,7 +210,7 @@
         src={activeSrc}
         type="video"
         poster={activePoster}
-        alwaysVisible={false}
+        alwaysVisible={isMe || size >= 70}
         {size}
         targetEntityId={null}
         alt={effectiveTitle}

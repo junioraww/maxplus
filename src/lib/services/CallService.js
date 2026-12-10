@@ -3592,6 +3592,10 @@ export const CallService = {
       showAlert('Не удалось определить чат для звонка');
       return;
     }
+    const existingJoinLink = getChat(chatId)?.getInfo?.()?.videoConversation?.joinLink;
+    if (existingJoinLink) {
+      return this.joinConferenceByLink(existingJoinLink, isVideo, mode);
+    }
     _isStartingCall = true;
     try {
       await this._endActive();
@@ -3615,6 +3619,17 @@ export const CallService = {
         internalParams,
       });
       log('begin_group_call response:', resp);
+      if (resp?.error === 'already.exists') {
+        const refreshed = await get(API)?.getChat?.(chatId).catch(() => null);
+        const freshLink =
+          refreshed?.chats?.[0]?.videoConversation?.joinLink ||
+          refreshed?.videoConversation?.joinLink ||
+          getChat(chatId)?.getInfo?.()?.videoConversation?.joinLink;
+        if (freshLink) {
+          _isStartingCall = false;
+          return this.joinConferenceByLink(freshLink, isVideo, mode);
+        }
+      }
       const endpoint = this._extractEndpoint(resp);
       if (!endpoint) throw new Error('No ws2 endpoint in response');
       startOutgoingRingback();

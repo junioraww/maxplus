@@ -22,6 +22,7 @@ const inflightRetries = new Map();
 function notifyApiError(command, errObj) {
   if (isNo2FaError(errObj)) return;
   if (command === "get_video_by_id" && errObj?.error === "video.not.found") return;
+  if (command === "begin_group_call" && errObj?.error === "already.exists") return;
   if (errObj?.error === "error.user.restricted.send") return;
   const parsedMsg = parseApiError(errObj);
   const code = typeof errObj?.error === "string" ? errObj.error : "";

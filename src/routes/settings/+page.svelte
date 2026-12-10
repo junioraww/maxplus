@@ -241,7 +241,7 @@
       </SettingsSection>
 
       <SettingsSection>
-        <SettingsRow icon="link.svg" title="Пригласить друзей" accent={true} chevron={false} on:click={inviteFriends} />
+        <SettingsRow icon="link.svg" title="Пригласить друзей" accent={true} iconColor="var(--settings-invite-icon)" chevron={false} on:click={inviteFriends} />
       </SettingsSection>
 
       <SettingsSection>
@@ -324,21 +324,29 @@
   }
 
   .settings-main-topbar {
-    position: relative;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     height: calc(var(--settings-topbar-height, 56px) + var(--safe-top, 0px));
     padding: var(--safe-top, 0px) 12px 0;
-    background-color: var(--settings-topbar-bg, #0f0f12);
+    background-color: transparent;
     border-bottom: 1px solid transparent;
-    transition: border-color 0.2s ease;
-    flex-shrink: 0;
+    transition: background-color 0.18s ease, border-color 0.2s ease;
+    pointer-events: none;
     z-index: var(--z-header, 4);
   }
 
+  .settings-main-topbar > button {
+    pointer-events: auto;
+  }
+
   .settings-main-topbar.scrolled {
-    border-bottom-color: var(--settings-separator, rgba(255, 255, 255, 0.09));
+    background-color: var(--settings-topbar-bg);
+    border-bottom-color: var(--settings-separator);
   }
 
   .topbar-icon-btn {
@@ -392,7 +400,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 4px 20px 24px;
+    padding: calc(var(--safe-top, 0px) + 12px) 20px 20px;
     text-align: center;
   }
 

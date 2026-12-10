@@ -26,6 +26,7 @@
 
   import { escapeHtml } from "$lib/utils/text";
   import { debounce } from "$lib/utils/debounce";
+  import { registerBackHandler } from "$lib/utils/backButton";
   import Session, { openChat, openStartConversation, openContactsModal, openFolderEdit, openContactAdd, showConfirm } from "$lib/stores/session";
   import { openScreen } from "$lib/services/layerManager";
   import ChatsListSearchScreen from "$components/main/ChatsListSearchScreen.svelte";
@@ -544,9 +545,36 @@
     }
   }
 
+  let unregisterForwardOrSelectionBack = null;
+  $: hasForwardDraft = Boolean($forwardDraft && $forwardDraft.messages?.length > 0);
+  $: if (hasForwardDraft || isSelectionMode) {
+    if (!unregisterForwardOrSelectionBack) {
+      unregisterForwardOrSelectionBack = registerBackHandler(() => {
+        if ($forwardDraft && $forwardDraft.messages?.length > 0) {
+          clearForwardDraft();
+          clearSelection();
+          return true;
+        }
+        if (isSelectionMode) {
+          clearSelection();
+          return true;
+        }
+        return false;
+      });
+    }
+  } else if (unregisterForwardOrSelectionBack) {
+    unregisterForwardOrSelectionBack();
+    unregisterForwardOrSelectionBack = null;
+  }
+
   function handleKeyDown(e) {
-    if (e.key === "Escape" && isSelectionMode) {
-      clearSelection();
+    if (e.key === "Escape") {
+      if ($forwardDraft && $forwardDraft.messages?.length > 0) {
+        clearForwardDraft();
+      }
+      if (isSelectionMode) {
+        clearSelection();
+      }
     }
   }
 
@@ -562,7 +590,12 @@
     }
   }
 
-  onDestroy(() => {});
+  onDestroy(() => {
+    if (unregisterForwardOrSelectionBack) {
+      unregisterForwardOrSelectionBack();
+      unregisterForwardOrSelectionBack = null;
+    }
+  });
 </script>
 
 <svelte:window on:keydown={handleKeyDown} />

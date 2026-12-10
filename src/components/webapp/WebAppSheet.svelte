@@ -761,6 +761,7 @@
     bottom: 0;
     width: 100%;
     max-height: 100vh;
+    max-height: 100dvh;
     background: var(--bg-sheet);
     color: var(--text-primary);
     border-top-left-radius: 14px;
@@ -790,6 +791,12 @@
     border-bottom: 1px solid var(--border-subtle);
     touch-action: none;
     user-select: none;
+    transition: height 0.2s ease, padding-top 0.2s ease;
+  }
+
+  .sheet-container.expanded .sheet-header {
+    height: calc(48px + var(--safe-top, 0px));
+    padding-top: var(--safe-top, 0px);
   }
 
   .drag-pill {
@@ -802,6 +809,11 @@
     background: var(--text-subtle);
     border-radius: 2px;
     pointer-events: none;
+    transition: top 0.2s ease;
+  }
+
+  .sheet-container.expanded .drag-pill {
+    top: calc(6px + var(--safe-top, 0px));
   }
 
   .header-bar {
@@ -901,9 +913,9 @@
 
   .frame-container {
     flex: 1;
+    min-height: 0;
     position: relative;
     width: 100%;
-    height: calc(100% - 48px - var(--safe-top, 0px));
     padding-bottom: var(--safe-bottom, 0px);
     box-sizing: border-box;
     background: var(--bg-app);
