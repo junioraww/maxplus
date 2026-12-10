@@ -215,21 +215,27 @@
       return;
     }
     isLoadingGeo = true;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        latitude = Number(pos.coords.latitude.toFixed(6));
-        longitude = Number(pos.coords.longitude.toFixed(6));
-        zoom = 16;
-        isLoadingGeo = false;
-        scheduleReverseGeocode(latitude, longitude);
-      },
-      (err) => {
-        console.warn("Geolocation failed:", err);
-        isLoadingGeo = false;
-        showNotice("Не удалось определить координаты автоматически (укажите точку на карте)");
-      },
-      { timeout: 7000, enableHighAccuracy: true }
-    );
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          latitude = Number(pos.coords.latitude.toFixed(6));
+          longitude = Number(pos.coords.longitude.toFixed(6));
+          zoom = 16;
+          isLoadingGeo = false;
+          scheduleReverseGeocode(latitude, longitude);
+        },
+        (err) => {
+          console.warn("Geolocation failed:", err);
+          isLoadingGeo = false;
+          showNotice("Не удалось определить координаты автоматически (укажите точку на карте)");
+        },
+        { timeout: 7000, enableHighAccuracy: true }
+      );
+    } catch (err) {
+      console.warn("Geolocation threw:", err);
+      isLoadingGeo = false;
+      showNotice("Не удалось определить координаты автоматически (укажите точку на карте)");
+    }
   }
 
   onMount(() => {

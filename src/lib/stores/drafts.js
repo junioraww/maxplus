@@ -81,3 +81,26 @@ export function getChatDraft(chatId) {
 export function clearChatDraft(chatId) {
   setChatDraft(chatId, "");
 }
+
+const pendingAttachesMap = new Map();
+
+export function setChatPendingAttaches(chatId, list) {
+  if (chatId == null) return;
+  const key = String(chatId);
+  if (Array.isArray(list) && list.length > 0) {
+    pendingAttachesMap.set(key, [...list]);
+  } else {
+    pendingAttachesMap.delete(key);
+  }
+}
+
+export function getChatPendingAttaches(chatId) {
+  if (chatId == null) return [];
+  const saved = pendingAttachesMap.get(String(chatId));
+  return Array.isArray(saved) ? [...saved] : [];
+}
+
+export function clearChatPendingAttaches(chatId) {
+  if (chatId == null) return;
+  pendingAttachesMap.delete(String(chatId));
+}

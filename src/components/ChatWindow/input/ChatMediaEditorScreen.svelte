@@ -14,6 +14,7 @@
   import StoryCropOverlay from "$components/stories/StoryCropOverlay.svelte";
   import StoryDrawer from "$components/stories/StoryDrawer.svelte";
   import StoryStickerSheet from "$components/stories/StoryStickerSheet.svelte";
+  import StoryTrimmer from "$components/stories/StoryTrimmer.svelte";
   import ColorPicker from "$components/ChatWindow/input/ColorPicker.svelte";
 
   let isAndroid = false;
@@ -577,10 +578,22 @@
   let activeSwipePointerId = null;
   let swipeStartTime = 0;
   let hasSwipeCaptured = false;
+  let suppressSlideTransition = false;
+  let swipeCommitTimer = null;
+  let videoCurrentTime = 0;
+
+  $: prevSlideItem = currentIndex > 0 ? localItems[currentIndex - 1] : null;
+  $: nextSlideItem = currentIndex < localItems.length - 1 ? localItems[currentIndex + 1] : null;
+  $: currentVideoDuration = Number(
+    mediaDimMap[currentItem?.path]?.duration || currentItem?.editMeta?.videoDuration || currentItem?.duration || 0
+  );
 
   function onPagerPointerDown(e) {
-    if (activeDrawer !== "none" || e.target?.closest?.(".overlay-item-wrapper, .doodle-canvas, .crop-overlay-container, button, input, label")) return;
+    e.stopPropagation();
+    if (activeDrawer !== "none" || e.target?.closest?.(".overlay-item-wrapper, .doodle-canvas, .crop-overlay-root, button, input, label")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    clearTimeout(swipeCommitTimer);
+    suppressSlideTransition = false;
     activeSwipePointerId = e.pointerId;
     isSwiping = true;
     hasSwipeCaptured = false;
@@ -591,6 +604,7 @@
 
   function onPagerPointerMove(e) {
     if (!isSwiping || (activeSwipePointerId !== null && e.pointerId !== activeSwipePointerId)) return;
+    e.stopPropagation();
     const rawDx = e.clientX - dragStartX;
     if (!hasSwipeCaptured) {
       if (Math.abs(rawDx) <= 6) return;
@@ -608,6 +622,7 @@
   function onPagerPointerUp(e) {
     if (!isSwiping) return;
     if (activeSwipePointerId !== null && e?.pointerId !== undefined && e.pointerId !== activeSwipePointerId) return;
+    e?.stopPropagation?.();
     if (hasSwipeCaptured) {
       try {
         if (e?.currentTarget?.hasPointerCapture?.(e.pointerId)) {
@@ -621,18 +636,40 @@
     const dt = Math.max(1, Date.now() - swipeStartTime);
     const velocity = Math.abs(dragDeltaX) / dt;
     const shouldSwitch = Math.abs(dragDeltaX) > 40 || (velocity > 0.3 && Math.abs(dragDeltaX) > 16);
+    const stepW = Math.max(280, pagerStageW || 360);
     if (shouldSwitch && dragDeltaX < 0 && currentIndex < localItems.length - 1) {
-      resetActiveToolState();
-      currentIndex += 1;
+      dragDeltaX = -stepW;
+      clearTimeout(swipeCommitTimer);
+      swipeCommitTimer = setTimeout(() => {
+        suppressSlideTransition = true;
+        resetActiveToolState();
+        currentIndex += 1;
+        dragDeltaX = 0;
+        requestAnimationFrame(() => {
+          suppressSlideTransition = false;
+        });
+      }, 180);
     } else if (shouldSwitch && dragDeltaX > 0 && currentIndex > 0) {
-      resetActiveToolState();
-      currentIndex -= 1;
+      dragDeltaX = stepW;
+      clearTimeout(swipeCommitTimer);
+      swipeCommitTimer = setTimeout(() => {
+        suppressSlideTransition = true;
+        resetActiveToolState();
+        currentIndex -= 1;
+        dragDeltaX = 0;
+        requestAnimationFrame(() => {
+          suppressSlideTransition = false;
+        });
+      }, 180);
+    } else {
+      dragDeltaX = 0;
     }
-    dragDeltaX = 0;
   }
 
   function handleKeydown(e) {
     if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       if (isColorPickerOpen) {
         isColorPickerOpen = false;
         return;
@@ -652,7 +689,7 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
-<div class="media-edit-screen">
+<div class="media-edit-screen" data-no-drag="true">
   <!-- Top bar (matches MediaEditScreen.java OneMeToolbar) -->
   <div class="editor-topbar">
     <button
@@ -690,6 +727,7 @@
   <!-- Horizontal Swipeable Pager (matches r6m ViewPager2) -->
   <div
     class="editor-pager"
+    data-no-drag="true"
     on:pointerdown={onPagerPointerDown}
     on:pointermove={onPagerPointerMove}
     on:pointerup={onPagerPointerUp}
@@ -711,8 +749,28 @@
     <div
       class="pager-track"
       use:observePagerStage
-      style="transform: translate3d({dragDeltaX}px, 0, 0); transition: {isSwiping ? 'none' : 'transform 180ms ease-out'};"
+      style="transform: translate3d({dragDeltaX}px, 0, 0); transition: {isSwiping || suppressSlideTransition ? 'none' : 'transform 180ms ease-out'};"
     >
+      {#if prevSlideItem}
+        <div class="pager-ghost-slide prev" aria-hidden="true">
+          <img
+            src={prevSlideItem.is_video ? getStripThumbSrc(prevSlideItem) : getMediaUrl(prevSlideItem.originalPath || prevSlideItem.path)}
+            alt=""
+            class="pager-ghost-img"
+            draggable="false"
+          />
+        </div>
+      {/if}
+      {#if nextSlideItem}
+        <div class="pager-ghost-slide next" aria-hidden="true">
+          <img
+            src={nextSlideItem.is_video ? getStripThumbSrc(nextSlideItem) : getMediaUrl(nextSlideItem.originalPath || nextSlideItem.path)}
+            alt=""
+            class="pager-ghost-img"
+            draggable="false"
+          />
+        </div>
+      {/if}
       {#if currentItem}
         {#key currentItem.path}
           {@const frameStyle = pagerFrameSize ? `width: ${pagerFrameSize.w}px; height: ${pagerFrameSize.h}px;` : "width: 100%; height: 100%;"}
@@ -761,12 +819,16 @@
                   syncPagerAudioPlayback(false);
                 }}
                 on:timeupdate={(e) => {
+                  videoCurrentTime = e.currentTarget.currentTime || 0;
                   const trimS = currentItem.editMeta?.trimStart || 0;
                   const trimE = currentItem.editMeta?.trimEnd || 0;
                   if (trimE > trimS && e.currentTarget.currentTime >= trimE) {
                     e.currentTarget.currentTime = trimS;
                     if (pagerAudioEl && pagerAudioUrl) pagerAudioEl.currentTime = 0;
                   }
+                }}
+                on:canplay={(e) => {
+                  if (currentItem?.path) pagerVideoReadyPath = currentItem.path;
                 }}
                 on:loadeddata={(e) => {
                   const v = e.currentTarget;
@@ -781,7 +843,11 @@
                 }}
                 on:loadedmetadata={(e) => {
                   isVideoPlaying = false;
+                  videoCurrentTime = 0;
                   const v = e.currentTarget;
+                  if (currentItem?.path && v.videoWidth > 0) {
+                    pagerVideoReadyPath = currentItem.path;
+                  }
                   recordMediaDim(currentItem.path, v.videoWidth, v.videoHeight, v.duration);
                   const trimS = currentItem.editMeta?.trimStart || 0;
                   if (trimS > 0 && Number.isFinite(v.duration) && trimS < v.duration) {
@@ -867,11 +933,16 @@
             {/if}
 
             {#if currentItem.is_video && !isVideoPlaying && activeDrawer === "none"}
-              <div class="pager-play-badge">
+              <button
+                type="button"
+                class="pager-play-badge"
+                on:click|stopPropagation={toggleVideoPlayback}
+                aria-label="Воспроизвести видео"
+              >
                 <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" class="pager-play-svg">
                   <path d="M8 5v14l11-7z" />
                 </svg>
-              </div>
+              </button>
             {/if}
           </div>
         {/key}
@@ -892,11 +963,36 @@
     {/if}
   </div>
 
+  {#if currentItem?.is_video && currentVideoDuration > 0}
+    <div class="editor-trimmer-bar" data-no-drag="true">
+      <StoryTrimmer
+        videoDuration={currentVideoDuration}
+        currentTime={videoCurrentTime}
+        trimStart={currentItem.editMeta?.trimStart || 0}
+        trimEnd={currentItem.editMeta?.trimEnd || currentVideoDuration}
+        on:change={(e) => {
+          patchCurrentEditMeta({
+            trimStart: e.detail.trimStart,
+            trimEnd: e.detail.trimEnd,
+          });
+        }}
+        on:seek={(e) => {
+          if (pagerVideoEl) {
+            try {
+              pagerVideoEl.currentTime = e.detail.time;
+              videoCurrentTime = e.detail.time;
+            } catch {}
+          }
+        }}
+      />
+    </div>
+  {/if}
+
   {#if activeDrawer !== "none"}
     <div class="editor-drawer-dock">
       <StoryDrawer
         {activeDrawer}
-        hasTrimmer={false}
+        hasTrimmer={Boolean(currentItem?.is_video)}
         disableTransitions={true}
         filters={STORY_FILTERS}
         selectedFilter={currentItem?.editMeta?.filterId || "none"}
@@ -1287,8 +1383,8 @@
     height: 34px;
     padding: 0 12px;
     border-radius: 999px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
-    background: var(--bg-surface, rgba(255, 255, 255, 0.08));
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
     color: var(--text-secondary);
     font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
@@ -1300,9 +1396,9 @@
   }
 
   .bg-switch-pill.is-active {
-    background: rgba(36, 139, 254, 0.22);
-    border-color: var(--accent-primary, #248bfe);
-    color: #fff;
+    background: var(--accent-subtle);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
   }
 
   .bg-switch-dot {
@@ -1314,7 +1410,7 @@
   }
 
   .bg-switch-pill.is-active .bg-switch-dot {
-    background: #248bfe;
+    background: var(--accent-primary);
     opacity: 1;
   }
 
@@ -1405,7 +1501,7 @@
     position: fixed;
     inset: 0;
     z-index: var(--z-modal, 20);
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--bg-overlay);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1419,16 +1515,49 @@
 
   .pager-play-badge {
     position: absolute;
+    z-index: var(--z-floating, 5);
     box-sizing: border-box;
     width: 56px;
     height: 56px;
+    border: none;
     border-radius: 50%;
-    background: var(--bg-overlay, rgba(0, 0, 0, 0.55));
-    color: var(--accent-contrast, #ffffff);
+    background: var(--bg-overlay);
+    color: var(--accent-contrast);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .pager-ghost-slide {
+    position: absolute;
+    inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     pointer-events: none;
+  }
+
+  .pager-ghost-slide.prev {
+    transform: translate3d(-100%, 0, 0);
+  }
+
+  .pager-ghost-slide.next {
+    transform: translate3d(100%, 0, 0);
+  }
+
+  .pager-ghost-img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+
+  .editor-trimmer-bar {
+    padding: 6px 14px;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    flex-shrink: 0;
   }
 
   .pager-play-svg {
@@ -1510,6 +1639,11 @@
     transition: background 0.15s ease, transform 0.15s ease;
   }
 
+  .tool-circle-btn img {
+    filter: brightness(0) invert(var(--icon-invert, 1));
+    opacity: 0.9;
+  }
+
   .tool-circle-btn:hover {
     background: var(--bg-hover);
     transform: scale(1.05);
@@ -1517,6 +1651,12 @@
 
   .tool-circle-btn.is-active {
     background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .tool-circle-btn.is-active img {
+    filter: brightness(0) invert(1);
+    opacity: 1;
   }
 
   .numeric-check-btn {

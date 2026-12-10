@@ -121,8 +121,6 @@
     const el = e.currentTarget;
     if (!isExpanded && el.scrollTop > 16) {
       isExpanded = true;
-    } else if (isExpanded && el.scrollTop <= 0) {
-      isExpanded = false;
     }
     if (
       visibleCount < recentMedia.length &&
@@ -145,8 +143,9 @@
   function onGridTouchMove(e) {
     if (!gridPullingDown || !e.touches?.[0]) return;
     const dy = e.touches[0].clientY - gridTouchStartY;
-    if (dy > 10 && e.currentTarget.scrollTop <= 0) {
-      currentDy = Math.max(0, dy - 10);
+    if (dy > 14 && e.currentTarget.scrollTop <= 0) {
+      if (e.cancelable) e.preventDefault();
+      currentDy = Math.max(0, dy - 14);
       isDragging = true;
     }
   }

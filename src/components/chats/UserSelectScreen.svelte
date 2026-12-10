@@ -299,7 +299,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 16px;
+    padding: calc(12px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) 12px calc(16px + var(--safe-left, 0px));
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-topbar, var(--bg-surface));
     flex-shrink: 0;
@@ -576,7 +576,7 @@
   }
 
   .bottom-action-bar {
-    padding: 12px 16px;
+    padding: 12px calc(16px + var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px));
     border-top: 1px solid var(--border-subtle);
     background: var(--bg-surface);
     flex-shrink: 0;

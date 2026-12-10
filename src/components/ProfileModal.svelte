@@ -246,7 +246,7 @@
   let selectedMemberMenuId = null;
 
   let loadedGroupChatId = null;
-  $: if (chatId && (chat?.type === "CHAT" || isChannel) && loadedGroupChatId !== chatId) {
+  $: if (chatId && (chat?.type === "CHAT" || (isChannel && isChannelAdmin)) && loadedGroupChatId !== chatId) {
     loadedGroupChatId = chatId;
     loadInitialMembers();
   }
@@ -256,7 +256,7 @@
     if (!memberSearch.trim()) {
       memberSearchResults = [];
       isSearchingMembers = false;
-    } else if (chat?.type === "CHAT" || isChannel) {
+    } else if (chat?.type === "CHAT" || (isChannel && isChannelAdmin)) {
       isSearchingMembers = true;
       searchDebounceTimer = setTimeout(async () => {
         try {
@@ -294,10 +294,6 @@
   })();
 
   $: totalMemberCount = chat?.participantsCount || Object.keys(chat?.participants || {}).length || groupMembers.length;
-
-  let saveTimeout;
-  let showPassword = false;
-  let hasDictionary = (async() => !!(await dict.getDictionary()))();
 
   let toastMessage = "";
   let toastTimer;
@@ -512,65 +508,6 @@
     showToast(muted ? "Уведомления включены" : "Уведомления отключены");
   }
 
-  function toggleAutoDownload() {
-    autoDownloadEncryptedMedia.toggle();
-    showToast($autoDownloadEncryptedMedia ? "Автозагрузка включена" : "Автозагрузка отключена");
-  }
-
-  function swapReader() {
-    if (!$chatSettings) return;
-    $chatSettings.reader = !$chatSettings.reader;
-    showToast($chatSettings.reader ? "Отчеты о прочтении включены" : "Отчеты о прочтении выключены");
-  }
-
-  async function triggerSwitchEnc() {
-    if (!chat || !chatSettings) return;
-    const wasEnc = Boolean(
-      $chatSettings?.session?.shared_secret ||
-        $chatSettings?.session?.fingerprint ||
-        $chatSettings?.keys?.current
-    );
-    const ok = await switchEnc(chat, chatSettings, null);
-    if (ok) {
-      showToast(wasEnc ? "Шифрование отключено" : "Запрос на шифрование отправлен");
-    }
-  }
-
-  function copyFingerprint() {
-    if ($chatSettings?.session?.fingerprint) {
-      navigator.clipboard.writeText($chatSettings.session.fingerprint);
-      showToast("Ключ сессии скопирован");
-    }
-  }
-
-  function onPasswordInput(event) {
-    if (!$chatSettings) return;
-    const password = event.target.value;
-
-    if (password.length) {
-      if (!$chatSettings.obfuscation) setObfuscation("ru");
-    } else {
-      if ($chatSettings.obfuscation) setObfuscation(null);
-    }
-
-    clearTimeout(saveTimeout);
-
-    saveTimeout = setTimeout(() => {
-      $chatSettings.password = password;
-      showToast("Пароль сохранен");
-    }, 500);
-  }
-
-  async function setObfuscation(type) {
-    if (!$chatSettings) return;
-    if (type === "words") {
-      hasDictionary = !!(await dict.getDictionary());
-    }
-    $chatSettings.obfuscation = type;
-    $chatSettings.obfs = type;
-    showToast(type === "ru" ? "Маскировка: Русский" : type === "words" ? "Маскировка: Книжные слова" : "Маскировка отключена");
-  }
-
   function handleAction(action) {
     showMenu = false;
     if (action === "edit")     return handleEditClick();
@@ -649,7 +586,7 @@
   }
 
   async function loadInitialMembers() {
-    if (!chatId || (chat?.type !== "CHAT" && !isChannel)) return;
+    if (!chatId || (chat?.type !== "CHAT" && !(isChannel && isChannelAdmin))) return;
     groupMembersLoading = true;
     try {
       const res = await $API.fetchGroupMembers(chatId, null, 50);
@@ -1743,7 +1680,7 @@
               class="profile-action-tile"
               on:click={() => {
                 closeModal();
-                if (chat?.id) CallService.placeAudioCall(chat.id, chat.title, chat.baseUrl || chat.baseRawUrl);
+                if (chat?.id) CallService.placeGroupAudioCall(chat.id, chat.title, chat.baseUrl || chat.baseRawUrl);
               }}
             >
               <div class="profile-action-tile-icon">
@@ -2020,8 +1957,8 @@
           </div>
         {/if}
 
-        <!-- Members Section (for Groups & Channels - matching Screenshot 2) -->
-        {#if chat?.type === "CHAT" || isChannel}
+        <!-- Members Section (for Groups & Administered Channels) -->
+        {#if chat?.type === "CHAT" || (isChannel && isChannelAdmin)}
           <div class="profile-section-title-outside">
             {isChannel ? "ПОДПИСЧИКИ" : "УЧАСТНИКИ"}
           </div>
@@ -2108,33 +2045,35 @@
           </div>
         {/if}
 
-        <!-- MaxPlus Advanced Settings Entry Row (Opens as Screen) -->
-        <div class="profile-card">
-          <div class="profile-item-row clickable" on:click={openAdvancedSettings}>
-            <div class="profile-item-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-              </svg>
-            </div>
-            <div class="profile-item-content">
-              <div class="profile-item-title">Расширенные настройки</div>
-              <div class="profile-item-subtitle">
-                {#if $chatSettings?.session?.shared_secret || $chatSettings?.session?.fingerprint || $chatSettings?.keys?.current}
-                  <span class="profile-status-badge success">E2E активно</span>
-                {:else if $chatSettings?.pending}
-                  <span class="profile-status-badge warning">Запрос E2E</span>
-                {:else}
-                  Шифрование, E2E, приватность
-                {/if}
+        <!-- MaxPlus Chat Encryption Settings Entry Row (Dialogs & Groups only) -->
+        {#if chat && !isChannel && !isOwnProfile}
+          <div class="profile-card">
+            <div class="profile-item-row clickable" on:click={openAdvancedSettings}>
+              <div class="profile-item-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
               </div>
+              <div class="profile-item-content">
+                <div class="profile-item-title">Настройки шифрования</div>
+                <div class="profile-item-subtitle">
+                  {#if $chatSettings?.session?.shared_secret || $chatSettings?.session?.fingerprint || $chatSettings?.keys?.current}
+                    <span class="profile-status-badge success">E2E активно</span>
+                  {:else if $chatSettings?.pending}
+                    <span class="profile-status-badge warning">Запрос E2E</span>
+                  {:else}
+                    Шифрование, E2E, приватность
+                  {/if}
+                </div>
+              </div>
+              <span class="profile-item-chevron">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </span>
             </div>
-            <span class="profile-item-chevron">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="9 18 15 12 9 6"></polyline>
-              </svg>
-            </span>
           </div>
-        </div>
+        {/if}
 
         <!-- Danger Actions Card -->
         <div class="profile-card">

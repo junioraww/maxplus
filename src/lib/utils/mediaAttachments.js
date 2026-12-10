@@ -124,7 +124,7 @@ export function openMediaEditor({
       };
       onConfirm?.(payload);
     },
-  });
+  }, { canSwipe: false });
 }
 
 async function probeLocalImageDimensions(path) {
