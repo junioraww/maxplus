@@ -414,6 +414,22 @@ class MainActivity : TauriActivity() {
     pendingMediaPermLatch = null
   }
 
+  private var pendingGeoOrigin: String? = null
+  private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+
+  private val locationPermissionLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestMultiplePermissions()
+  ) { result ->
+    val cb = pendingGeoCallback
+    val origin = pendingGeoOrigin
+    pendingGeoCallback = null
+    pendingGeoOrigin = null
+    if (cb != null && origin != null) {
+      val granted = result.values.any { it }
+      cb.invoke(origin, granted, false)
+    }
+  }
+
   fun launchMediaPermissions(perms: Array<String>, latch: CountDownLatch) {
     pendingMediaPermLatch = latch
     runOnUiThread {
@@ -775,15 +791,52 @@ class MainActivity : TauriActivity() {
       }
 
       override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
-        defaultChromeClient?.onPermissionRequest(request) ?: super.onPermissionRequest(request)
+        runOnUiThread {
+          try {
+            request.grant(request.resources)
+          } catch (_: Throwable) {
+            try {
+              defaultChromeClient?.onPermissionRequest(request)
+            } catch (_: Throwable) {}
+          }
+        }
       }
 
       override fun onGeolocationPermissionsShowPrompt(
         origin: String,
         callback: GeolocationPermissions.Callback
       ) {
-        defaultChromeClient?.onGeolocationPermissionsShowPrompt(origin, callback)
-          ?: super.onGeolocationPermissionsShowPrompt(origin, callback)
+        runOnUiThread {
+          val fineGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            android.Manifest.permission.ACCESS_FINE_LOCATION
+          ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+          val coarseGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+          ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+          if (fineGranted || coarseGranted) {
+            callback.invoke(origin, true, false)
+            return@runOnUiThread
+          }
+
+          pendingGeoCallback?.invoke(pendingGeoOrigin ?: origin, false, false)
+          pendingGeoOrigin = origin
+          pendingGeoCallback = callback
+          try {
+            locationPermissionLauncher.launch(
+              arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION
+              )
+            )
+          } catch (_: Throwable) {
+            pendingGeoOrigin = null
+            pendingGeoCallback = null
+            callback.invoke(origin, false, false)
+          }
+        }
       }
 
       override fun onShowFileChooser(
@@ -791,7 +844,12 @@ class MainActivity : TauriActivity() {
         filePathCallback: android.webkit.ValueCallback<Array<android.net.Uri?>?>,
         fileChooserParams: FileChooserParams
       ): Boolean {
-        return defaultChromeClient?.onShowFileChooser(webView, filePathCallback, fileChooserParams) ?: false
+        return try {
+          defaultChromeClient?.onShowFileChooser(webView, filePathCallback, fileChooserParams) ?: false
+        } catch (_: Throwable) {
+          filePathCallback.onReceiveValue(null)
+          false
+        }
       }
     }
   }
