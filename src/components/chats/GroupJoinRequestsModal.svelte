@@ -1,26 +1,38 @@
 <script>
-  import { fade, scale } from "svelte/transition";
-  import { createEventDispatcher, onMount } from "svelte";
+  import { fade } from "svelte/transition";
+  import { onMount } from "svelte";
   import API from "$lib/stores/api";
   import Avatar from "$components/main/Avatar.svelte";
 
-  export let chat;
+  export let chat = null;
+  export let chatId = null;
+  export let close = () => {};
+  export let setBackHandler = null;
+  export let onUpdated = null;
 
-  const dispatch = createEventDispatcher();
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      close();
+      return false;
+    });
+  }
 
   let requests = [];
   let isLoading = true;
   let processingIds = new Set();
   let statusMessage = "";
 
+  $: targetChatId = chat?.id || chatId;
+
   onMount(() => {
     loadRequests();
   });
 
   async function loadRequests() {
+    if (!targetChatId) { isLoading = false; return; }
     isLoading = true;
     try {
-      const res = await $API.fetchJoinRequests(chat.id);
+      const res = await $API.fetchJoinRequests(targetChatId);
       requests = Array.isArray(res) ? res : (res?.members || []);
     } catch (e) {
       requests = [];
@@ -30,13 +42,13 @@
   }
 
   async function handleAccept(userId) {
-    if (processingIds.has(userId)) return;
+    if (processingIds.has(userId) || !targetChatId) return;
     processingIds.add(userId);
     processingIds = new Set(processingIds);
     try {
-      await $API.confirmJoinRequests(chat.id, [userId]);
+      await $API.confirmJoinRequests(targetChatId, [userId]);
       requests = requests.filter(r => (r.contact?.id || r.id) !== userId);
-      dispatch("processed", { userId, accepted: true });
+      if (typeof onUpdated === "function") onUpdated({ detail: { userId, accepted: true } });
     } catch (e) {
       statusMessage = "Ошибка при подтверждении";
     } finally {
@@ -46,13 +58,13 @@
   }
 
   async function handleDecline(userId) {
-    if (processingIds.has(userId)) return;
+    if (processingIds.has(userId) || !targetChatId) return;
     processingIds.add(userId);
     processingIds = new Set(processingIds);
     try {
-      await $API.declineJoinRequests(chat.id, [userId]);
+      await $API.declineJoinRequests(targetChatId, [userId]);
       requests = requests.filter(r => (r.contact?.id || r.id) !== userId);
-      dispatch("processed", { userId, accepted: false });
+      if (typeof onUpdated === "function") onUpdated({ detail: { userId, accepted: false } });
     } catch (e) {
       statusMessage = "Ошибка при отклонении";
     } finally {
@@ -63,32 +75,29 @@
 
   async function acceptAll() {
     const allIds = requests.map(r => r.contact?.id || r.id).filter(Boolean);
-    if (!allIds.length) return;
+    if (!allIds.length || !targetChatId) return;
     isLoading = true;
     try {
-      await $API.confirmJoinRequests(chat.id, allIds);
+      await $API.confirmJoinRequests(targetChatId, allIds);
       requests = [];
-      dispatch("processed", { all: true, accepted: true });
+      if (typeof onUpdated === "function") onUpdated({ detail: { all: true, accepted: true } });
     } catch (e) {
       statusMessage = "Ошибка при принятии всех";
     } finally {
       isLoading = false;
     }
   }
-
-  function close() {
-    dispatch("close");
-  }
 </script>
 
-<div class="modal-backdrop" transition:fade={{ duration: 180 }} on:click={close}>
-  <div class="modal-card" transition:scale={{ duration: 200, start: 0.94 }} on:click|stopPropagation>
+<!-- svelte-ignore a11y-click-events-have-key-events -->
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div class="modal-card" on:click|stopPropagation>
     <div class="modal-head">
       <div class="title-wrap">
         <h3>Заявки на вступление</h3>
         <span class="sub-label">{requests.length} ожидает подтверждения</span>
       </div>
-      <button type="button" class="btn-close" on:click={close} aria-label="Закрыть">
+      <button type="button" class="btn-close" on:click={() => close()} aria-label="Закрыть">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -161,26 +170,15 @@
     {/if}
 
     <div class="modal-foot">
-      <button type="button" class="btn btn-secondary" on:click={close}>Закрыть</button>
+      <button type="button" class="btn btn-secondary" on:click={() => close()}>Закрыть</button>
     </div>
-  </div>
 </div>
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.75);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--z-modal, 7);
-    padding: 16px;
-  }
 
   .modal-card {
-    background: #1e2025;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
     border-radius: 18px;
     width: 100%;
     max-width: 440px;
@@ -188,7 +186,7 @@
     flex-direction: column;
     max-height: 80vh;
     overflow: hidden;
-    color: #edf0f5;
+    color: var(--text-primary);
   }
 
   .modal-head {
@@ -196,25 +194,25 @@
     align-items: center;
     justify-content: space-between;
     padding: 16px 20px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .title-wrap h3 {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
-    color: #f8fafc;
+    color: var(--text-primary);
   }
 
   .sub-label {
-    font-size: 12px;
-    color: #8b98a5;
+    font-size: var(--font-size-caption-dynamic, 12px);
+    color: var(--text-muted);
   }
 
   .btn-close {
     background: none;
     border: none;
-    color: #8b98a5;
+    color: var(--icon-muted);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -226,23 +224,23 @@
   }
 
   .btn-close:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+    background: var(--bg-hover);
   }
 
   .bulk-bar {
     padding: 8px 16px;
-    background: rgba(0, 0, 0, 0.2);
+    background: var(--bg-surface-secondary);
     display: flex;
     justify-content: flex-end;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .btn-bulk {
-    background: rgba(43, 130, 246, 0.14);
-    color: #3b82f6;
+    background: var(--accent-subtle);
+    color: var(--accent-primary);
     border: none;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     padding: 6px 12px;
     border-radius: 7px;
@@ -251,7 +249,7 @@
   }
 
   .btn-bulk:hover:not(:disabled) {
-    background: rgba(43, 130, 246, 0.25);
+    background: var(--accent-subtle-hover);
   }
 
   .requests-scroll {
@@ -266,8 +264,8 @@
   .state-msg {
     padding: 36px 16px;
     text-align: center;
-    color: #64748b;
-    font-size: 14px;
+    color: var(--text-muted);
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .request-row {
@@ -275,8 +273,8 @@
     align-items: center;
     gap: 12px;
     padding: 10px 12px;
-    background: rgba(0, 0, 0, 0.18);
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--bg-surface-secondary);
+    border: 1px solid var(--border-card);
     border-radius: 12px;
   }
 
@@ -288,17 +286,17 @@
   }
 
   .user-title {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
-    color: #f1f5f9;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .user-sub {
-    font-size: 12px;
-    color: #8b98a5;
+    font-size: var(--font-size-caption-dynamic, 12px);
+    color: var(--text-muted);
   }
 
   .action-buttons {
@@ -319,21 +317,21 @@
   }
 
   .btn-icon.accept {
-    background: rgba(34, 197, 94, 0.14);
-    color: #4ade80;
+    background: var(--status-success-subtle);
+    color: var(--status-success);
   }
 
   .btn-icon.accept:hover:not(:disabled) {
-    background: rgba(34, 197, 94, 0.28);
+    opacity: 0.85;
   }
 
   .btn-icon.decline {
-    background: rgba(239, 68, 68, 0.14);
-    color: #f87171;
+    background: var(--status-danger-subtle);
+    color: var(--status-danger);
   }
 
   .btn-icon.decline:hover:not(:disabled) {
-    background: rgba(239, 68, 68, 0.28);
+    opacity: 0.85;
   }
 
   .btn-icon:disabled {
@@ -343,8 +341,8 @@
 
   .status-banner {
     margin: 4px 16px;
-    font-size: 13px;
-    color: #f87171;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
+    color: var(--status-danger);
     text-align: center;
   }
 
@@ -352,14 +350,14 @@
     display: flex;
     justify-content: flex-end;
     padding: 12px 16px;
-    background: rgba(0, 0, 0, 0.18);
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--bg-surface-secondary);
+    border-top: 1px solid var(--border-subtle);
   }
 
   .btn {
     padding: 8px 16px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     border: none;
     cursor: pointer;
@@ -367,11 +365,11 @@
   }
 
   .btn-secondary {
-    background: rgba(255, 255, 255, 0.08);
-    color: #e2e8f0;
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .btn-secondary:hover {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--bg-active);
   }
 </style>

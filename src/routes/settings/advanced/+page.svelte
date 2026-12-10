@@ -370,7 +370,7 @@
   .tab-header h1 {
     margin: 0;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--settings-text-primary);
   }
@@ -397,7 +397,7 @@
   }
 
   .mode-badge {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: #4cd964;
     padding: 4px 8px;
@@ -428,13 +428,13 @@
   }
 
   .toggle-title {
-    font-size: 1rem;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     color: var(--settings-text-primary, var(--text-primary));
   }
 
   .toggle-desc {
-    font-size: 0.82rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-secondary, var(--text-secondary));
   }
 
@@ -447,7 +447,7 @@
 
   h2 {
     margin: 0;
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--settings-text-muted);
     text-transform: uppercase;

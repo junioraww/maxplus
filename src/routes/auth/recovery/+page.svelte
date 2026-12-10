@@ -8,7 +8,6 @@
   import { registerBackHandler } from "$lib/utils/backButton";
   import API from "$lib/stores/api";
   import { parseApiError } from "$lib/api/MobileApi";
-  import { activeThemeId } from "$lib/stores/theme";
   import OtpCodeInput from "$components/main/auth/OtpCodeInput.svelte";
 
   let error = "";
@@ -130,7 +129,7 @@
   }
 </script>
 
-<div class="auth-screen" class:dark-theme={$activeThemeId === "dark"}>
+<div class="auth-screen">
   <header class="top-nav">
     <button
       type="button"
@@ -198,33 +197,17 @@
 
 <style>
   .auth-screen {
-    --auth-bg: #ffffff;
-    --auth-text: #000000;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: #eff0f4;
-    --auth-accent: #007aff;
-    --auth-pill: #f2f2f2;
-
     position: relative;
     display: flex;
     flex-direction: column;
     min-height: 100%;
     width: 100%;
-    background-color: var(--auth-bg);
-    color: var(--auth-text);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     box-sizing: border-box;
     padding-top: var(--safe-top, 0px);
     padding-bottom: var(--safe-bottom, 0px);
     overflow-x: hidden;
-  }
-
-  .auth-screen.dark-theme {
-    --auth-bg: #121316;
-    --auth-text: #ffffff;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: #212228;
-    --auth-accent: #007aff;
-    --auth-pill: #282932;
   }
 
   .top-nav {
@@ -247,12 +230,12 @@
     background: transparent;
     border: none;
     border-radius: 50%;
-    color: var(--auth-text);
+    color: var(--text-primary);
     cursor: pointer;
   }
 
   .back-button:active {
-    background-color: rgba(127, 127, 127, 0.12);
+    background-color: var(--bg-active);
   }
 
   .content-container {
@@ -272,39 +255,35 @@
     width: 84px;
     height: 84px;
     border-radius: 50%;
-    background-color: #f0f1f4;
+    background-color: var(--bg-input);
     display: flex;
     align-items: center;
     justify-content: center;
     margin-bottom: 24px;
   }
 
-  .auth-screen.dark-theme .icon-badge {
-    background-color: #212228;
-  }
-
   .main-heading {
     margin: 0 0 8px 0;
-    font-size: 22px;
+    font-size: var(--font-size-title-1, 22px);
     font-weight: 700;
-    color: var(--auth-text);
+    color: var(--text-primary);
     letter-spacing: -0.2px;
   }
 
   .sub-heading {
     margin: 0 0 16px 0;
-    font-size: 15px;
-    color: var(--auth-text-secondary);
+    font-size: var(--font-size-body-compact);
+    color: var(--text-muted);
     max-width: 300px;
   }
 
   .error-notice {
     margin-top: 10px;
     padding: 10px 14px;
-    background-color: rgba(239, 68, 68, 0.12);
-    color: #ef4444;
+    background-color: var(--status-danger-subtle);
+    color: var(--status-danger);
     border-radius: 10px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle);
   }
 
   .bottom-section {
@@ -324,8 +303,8 @@
   .no-access-link {
     background: transparent;
     border: none;
-    color: #007aff;
-    font-size: 15px;
+    color: var(--accent-primary);
+    font-size: var(--font-size-body-compact);
     font-weight: 500;
     font-family: inherit;
     cursor: pointer;
@@ -337,16 +316,16 @@
   }
 
   .timer-text {
-    font-size: 14px;
-    color: #8e8e93;
+    font-size: var(--font-size-subtitle);
+    color: var(--text-muted);
     text-align: center;
   }
 
   .resend-btn {
     background: transparent;
     border: none;
-    color: #007aff;
-    font-size: 15px;
+    color: var(--accent-primary);
+    font-size: var(--font-size-body-compact);
     font-weight: 500;
     font-family: inherit;
     cursor: pointer;

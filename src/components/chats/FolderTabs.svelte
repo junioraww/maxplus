@@ -427,8 +427,8 @@
     padding: 0 12px;
     background: none;
     border: none;
-    font-size: 15px;
-    line-height: 20px;
+    font-size: var(--font-size-compact-dynamic, 15px);
+    line-height: var(--line-height-compact-dynamic, 20px);
     cursor: pointer;
     color: var(--text-secondary, #8b929e);
     white-space: nowrap;
@@ -460,7 +460,7 @@
   }
 
   .tab-badge {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-feature-settings: "tnum";
     min-width: 18px;
     height: 18px;
@@ -488,7 +488,7 @@
     cursor: pointer;
     color: var(--accent-primary, #248bfe);
     font-weight: 600;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -500,7 +500,7 @@
     padding: 4px 10px;
     margin: 4px;
     border-radius: 6px;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     line-height: 1;
     cursor: pointer;
     display: flex;

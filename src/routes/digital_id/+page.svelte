@@ -503,13 +503,13 @@
   }
 
   .id-name {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .id-phone {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
   }
 
@@ -519,7 +519,7 @@
     gap: 5px;
     padding: 2px 8px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 500;
     margin-top: 4px;
     width: fit-content;
@@ -541,7 +541,7 @@
     border: 1px solid var(--status-danger);
     border-radius: 8px;
     color: var(--status-danger);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
   }
 
   .id-actions {
@@ -557,7 +557,7 @@
     color: var(--accent-contrast, #ffffff);
     border: none;
     border-radius: 10px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     display: flex;
     align-items: center;
@@ -582,7 +582,7 @@
     background: transparent;
     border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
     cursor: pointer;
     transition: all 0.15s ease;
@@ -598,7 +598,7 @@
   }
 
   .section-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -618,7 +618,7 @@
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .info-label {
@@ -664,13 +664,13 @@
   }
 
   .service-title {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .service-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary);
     margin-top: 2px;
   }
@@ -711,13 +711,13 @@
   }
 
   .doc-name {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--text-primary);
   }
 
   .doc-status {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--text-muted);
   }
 
@@ -746,18 +746,18 @@
   }
 
   .pass-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--text-primary);
   }
 
   .pass-subtitle {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--text-muted);
   }
 
   .pass-status-pill {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     padding: 2px 8px;
     border-radius: 12px;
     background: var(--status-success-subtle);
@@ -774,7 +774,7 @@
     color: var(--text-primary);
     padding: 8px 16px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     box-shadow: var(--shadow-elevated);
     z-index: var(--z-toast, 10);
     pointer-events: none;

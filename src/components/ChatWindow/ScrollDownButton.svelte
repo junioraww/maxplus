@@ -114,7 +114,7 @@
     padding: 0 5px;
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     line-height: 22px;
     text-align: center;

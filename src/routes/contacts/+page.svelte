@@ -175,7 +175,7 @@
 
   .contacts-title-row h3 {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--text-primary);
   }
@@ -223,7 +223,7 @@
     cursor: pointer;
     border-radius: 10px;
     color: var(--text-primary);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
   }
 
@@ -257,7 +257,7 @@
 
   .letter-separator {
     padding: 12px 14px 4px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 700;
     color: var(--accent-primary);
   }
@@ -284,7 +284,7 @@
   }
 
   .contact-name {
-    font-size: 15px;
+    font-size: var(--font-size-body-dynamic, 15px);
     font-weight: 500;
     color: var(--text-primary);
     white-space: nowrap;
@@ -293,7 +293,7 @@
   }
 
   .contact-status {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-muted);
   }
 
@@ -324,6 +324,6 @@
     padding: 32px 16px;
     text-align: center;
     color: var(--text-muted);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 </style>

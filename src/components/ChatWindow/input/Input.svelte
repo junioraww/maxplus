@@ -2509,8 +2509,8 @@
     right: 0;
     bottom: 0;
     padding: 8px 4px;
-    font-size: 16px;
-    line-height: 20px;
+    font-size: var(--font-size-body-dynamic, 16px);
+    line-height: var(--line-height-body-dynamic, 20px);
     font-family: inherit;
     letter-spacing: normal;
     white-space: pre-wrap;
@@ -2527,7 +2527,7 @@
 
   .backdrop-span.bold-text {
     font-weight: 700;
-    color: #ffffff;
+    color: var(--text-primary, #ffffff);
   }
 
   .backdrop-span.italic-text {
@@ -2570,7 +2570,7 @@
 
   .backdrop-trailing-break {
     display: inline;
-    line-height: 20px;
+    line-height: var(--line-height-body-dynamic, 20px);
   }
 
   textarea {
@@ -2584,8 +2584,8 @@
     overflow-y: auto;
     min-height: 36px;
     max-height: 160px;
-    font-size: 16px;
-    line-height: 20px;
+    font-size: var(--font-size-body-dynamic, 16px);
+    line-height: var(--line-height-body-dynamic, 20px);
     letter-spacing: normal;
     white-space: pre-wrap;
     word-break: break-word;
@@ -2736,7 +2736,7 @@
   }
 
   .slash-icon {
-    font-size: 19px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     line-height: 1;
     display: flex;

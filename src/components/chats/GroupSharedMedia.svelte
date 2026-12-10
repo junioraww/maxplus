@@ -904,7 +904,7 @@
     background: none;
     border: none;
     color: var(--text-secondary, #8b929e);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     padding: 8px 10px;
     border-radius: 9px;
@@ -925,7 +925,7 @@
   }
 
   .media-group-header {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--text-secondary, #8b929e);
     letter-spacing: 0.2px;
@@ -1001,7 +1001,7 @@
   }
 
   .video-duration {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     font-weight: 600;
     line-height: 1;
   }
@@ -1063,7 +1063,7 @@
   }
 
   .row-title {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     color: var(--text-primary, #ffffff);
     white-space: nowrap;
@@ -1072,7 +1072,7 @@
   }
 
   .row-meta {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary, #8b929e);
   }
 
@@ -1087,14 +1087,14 @@
     padding: 32px 16px;
     text-align: center;
     color: var(--text-secondary, #8b929e);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .loading-bar {
     padding: 16px;
     text-align: center;
     color: var(--text-secondary, #8b929e);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .btn-more {
@@ -1102,7 +1102,7 @@
     background: var(--accent-subtle, rgba(36, 139, 254, 0.12));
     border: none;
     color: var(--accent-primary, #248bfe);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     padding: 8px 18px;
     border-radius: 10px;

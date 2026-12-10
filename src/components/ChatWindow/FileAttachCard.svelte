@@ -204,7 +204,7 @@
     border-radius: 4px;
     background: rgba(0, 0, 0, 0.56);
     color: #ffffff;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 500;
     line-height: 1.2;
     pointer-events: none;
@@ -247,7 +247,7 @@
   }
 
   .file-name {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: inherit;
     white-space: nowrap;
@@ -256,7 +256,7 @@
   }
 
   .file-size {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--msg-time-color, rgba(255, 255, 255, 0.65));
     margin-top: 2px;
   }

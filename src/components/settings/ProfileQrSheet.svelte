@@ -305,7 +305,7 @@
 
   .qr-user-name {
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     color: #0f0f12;
     max-width: 210px;
@@ -334,7 +334,7 @@
     background: var(--settings-accent, #007aff);
     color: #ffffff;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.15s, transform 0.1s;

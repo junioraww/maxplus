@@ -174,7 +174,7 @@
   }
 
   .settings-row-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, var(--font-size-body, 16px));
     font-weight: 400;
     line-height: 1.3;
     color: var(--settings-text-primary);
@@ -183,7 +183,7 @@
   }
 
   .settings-row-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, var(--font-size-subtitle, 13px));
     line-height: 1.35;
     color: var(--settings-text-muted);
   }
@@ -197,7 +197,7 @@
   }
 
   .settings-row-value {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--settings-text-muted);
     max-width: 140px;
     white-space: nowrap;
@@ -212,7 +212,7 @@
     border-radius: 10px;
     background: var(--settings-accent);
     color: #ffffff;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     display: inline-flex;
     align-items: center;

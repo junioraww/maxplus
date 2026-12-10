@@ -57,7 +57,7 @@
     justify-content: center;
     padding: 20px;
     box-sizing: border-box;
-    z-index: 6;
+    z-index: var(--z-floating, 5);
     pointer-events: none;
   }
 
@@ -79,20 +79,20 @@
   .bot-name {
     margin: 12px 0 6px;
     color: var(--text-primary);
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
   }
 
   .bot-desc-title {
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     margin-bottom: 8px;
   }
 
   .bot-desc-text {
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.4;
     margin: 0;
     word-break: break-word;
@@ -116,7 +116,7 @@
     border: none;
     border-radius: 12px;
     color: var(--accent-contrast, #ffffff);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     display: flex;

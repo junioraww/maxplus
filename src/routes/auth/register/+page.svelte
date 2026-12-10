@@ -7,7 +7,6 @@
   } from "$lib/stores/session";
   import API from "$lib/stores/api";
   import { parseApiError } from "$lib/api/MobileApi";
-  import { activeThemeId } from "$lib/stores/theme";
   import { registerBackHandler } from "$lib/utils/backButton";
   import { cachedImg } from "$lib/utils/images";
 
@@ -136,7 +135,7 @@
   }
 </script>
 
-<div class="auth-screen" class:dark-theme={$activeThemeId === "dark"}>
+<div class="auth-screen">
   <header class="top-nav">
     <button
       type="button"
@@ -304,17 +303,6 @@
 
 <style>
   .auth-screen {
-    --auth-bg: #ffffff;
-    --auth-text: #000000;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: rgba(0, 0, 0, 0.05);
-    --auth-accent: #007aff;
-    --auth-btn-disabled-bg: rgba(0, 0, 0, 0.06);
-    --auth-btn-disabled-text: rgba(0, 0, 0, 0.28);
-    --auth-avatar-bg: #f2f2f7;
-    --auth-camera-pill-bg: #007aff;
-    --auth-camera-pill-color: #ffffff;
-
     position: relative;
     display: flex;
     flex-direction: column;
@@ -322,25 +310,12 @@
     height: 100dvh;
     max-height: 100dvh;
     width: 100%;
-    background-color: var(--auth-bg);
-    color: var(--auth-text);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     box-sizing: border-box;
     padding-top: var(--safe-top, 0px);
     padding-bottom: var(--safe-bottom, 0px);
     overflow: hidden;
-  }
-
-  .auth-screen.dark-theme {
-    --auth-bg: #17181c;
-    --auth-text: #ffffff;
-    --auth-text-secondary: #8e8e93;
-    --auth-input-bg: rgba(255, 255, 255, 0.09);
-    --auth-accent: #007aff;
-    --auth-btn-disabled-bg: rgba(255, 255, 255, 0.12);
-    --auth-btn-disabled-text: rgba(255, 255, 255, 0.28);
-    --auth-avatar-bg: #282932;
-    --auth-camera-pill-bg: #007aff;
-    --auth-camera-pill-color: #ffffff;
   }
 
   .top-nav {
@@ -359,18 +334,14 @@
     height: 40px;
     border: none;
     background: transparent;
-    color: var(--auth-text);
+    color: var(--text-primary);
     cursor: pointer;
     border-radius: 50%;
     transition: background 0.15s ease;
   }
 
   .back-button:hover {
-    background: rgba(0, 0, 0, 0.05);
-  }
-
-  .dark-theme .back-button:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-hover);
   }
 
   .content-container {
@@ -392,7 +363,7 @@
   .main-heading {
     margin: 0 0 8px 0;
     max-width: 320px;
-    font-size: 20px;
+    font-size: var(--font-size-title-2);
     font-weight: 700;
     line-height: 1.25;
     text-align: center;
@@ -402,16 +373,16 @@
   .sub-heading {
     margin: 0 0 24px 0;
     max-width: 280px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle);
     line-height: 1.35;
     text-align: center;
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
   }
 
   .input-card {
     width: 100%;
     height: 52px;
-    background-color: var(--auth-input-bg);
+    background-color: var(--bg-input);
     border-radius: 16px;
     display: flex;
     align-items: center;
@@ -425,11 +396,7 @@
   }
 
   .input-card:focus-within {
-    background-color: rgba(0, 122, 255, 0.06);
-  }
-
-  .dark-theme .input-card:focus-within {
-    background-color: rgba(0, 122, 255, 0.12);
+    background-color: var(--accent-subtle);
   }
 
   .text-field {
@@ -437,13 +404,13 @@
     height: 100%;
     border: none;
     background: transparent;
-    font-size: 16px;
-    color: var(--auth-text);
+    font-size: var(--font-size-body);
+    color: var(--text-primary);
     outline: none;
   }
 
   .text-field::placeholder {
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
   }
 
   .avatar-hero-container {
@@ -458,7 +425,7 @@
     width: 120px;
     height: 120px;
     border-radius: 50%;
-    background-color: var(--auth-avatar-bg);
+    background-color: var(--bg-input);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -484,7 +451,7 @@
   }
 
   .avatar-empty-placeholder {
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -497,8 +464,8 @@
     width: 32px;
     height: 32px;
     border-radius: 50%;
-    background-color: var(--auth-camera-pill-bg);
-    color: var(--auth-camera-pill-color);
+    background-color: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -516,9 +483,9 @@
   }
 
   .presets-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle);
     font-weight: 500;
-    color: var(--auth-text-secondary);
+    color: var(--text-muted);
     margin-bottom: 12px;
     text-align: center;
   }
@@ -541,7 +508,7 @@
     align-items: center;
     justify-content: center;
     transition: transform 0.15s ease, border-color 0.15s ease;
-    background: var(--auth-avatar-bg);
+    background: var(--bg-input);
   }
 
   .preset-item:hover {
@@ -549,12 +516,12 @@
   }
 
   .preset-item.selected {
-    border-color: var(--auth-accent);
+    border-color: var(--accent-primary);
     transform: scale(1.08);
   }
 
   .preset-emoji {
-    font-size: 24px;
+    font-size: var(--font-size-title-1);
     line-height: 1;
     user-select: none;
   }
@@ -573,9 +540,9 @@
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background-color: var(--auth-accent);
-    color: #ffffff;
-    font-size: 11px;
+    background-color: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
+    font-size: var(--font-size-caption);
     font-weight: 700;
     display: flex;
     align-items: center;
@@ -584,16 +551,16 @@
 
   .error-notice {
     margin-top: 16px;
-    font-size: 14px;
-    color: #ff3b30;
+    font-size: var(--font-size-subtitle);
+    color: var(--status-danger);
     text-align: center;
   }
 
   .bottom-section {
     flex-shrink: 0;
     position: relative;
-    z-index: 10;
-    background-color: var(--auth-bg);
+    z-index: var(--z-header, 4);
+    background-color: var(--bg-surface);
     padding: 12px 16px calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
     display: flex;
     flex-direction: column;
@@ -609,17 +576,17 @@
     height: 52px;
     border-radius: 16px;
     border: none;
-    font-size: 16px;
+    font-size: var(--font-size-body);
     font-weight: 600;
     cursor: pointer;
-    background-color: var(--auth-btn-disabled-bg);
-    color: var(--auth-btn-disabled-text);
+    background-color: var(--bg-hover);
+    color: var(--text-subtle);
     transition: background-color 0.2s ease, color 0.2s ease, transform 0.1s ease;
   }
 
   .submit-button.active {
-    background-color: var(--auth-accent);
-    color: #ffffff;
+    background-color: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
   }
 
   .submit-button.active:active {

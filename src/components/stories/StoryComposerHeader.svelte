@@ -264,7 +264,7 @@
     background: transparent;
     border: none;
     color: var(--viewer-text);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     letter-spacing: 0.4px;
     padding: 8px 10px;

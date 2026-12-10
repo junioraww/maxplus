@@ -22,7 +22,6 @@
   import { openLockScreen } from "$lib/stores/lockScreen";
   import { resetImageCaches } from "$lib/utils/images";
   import { clearCachingUtils } from "$lib/utils/caching";
-  import { activeThemeId } from "$lib/stores/theme";
 
   import "$lib/styles/AnimatedPanel.css";
   import Avatar from "$components/main/Avatar.svelte";
@@ -378,7 +377,6 @@
 
 <div
   class="page"
-  class:dark-theme={$activeThemeId === "dark"}
   on:click={handleClick}
 >
   <button
@@ -532,15 +530,6 @@
 
 <style>
   .page {
-    --select-bg: #ffffff;
-    --select-text: #000000;
-    --select-hint: #8e8e93;
-    --select-card-bg: #eff0f4;
-    --select-avatar-bg: #eff0f4;
-    --select-avatar-border: #e5e5ea;
-    --select-menu-bg: #ffffff;
-    --select-menu-border: #efeff4;
-
     position: relative;
     display: flex;
     flex-direction: column;
@@ -549,22 +538,11 @@
     min-height: 100%;
     width: 100%;
     text-align: center;
-    background-color: var(--select-bg);
-    color: var(--select-text);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
     box-sizing: border-box;
     padding: calc(30px + var(--safe-top, 0px)) 16px calc(24px + var(--safe-bottom, 0px)) 16px;
     overflow-y: auto;
-  }
-
-  .page.dark-theme {
-    --select-bg: #17181c;
-    --select-text: #ffffff;
-    --select-hint: #8b929e;
-    --select-card-bg: #24242d;
-    --select-avatar-bg: #24242d;
-    --select-avatar-border: rgba(255, 255, 255, 0.08);
-    --select-menu-bg: #212128;
-    --select-menu-border: rgba(255, 255, 255, 0.08);
   }
 
   .back-button {
@@ -580,25 +558,25 @@
     background: transparent;
     border: none;
     border-radius: 50%;
-    color: var(--select-text);
+    color: var(--text-primary);
     cursor: pointer;
     transition: background-color 0.15s ease;
   }
 
   .back-button:active {
-    background-color: rgba(127, 127, 127, 0.15);
+    background-color: var(--bg-active);
   }
 
   .title {
     margin: 0;
-    font-size: 23px;
+    font-size: var(--font-size-title-1);
     font-weight: 700;
-    color: var(--select-text);
+    color: var(--text-primary);
   }
 
   .hint {
-    font-size: 14px;
-    color: var(--select-hint);
+    font-size: var(--font-size-subtitle);
+    color: var(--text-muted);
     margin: 6px 0 24px 0;
   }
 
@@ -628,7 +606,7 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    color: var(--select-text);
+    color: var(--text-primary);
     opacity: 0.9;
     transition: opacity 0.15s ease, transform 0.1s ease;
     position: relative;
@@ -649,9 +627,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: center;
-    font-size: 13.5px;
+    font-size: var(--font-size-subtitle);
     font-weight: 500;
-    color: var(--select-text);
+    color: var(--text-primary);
   }
 
   .account-avatar-wrapper {
@@ -663,8 +641,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--select-avatar-bg);
-    border: 1.5px solid var(--select-avatar-border);
+    background: var(--bg-input);
+    border: 1.5px solid var(--border-subtle);
   }
 
   .blurred-avatar {
@@ -678,22 +656,22 @@
     width: 72px;
     height: 72px;
     border-radius: 50%;
-    background: var(--select-avatar-bg);
+    background: var(--bg-input);
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
   .account .avatar {
-    background-color: var(--select-avatar-bg);
-    border: 1.5px solid var(--select-avatar-border);
+    background-color: var(--bg-input);
+    border: 1.5px solid var(--border-subtle);
     border-radius: 50%;
     width: 72px;
     height: 72px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #007aff;
+    color: var(--accent-primary);
   }
 
   .open-devices {
@@ -711,7 +689,7 @@
     border-radius: 100px 0 0 100px;
     cursor: pointer;
     transition: padding 0.1s;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
   }
 
@@ -725,8 +703,8 @@
     min-width: 210px;
     display: flex;
     flex-direction: column;
-    background: var(--select-menu-bg);
-    border: 1px solid var(--select-menu-border);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
     border-radius: 14px;
     overflow: hidden;
     animation: menuAppear .15s ease;
@@ -737,25 +715,21 @@
     align-items: center;
     border: none;
     background: transparent;
-    color: var(--select-text);
+    color: var(--text-primary);
     padding: 13px 16px;
-    font-size: 15px;
+    font-size: var(--font-size-body-compact);
     text-align: left;
     cursor: pointer;
     transition: background .15s;
     font-family: inherit;
   }
 
-  .page.dark-theme .context-menu button:hover {
-    background: rgba(255, 255, 255, .08);
-  }
-
-  .page:not(.dark-theme) .context-menu button:hover {
-    background: #f2f2f7;
+  .context-menu button:hover {
+    background: var(--bg-hover);
   }
 
   .context-menu .danger {
-    color: #ff3b30;
+    color: var(--status-danger);
   }
 
   @keyframes menuAppear {

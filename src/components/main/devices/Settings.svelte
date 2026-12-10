@@ -11,7 +11,6 @@
   import { generateDevice } from "$lib/utils/device";
   import { pickFileText } from "$lib/utils/filePicker";
   import { getCurrentAccount, setAccountMeta } from "$lib/stores/accounts";
-  import { activeThemeId } from "$lib/stores/theme";
   import { registerBackHandler } from "$lib/utils/backButton";
   import Switch from "$components/common/Switch.svelte";
   import API from "$lib/stores/api";
@@ -219,7 +218,6 @@
 
 <div
   class="overlay"
-  class:dark-theme={$activeThemeId === "dark"}
   in:fade={{ duration: 120 }}
   out:fade={{ duration: 120 }}
   on:click={e => { if (!e.target.closest(".modal")) close(); }}
@@ -304,11 +302,11 @@
   .overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--bg-overlay);
     display: flex;
     justify-content: center;
     align-items: flex-end;
-    z-index: var(--z-modal, 7);
+    z-index: var(--z-modal, 9);
   }
 
   .modal {
@@ -316,8 +314,8 @@
     max-height: 85vh;
     display: flex;
     flex-direction: column;
-    background: #f4f5f8;
-    color: #000000;
+    background: var(--bg-app);
+    color: var(--text-primary);
     border-radius: 20px 20px 0 0;
     overflow: hidden;
     box-sizing: border-box;
@@ -325,9 +323,9 @@
   }
 
   .modal-header {
-    background: #ffffff;
+    background: var(--bg-surface);
     padding: 16px 20px 14px 20px;
-    border-bottom: 1px solid #e5e5ea;
+    border-bottom: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -342,9 +340,9 @@
 
   .title {
     margin: 0;
-    font-size: 19px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 700;
-    color: #000000;
+    color: var(--text-primary);
   }
 
   .close-btn {
@@ -353,17 +351,17 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #eff0f4;
+    background: var(--bg-surface-secondary);
     border: none;
     border-radius: 50%;
-    color: #8e8e93;
+    color: var(--icon-muted);
     cursor: pointer;
     transition: background-color 0.15s ease;
   }
 
   .close-btn:hover {
-    background: #e5e5ea;
-    color: #000000;
+    background: var(--bg-active);
+    color: var(--text-primary);
   }
 
   .action-toolbar {
@@ -378,11 +376,11 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    background: #eff0f4;
+    background: var(--bg-surface-secondary);
     border: none;
     border-radius: 10px;
-    color: #000000;
-    font-size: 13.5px;
+    color: var(--text-primary);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     font-family: inherit;
     cursor: pointer;
@@ -394,14 +392,14 @@
   }
 
   .action-btn:hover {
-    background: #e5e5ea;
+    background: var(--bg-active);
   }
 
   .action-icon {
     width: 16px;
     height: 16px;
-    filter: brightness(0);
-    opacity: 0.8;
+    filter: brightness(0) invert(var(--icon-invert, 1));
+    opacity: 0.85;
   }
 
   .modal-body {
@@ -415,15 +413,15 @@
   }
 
   .card-group {
-    background: #ffffff;
+    background: var(--bg-surface);
     border-radius: 16px;
     padding: 2px 14px;
   }
 
   .group-title {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
-    color: #8e8e93;
+    color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 0.3px;
     padding: 10px 0 4px 0;
@@ -434,7 +432,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 11px 0;
-    border-bottom: 1px solid #f0f1f4;
+    border-bottom: 1px solid var(--border-subtle);
     gap: 12px;
   }
 
@@ -448,30 +446,30 @@
   }
 
   .label {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
-    color: #8e8e93;
+    color: var(--text-muted);
     flex-shrink: 0;
   }
 
   .value {
     flex: 1;
     text-align: right;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
-    color: #000000;
+    color: var(--text-primary);
     overflow-wrap: anywhere;
     transition: color 0.4s ease;
   }
 
   .value.monospace {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     letter-spacing: -0.2px;
   }
 
   .value.glow {
-    color: #007aff;
+    color: var(--accent-primary);
   }
 
   .telemetry-wrapper {
@@ -481,66 +479,12 @@
   }
 
   .telemetry-badge {
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
-    color: #ff3b30;
+    color: var(--status-danger);
   }
 
   .telemetry-badge.enabled {
-    color: #34c759;
-  }
-
-  .overlay.dark-theme .modal {
-    background: #17181c;
-    color: #ffffff;
-  }
-
-  .overlay.dark-theme .modal-header {
-    background: #1e1f24;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
-  .overlay.dark-theme .title {
-    color: #ffffff;
-  }
-
-  .overlay.dark-theme .close-btn {
-    background: #26262e;
-    color: #8b929e;
-  }
-
-  .overlay.dark-theme .close-btn:hover {
-    background: #32323d;
-    color: #ffffff;
-  }
-
-  .overlay.dark-theme .action-btn {
-    background: #26262e;
-    color: #ffffff;
-  }
-
-  .overlay.dark-theme .action-btn:hover {
-    background: #32323d;
-  }
-
-  .overlay.dark-theme .action-icon {
-    filter: none;
-    opacity: 0.9;
-  }
-
-  .overlay.dark-theme .card-group {
-    background: #1e1f24;
-  }
-
-  .overlay.dark-theme .item-row {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .overlay.dark-theme .label {
-    color: #8b929e;
-  }
-
-  .overlay.dark-theme .value {
-    color: #ffffff;
+    color: var(--status-success);
   }
 </style>

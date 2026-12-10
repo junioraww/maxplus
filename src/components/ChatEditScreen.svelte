@@ -4,12 +4,12 @@
   import Avatar from "$components/main/Avatar.svelte";
   import Signature from "$components/main/Signature.svelte";
   import Switch from "$components/common/Switch.svelte";
-  import ConfirmModal from "$components/main/ConfirmModal.svelte";
   import GroupAdminModal from "$components/chats/GroupAdminModal.svelte";
   import API, { currentUser } from "$lib/stores/api";
   import { getChat } from "$lib/stores/messages";
   import { getContact } from "$lib/utils/caching";
-  import { openScreen } from "$lib/services/layerManager";
+  import { openScreen, openDialog } from "$lib/services/layerManager";
+  import { openConfirmModal } from "$lib/stores/session";
 
   export let chat = null;
   export let close = () => {};
@@ -78,10 +78,16 @@
     toastTimer = setTimeout(() => (toastMessage = ""), 2200);
   }
 
-  let showPurgeConfirm = false;
-  let showDeleteConfirm = false;
-  let showAdminModal = false;
-  let adminModalMember = null;
+  function openGroupAdminDialog(member) {
+    openDialog(GroupAdminModal, {
+      chat,
+      chatId,
+      member,
+      isChannel,
+      isOwner,
+      currentUserId: $currentUser,
+    });
+  }
 
   async function openAdminPickerScreen() {
     const mod = await import("$components/chats/UserSelectScreen.svelte");
@@ -93,8 +99,7 @@
         autoAddToChat: false,
         onSelect: (picked) => {
           if (picked?.id) {
-            adminModalMember = { id: picked.id, contact: { id: picked.id }, userId: picked.id };
-            showAdminModal = true;
+            openGroupAdminDialog({ id: picked.id, contact: { id: picked.id }, userId: picked.id });
           }
         }
       },
@@ -190,8 +195,18 @@
     }
   }
 
+  async function confirmPurge() {
+    const confirmed = await openConfirmModal({
+      title: "Стереть переписку?",
+      message: "Все сообщения в этом чате будут удалены для вас.",
+      confirmText: "Стереть",
+    });
+    if (confirmed) {
+      await handlePurge();
+    }
+  }
+
   async function handlePurge() {
-    showPurgeConfirm = false;
     if (!chatId) return;
     try {
       await $API.purgeChatHistory(chatId, false);
@@ -218,8 +233,18 @@
     }
   }
 
+  async function confirmDelete() {
+    const confirmed = await openConfirmModal({
+      title: isChannel ? "Удалить канал?" : "Удалить чат?",
+      message: "Это действие необратимо.",
+      confirmText: "Удалить",
+    });
+    if (confirmed) {
+      await handleDelete();
+    }
+  }
+
   async function handleDelete() {
-    showDeleteConfirm = false;
     if (!chatId) return;
     try {
       await $API.deleteChat(chatId);
@@ -342,7 +367,7 @@
           {/if}
 
           {#each channelAdmins as adminItem}
-            <div class="edit-item-row" on:click={() => { adminModalMember = adminItem; showAdminModal = true; }}>
+            <div class="edit-item-row" on:click={() => openGroupAdminDialog(adminItem)}>
               <Avatar
                 contactId={adminItem.id}
                 size={40}
@@ -365,7 +390,7 @@
       {/if}
 
       <div class="edit-card">
-        <div class="edit-item-row" on:click={() => (showPurgeConfirm = true)}>
+        <div class="edit-item-row" on:click={confirmPurge}>
           <div class="edit-item-icon">
             <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 22px; height: 22px;"></span>
           </div>
@@ -386,7 +411,7 @@
 
       {#if isOwner}
         <div class="edit-card">
-          <div class="edit-item-row danger" on:click={() => (showDeleteConfirm = true)}>
+          <div class="edit-item-row danger" on:click={confirmDelete}>
             <div class="edit-item-icon danger">
               <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 22px; height: 22px;"></span>
             </div>
@@ -405,44 +430,6 @@
     </div>
   {/if}
 </div>
-
-{#if showPurgeConfirm}
-  <ConfirmModal
-    title="Стереть переписку?"
-    message="Все сообщения в этом чате будут удалены для вас."
-    confirmText="Стереть"
-    danger={true}
-    on:confirm={handlePurge}
-    on:cancel={() => (showPurgeConfirm = false)}
-    on:close={() => (showPurgeConfirm = false)}
-  />
-{/if}
-
-{#if showDeleteConfirm}
-  <ConfirmModal
-    title={isChannel ? "Удалить канал?" : "Удалить чат?"}
-    message="Это действие необратимо."
-    confirmText="Удалить"
-    danger={true}
-    on:confirm={handleDelete}
-    on:cancel={() => (showDeleteConfirm = false)}
-    on:close={() => (showDeleteConfirm = false)}
-  />
-{/if}
-
-{#if showAdminModal && adminModalMember}
-  <GroupAdminModal
-    {chatId}
-    member={adminModalMember}
-    isChannel={isChannel}
-    isOwner={isOwner}
-    currentUserId={$currentUser}
-    on:close={() => { showAdminModal = false; adminModalMember = null; }}
-    on:saved={() => { showAdminModal = false; adminModalMember = null; }}
-    on:revoked={() => { showAdminModal = false; adminModalMember = null; }}
-    on:transferOwnership={() => { showAdminModal = false; adminModalMember = null; }}
-  />
-{/if}
 
 <style>
   .edit-screen-root {
@@ -487,7 +474,7 @@
 
   .edit-toolbar-title {
     flex: 1;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
   }
 
@@ -543,7 +530,7 @@
   }
 
   .edit-card-caption {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--profile-primary-blue, #007aff);
     padding: 4px 4px 0;
@@ -561,8 +548,8 @@
     min-width: 0;
     background: transparent;
     border: none;
-    color: #ffffff;
-    font-size: 15px;
+    color: var(--text-primary);
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     outline: none;
     padding: 0;
@@ -571,7 +558,7 @@
   .edit-field-clear-btn {
     background: transparent;
     border: none;
-    color: rgba(255, 255, 255, 0.45);
+    color: var(--text-muted);
     padding: 4px;
     border-radius: 50%;
     display: flex;
@@ -589,8 +576,8 @@
     width: 100%;
     background: transparent;
     border: none;
-    color: #ffffff;
-    font-size: 15px;
+    color: var(--text-primary);
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-family: inherit;
     outline: none;
     resize: none;
@@ -599,7 +586,7 @@
 
   .edit-field-input::placeholder,
   .edit-field-textarea::placeholder {
-    color: rgba(255, 255, 255, 0.45);
+    color: var(--text-muted);
   }
 
   .edit-item-row {
@@ -639,9 +626,9 @@
   }
 
   .edit-item-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
-    color: #ffffff;
+    color: var(--text-primary);
   }
 
   .edit-item-title.accent {
@@ -653,13 +640,13 @@
   }
 
   .edit-item-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: rgba(255, 255, 255, 0.5);
     margin-top: 2px;
   }
 
   .edit-item-trailing {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: rgba(255, 255, 255, 0.5);
     margin-right: 4px;
     flex-shrink: 0;
@@ -677,7 +664,7 @@
   }
 
   .edit-role-pill {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 8px;
@@ -694,7 +681,7 @@
     color: #ffffff;
     padding: 10px 18px;
     border-radius: 12px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     z-index: var(--z-toast, 120);
   }
 </style>

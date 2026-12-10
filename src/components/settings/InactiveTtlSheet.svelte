@@ -69,7 +69,7 @@
     margin: 4px 0 14px;
     max-width: 280px;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 19px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     line-height: 1.25;
     color: var(--settings-text-primary, #ffffff);
@@ -90,7 +90,7 @@
     background: transparent;
     color: var(--settings-text-primary, #ffffff);
     font-family: var(--settings-font-body, var(--font-family-base));
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 400;
     cursor: pointer;
     transition: background-color 0.14s, color 0.14s;

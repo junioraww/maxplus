@@ -163,7 +163,7 @@
   }
 
   .psw-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 15px;
     color: var(--text-muted);
     white-space: nowrap;

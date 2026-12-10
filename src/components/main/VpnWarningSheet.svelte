@@ -122,7 +122,7 @@
 
   .title {
     margin: 0 0 8px;
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 700;
     color: var(--text-primary, #ffffff);
     letter-spacing: -0.2px;
@@ -130,7 +130,7 @@
 
   .desc {
     margin: 0 0 16px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     line-height: 1.45;
     color: var(--text-secondary, #9ca3af);
     max-width: 340px;
@@ -160,7 +160,7 @@
   .info-toggle i {
     font-style: normal;
     font-weight: 700;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     line-height: 1;
     font-family: serif;
   }
@@ -183,7 +183,7 @@
 
   .details-text {
     margin: 0;
-    font-size: 13.5px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.5;
     color: var(--text-primary, #e5e7eb);
   }
@@ -204,7 +204,7 @@
     width: 100%;
     height: 48px;
     border-radius: 14px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     border: none;

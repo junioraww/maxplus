@@ -836,7 +836,7 @@
 
   .owner-title {
     color: #ffffff;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
   }
 
@@ -910,7 +910,7 @@
     color: #0f172a;
     padding: 8px 16px;
     border-radius: 20px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     text-decoration: none;
     z-index: var(--z-floating, 5);
@@ -938,7 +938,7 @@
   .reaction-emo-btn {
     background: transparent;
     border: none;
-    font-size: 24px;
+    font-size: var(--font-size-title-1, 24px);
     cursor: pointer;
     transition: transform 0.15s;
     padding: 4px;
@@ -980,14 +980,14 @@
   .stats-header h3 {
     margin: 0;
     color: #fff;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
   }
 
   .close-btn {
     background: transparent;
     border: none;
     color: #aaa;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     cursor: pointer;
   }
 
@@ -1007,18 +1007,18 @@
 
   .stats-user-name {
     color: #fff;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     flex: 1;
   }
 
   .stats-reaction-icon {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
   }
 
   .stats-empty {
     text-align: center;
     padding: 24px 0;
     color: #888;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 </style>

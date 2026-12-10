@@ -850,7 +850,7 @@
     background: transparent;
     border-radius: 16px;
     color: var(--text-secondary, #8e8e93);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -923,7 +923,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     line-height: 1;
     transition: background-color 0.15s, transform 0.12s;
     flex-shrink: 0;
@@ -959,7 +959,7 @@
   }
 
   .category-title {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 700;
     color: var(--text-muted);
     text-transform: uppercase;
@@ -976,7 +976,7 @@
   .emoji-item {
     background: none;
     border: none;
-    font-size: 22px;
+    font-size: var(--font-size-title-1, 24px);
     height: 36px;
     border-radius: 8px;
     display: flex;
@@ -1032,13 +1032,13 @@
     flex: 1;
     background: transparent;
     border: none;
-    color: #fff;
-    font-size: 13px;
+    color: var(--text-primary);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     outline: none;
   }
 
   .search-input-box input::placeholder {
-    color: #636b77;
+    color: var(--text-muted);
   }
 
   .clear-btn {
@@ -1094,24 +1094,24 @@
   }
 
   .pack-tab-item:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: #fff;
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .pack-tab-item.selected {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff;
+    background: var(--bg-active);
+    color: var(--text-primary);
   }
 
   .add-pack-tab {
-    color: #248bfe;
-    background: rgba(36, 139, 254, 0.08);
+    color: var(--accent-primary);
+    background: var(--accent-subtle);
     margin-left: auto;
   }
 
   .add-pack-tab:hover {
-    background: rgba(36, 139, 254, 0.18);
-    color: #fff;
+    background: var(--accent-subtle-hover);
+    color: var(--accent-primary);
   }
 
   .tab-pack-img {
@@ -1122,7 +1122,7 @@
   }
 
   .tab-placeholder {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 700;
     color: var(--text-muted);
   }
@@ -1146,7 +1146,7 @@
   }
 
   .group-title {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
     color: #636b77;
     text-transform: uppercase;
@@ -1204,7 +1204,7 @@
     gap: 10px;
     padding: 40px 0;
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .spinner {
@@ -1259,6 +1259,6 @@
   }
 
   .peek-tag {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
   }
 </style>

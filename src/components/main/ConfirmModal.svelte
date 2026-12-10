@@ -134,11 +134,11 @@
     to { opacity: 0; transform: scale3d(0.92, 0.92, 1); }
   }
   .modal-content { text-align: center; display: flex; flex-direction: column; gap: 8px; }
-  .modal-title { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-primary); }
-  .modal-message { margin: 0; font-size: 14px; color: var(--text-secondary); line-height: 1.45; }
+  .modal-title { margin: 0; font-size: var(--font-size-title-2, 18px); font-weight: 600; color: var(--text-primary); }
+  .modal-message { margin: 0; font-size: var(--font-size-subtitle-dynamic, 14px); color: var(--text-secondary); line-height: 1.45; }
   .modal-actions { display: flex; gap: 10px; margin-top: 24px; }
   .action-btn {
-    flex: 1; height: 44px; border-radius: 22px; border: none; font-size: 14px; font-weight: 600;
+    flex: 1; height: 44px; border-radius: 22px; border: none; font-size: var(--font-size-body-compact, 14px); font-weight: 600;
     cursor: pointer; display: flex; align-items: center; justify-content: center;
     transition: background 0.15s, opacity 0.15s;
   }

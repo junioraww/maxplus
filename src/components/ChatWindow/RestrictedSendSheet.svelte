@@ -1,21 +1,41 @@
 <script context="module">
-  import { writable } from "svelte/store";
+  import { openSheet, dismissLayer } from "$lib/services/layerManager";
+  import RestrictedSendSheetSelf from "./RestrictedSendSheet.svelte";
 
-  export const restrictedSendSheetOpen = writable(false);
+  let activeLayerId = null;
 
   export function openRestrictedSendSheet() {
-    restrictedSendSheetOpen.set(true);
+    if (activeLayerId) return;
+    const res = openSheet(RestrictedSendSheetSelf, {}, {
+      onClose: () => {
+        activeLayerId = null;
+      },
+    });
+    activeLayerId = res.id;
   }
 
   export function closeRestrictedSendSheet() {
-    restrictedSendSheetOpen.set(false);
+    if (activeLayerId) {
+      const id = activeLayerId;
+      activeLayerId = null;
+      dismissLayer(id);
+    }
   }
 </script>
 
 <script>
-  import { fly, fade } from "svelte/transition";
   import { currentUserDetails } from "$lib/stores/api";
   import { showAlert } from "$lib/utils/alert";
+
+  export let close = () => {};
+  export let setBackHandler = null;
+
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      close();
+      return false;
+    });
+  }
 
   function buildInviteLink() {
     const user = $currentUserDetails || {};
@@ -52,83 +72,65 @@
       showAlert("Приглашение скопировано в буфер обмена");
     }
 
-    closeRestrictedSendSheet();
+    close();
   }
 </script>
 
-{#if $restrictedSendSheetOpen}
-  <!-- svelte-ignore a11y-click-events-have-key-events -->
-  <!-- svelte-ignore a11y-no-static-element-interactions -->
-  <div
-    class="restricted-backdrop"
-    transition:fade={{ duration: 160 }}
-    on:click={closeRestrictedSendSheet}
-  >
-    <div
-      class="restricted-sheet"
-      transition:fly={{ y: 240, duration: 220 }}
-      on:click|stopPropagation
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="restricted-send-title"
-    >
-      <div class="sheet-handle"></div>
-      <h2 id="restricted-send-title" class="sheet-title">Хотите написать первым?</h2>
-      <p class="sheet-desc">
-        Вы сможете начать общаться, когда пользователь добавит вас в&nbsp;контакты или&nbsp;напишет вам первым
-      </p>
-      <div class="sheet-actions">
-        <button type="button" class="btn-primary" on:click={handleSendInvite}>
-          Отправить приглашение
-        </button>
-        <button type="button" class="btn-secondary" on:click={closeRestrictedSendSheet}>
-          Не отправлять
-        </button>
-      </div>
-    </div>
+<!-- svelte-ignore a11y-click-events-have-key-events -->
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div
+  class="restricted-sheet"
+  on:click|stopPropagation
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="restricted-send-title"
+>
+  <div class="sheet-handle"></div>
+  <h2 id="restricted-send-title" class="sheet-title">Хотите написать первым?</h2>
+  <p class="sheet-desc">
+    Вы сможете начать общаться, когда пользователь добавит вас в&nbsp;контакты или&nbsp;напишет вам первым
+  </p>
+  <div class="sheet-actions">
+    <button type="button" class="btn-primary" on:click={handleSendInvite}>
+      Отправить приглашение
+    </button>
+    <button type="button" class="btn-secondary" on:click={() => close()}>
+      Не отправлять
+    </button>
   </div>
-{/if}
+</div>
 
 <style>
-  .restricted-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.48);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    z-index: 1200;
-  }
-
   .restricted-sheet {
     width: 100%;
     max-width: 460px;
-    background: var(--bg-secondary, #1f2229);
-    color: var(--text-primary, #ffffff);
+    margin: 0 auto;
+    background: var(--bg-sheet);
+    color: var(--text-primary);
     border-radius: 20px 20px 0 0;
     padding: 10px 20px calc(20px + var(--safe-bottom, 0px));
     box-sizing: border-box;
-    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.28);
+    box-shadow: var(--shadow-elevated);
   }
 
   .sheet-handle {
     width: 36px;
     height: 4px;
     border-radius: 2px;
-    background: var(--border-color, rgba(255, 255, 255, 0.2));
+    background: var(--text-subtle);
     margin: 0 auto 16px;
   }
 
   .sheet-title {
     margin: 0 0 8px;
-    font-size: 19px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     text-align: center;
   }
 
   .sheet-desc {
     margin: 0 0 20px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.45;
     color: var(--text-secondary, #8e8e93);
     text-align: center;
@@ -146,7 +148,7 @@
     height: 46px;
     border-radius: 12px;
     border: none;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     transition: opacity 0.15s ease;

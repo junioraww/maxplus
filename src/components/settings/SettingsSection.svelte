@@ -32,7 +32,7 @@
   .settings-section-title {
     padding: 0 16px 8px;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     line-height: 1.3;
     letter-spacing: 0.2px;
@@ -55,7 +55,7 @@
   .settings-section-footer {
     padding: 8px 16px 0;
     font-family: var(--settings-font-body, var(--font-family-base));
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.4;
     color: var(--settings-text-muted);
   }

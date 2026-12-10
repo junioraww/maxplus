@@ -553,7 +553,7 @@
   }
 
   .header-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: #f0f2f5;
   }
@@ -562,7 +562,7 @@
     background: transparent;
     border: none;
     color: rgba(255, 255, 255, 0.6);
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     cursor: pointer;
     padding: 6px 10px;
     border-radius: 8px;
@@ -644,7 +644,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: rgba(255, 255, 255, 0.7);
   }
 
@@ -652,7 +652,7 @@
     background: rgba(255, 255, 255, 0.1);
     padding: 2px 8px;
     border-radius: 10px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     color: #4da3ff;
   }
@@ -720,7 +720,7 @@
     align-items: center;
     gap: 12px;
     color: rgba(255, 255, 255, 0.6);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .zoom-slider {
@@ -752,7 +752,7 @@
 
   .error-text {
     color: #ff5c5c;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     text-align: center;
   }
 
@@ -770,7 +770,7 @@
     gap: 8px;
     padding: 12px 18px;
     border-radius: 12px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
     border: none;

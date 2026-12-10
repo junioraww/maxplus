@@ -8,7 +8,6 @@
   } from "svelte";
   import { get } from "svelte/store";
   import { registerBackHandler } from "$lib/utils/backButton";
-  import ConfirmModal from "$components/main/ConfirmModal.svelte";
   import Signature from "$components/main/Signature.svelte";
   import Avatar from "$components/main/Avatar.svelte";
   import GroupAdminModal from "$components/chats/GroupAdminModal.svelte";
@@ -28,13 +27,14 @@
   import Switch from "$components/common/Switch.svelte";
   import { switchEnc } from "$components/ChatWindow/e2e";
   import { getChatSettings, getChat } from "$lib/stores/messages";
-  import { openScreen } from "$lib/services/layerManager";
+  import { openScreen, openDialog } from "$lib/services/layerManager";
   import Session, {
     openChat as _openChat,
     openProfile,
     closeChat as _closeChat,
     openAvatarGallery as _openAvatarGallery,
     openSafeAvatarPicker as _openSafeAvatarPicker,
+    openConfirmModal,
   } from "$lib/stores/session";
   import API, {
     currentUser,
@@ -45,15 +45,7 @@
   } from "$lib/stores/api";
   import { requestPresence } from "$lib/stores/presence";
 
-  let showReportLeaveConfirm = false;
-
   function handleProfileBack() {
-    if (showReportLeaveConfirm) { showReportLeaveConfirm = false; return false; }
-    if (showDeleteConfirm) { showDeleteConfirm = false; return false; }
-    if (showPurgeConfirm) { showPurgeConfirm = false; return false; }
-    if (showRemoveMemberConfirm) { showRemoveMemberConfirm = false; return false; }
-    if (showAdminModal) { showAdminModal = false; return false; }
-    if (showJoinRequestsModal) { showJoinRequestsModal = false; return false; }
     if (showMenu) { showMenu = false; return false; }
     if (selectedMemberMenuId) { selectedMemberMenuId = null; return false; }
     if (subview !== "main") {
@@ -232,7 +224,6 @@
   }
 
   let showMenu = false;
-  let showDeleteConfirm = false;
   let memberSearch = "";
 
   $: isGroupChat = chat?.type === "CHAT";
@@ -251,10 +242,6 @@
   let adminModalMember = null;
   let showJoinRequestsModal = false;
   let joinRequests = [];
-  let showRemoveMemberConfirm = false;
-  let memberToRemove = null;
-  let showPurgeConfirm = false;
-  let showRefreshInviteConfirm = false;
   let purgeForAll = false;
   let selectedMemberMenuId = null;
 
@@ -590,7 +577,7 @@
     if (action === "mute")     return toggleMute();
     if (action === "copy")     return copyLink();
     if (action === "settings") return handleEditClick();
-    if (action === "delete")   return showDeleteConfirm = true;
+    if (action === "delete")   return promptDeleteChat();
     if (action === "quit")     return leaveChat();
     if (action === "invite")   return refreshInvite();
   }
@@ -727,14 +714,22 @@
     return true;
   }
 
-  function promptKickMember(member) {
-    memberToRemove = member;
-    showRemoveMemberConfirm = true;
+  async function promptKickMember(member) {
+    if (!member) return;
+    const confirmed = await openConfirmModal({
+      title: "Исключить участника?",
+      message: `Вы действительно хотите исключить ${getMemberName(member)}?`,
+      confirmText: "Исключить",
+      isDangerous: true,
+    });
+    if (confirmed) {
+      await kickConfirmedMember(member);
+    }
   }
 
-  async function kickConfirmedMember() {
-    if (!memberToRemove || !chatId) return;
-    const uId = memberToRemove.contact?.id || memberToRemove.userId || memberToRemove.id || memberToRemove;
+  async function kickConfirmedMember(member) {
+    if (!member || !chatId) return;
+    const uId = member.contact?.id || member.userId || member.id || member;
     try {
       await $API.kickGroupMember(chatId, uId);
       groupMembers = groupMembers.filter(m => {
@@ -748,15 +743,36 @@
       showToast(isChannel ? "Подписчик удален" : "Участник удален");
     } catch (e) {
       showToast("Не удалось удалить участника");
-    } finally {
-      showRemoveMemberConfirm = false;
-      memberToRemove = null;
     }
   }
 
-  function openAdminModal(member) {
-    adminModalMember = member;
-    showAdminModal = true;
+  async function openAdminModal(member) {
+    const res = await openDialog(GroupAdminModal, {
+      chat,
+      chatId,
+      member,
+      isChannel,
+      isOwner: isChannel ? isChannelOwner : isGroupOwner,
+      currentUserId: $currentUser,
+    });
+    if (!res) return;
+    if (res.action === "saved") {
+      onAdminSaved({ detail: res });
+    } else if (res.action === "revoked") {
+      onAdminRevoked({ detail: res });
+    } else if (res.action === "transferred") {
+      onOwnershipTransferred({ detail: res });
+    }
+  }
+
+  async function openJoinRequestsDialog() {
+    showMenu = false;
+    await openDialog(GroupJoinRequestsModal, {
+      chat,
+      chatId,
+      isChannel,
+      onUpdated: onJoinRequestsUpdated,
+    });
   }
 
   async function demoteAdmin(memberId) {
@@ -1117,6 +1133,19 @@
     }
   }
 
+  async function promptPurgeHistory(forAll = false) {
+    purgeForAll = forAll;
+    const confirmed = await openConfirmModal({
+      title: "Очистить историю сообщений?",
+      message: "Все сообщения в этом чате будут безвозвратно удалены.",
+      confirmText: "Очистить",
+      isDangerous: true,
+    });
+    if (confirmed) {
+      await confirmPurgeHistory();
+    }
+  }
+
   async function confirmPurgeHistory() {
     if (!chatId) return;
     try {
@@ -1126,8 +1155,6 @@
       showToast(purgeForAll ? "История очищена для всех" : "История очищена");
     } catch (e) {
       showToast("Ошибка при очистке истории");
-    } finally {
-      showPurgeConfirm = false;
     }
   }
 
@@ -1140,6 +1167,18 @@
   async function quitChannel() {
     await $API.leaveChannel(chat);
     showToast("Вы отписались от канала");
+  }
+
+  async function promptDeleteChat() {
+    const confirmed = await openConfirmModal({
+      title: isChannel ? "Удалить канал?" : "Удалить чат?",
+      message: "Это действие нельзя отменить. Вся история сообщений будет удалена для всех.",
+      confirmText: "Удалить",
+      isDangerous: true,
+    });
+    if (confirmed) {
+      await deleteChat();
+    }
   }
 
   async function deleteChat() {
@@ -1218,8 +1257,31 @@
     }
   }
 
+  async function promptRefreshInvite() {
+    const confirmed = await openConfirmModal({
+      title: "Отозвать ссылку приглашения?",
+      message: "Предыдущая ссылка станет недействительной, и будет создана новая ссылка.",
+      confirmText: "Создать новую",
+      isDangerous: true,
+    });
+    if (confirmed) {
+      await refreshInvite();
+    }
+  }
+
+  async function promptReportAndLeave() {
+    const confirmed = await openConfirmModal({
+      title: "Выйти и пожаловаться?",
+      message: "Вы покинете эту группу, а диалог будет отмечен как спам.",
+      confirmText: "Выйти и пожаловаться",
+      isDangerous: true,
+    });
+    if (confirmed) {
+      await handleReportAndLeave();
+    }
+  }
+
   async function handleReportAndLeave() {
-    showReportLeaveConfirm = false;
     try {
       if (chat?.id) {
         await $API.leaveGroup(chat.id);
@@ -1436,7 +1498,7 @@
 
         <!-- Actions card (matching MAX Screenshot 2 & ep6.java:202-206) -->
         <div class="profile-card">
-          <div class="profile-item-row" on:click={() => { purgeForAll = false; showPurgeConfirm = true; }}>
+          <div class="profile-item-row" on:click={() => promptPurgeHistory(false)}>
             <div class="profile-item-icon">
               <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 22px; height: 22px;"></span>
             </div>
@@ -1458,7 +1520,7 @@
         <!-- Delete Chat/Channel card (matching MAX Screenshot 2) -->
         {#if (isChannel && isChannelOwner) || (isGroupChat && isGroupOwner)}
           <div class="profile-card">
-            <div class="profile-item-row danger" on:click={() => (showDeleteConfirm = true)}>
+            <div class="profile-item-row danger" on:click={promptDeleteChat}>
               <div class="profile-item-icon danger">
                 <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 22px; height: 22px;"></span>
               </div>
@@ -1530,7 +1592,7 @@
                 <div class="profile-item-title link">{chat?.link || "Создание ссылки..."}</div>
                 <div class="profile-item-subtitle">Нажмите для копирования</div>
               </div>
-              <button type="button" class="profile-action-icon-btn" title="Сбросить" on:click|stopPropagation={() => (showRefreshInviteConfirm = true)}>
+              <button type="button" class="profile-action-icon-btn" title="Сбросить" on:click|stopPropagation={promptRefreshInvite}>
                 <span class="mask-icon" style="-webkit-mask-image: url('/icons/reload.svg'); mask-image: url('/icons/reload.svg'); width: 18px; height: 18px;"></span>
               </button>
             </div>
@@ -1655,12 +1717,12 @@
                       <span>Скопировать ссылку</span>
                     </button>
                   {/if}
-                  <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; purgeForAll = false; showPurgeConfirm = true; }}>
+                  <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; promptPurgeHistory(false); }}>
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 18px; height: 18px;"></span>
                     <span>Очистить историю</span>
                   </button>
                   {#if isChannelOwner}
-                    <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; showDeleteConfirm = true; }}>
+                    <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; promptDeleteChat(); }}>
                       <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 18px; height: 18px;"></span>
                       <span>Удалить канал</span>
                     </button>
@@ -1733,24 +1795,24 @@
                     </button>
                   {/if}
                   {#if (isGroupAdmin || isGroupOwner) && chatLink}
-                    <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; showRefreshInviteConfirm = true; }}>
+                    <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; promptRefreshInvite(); }}>
                       <span class="mask-icon" style="-webkit-mask-image: url('/icons/reload.svg'); mask-image: url('/icons/reload.svg'); width: 18px; height: 18px;"></span>
                       <span>Обновить ссылку</span>
                     </button>
                   {/if}
                   {#if (isGroupAdmin || isGroupOwner) && joinRequests.length > 0}
-                    <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; showJoinRequestsModal = true; }}>
+                    <button type="button" class="profile-dropdown-item" on:click={openJoinRequestsDialog}>
                       <span class="mask-icon" style="-webkit-mask-image: url('/icons/user-plus.svg'); mask-image: url('/icons/user-plus.svg'); width: 18px; height: 18px;"></span>
                       <span>Заявки на вступление</span>
                       <span class="profile-menu-badge">{joinRequests.length}</span>
                     </button>
                   {/if}
-                  <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; purgeForAll = false; showPurgeConfirm = true; }}>
+                  <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; promptPurgeHistory(false); }}>
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 18px; height: 18px;"></span>
                     <span>Очистить историю</span>
                   </button>
                   {#if isGroupOwner}
-                    <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; showDeleteConfirm = true; }}>
+                    <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; promptDeleteChat(); }}>
                       <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 18px; height: 18px;"></span>
                       <span>Удалить чат</span>
                     </button>
@@ -1835,11 +1897,11 @@
                       <span>Скопировать ссылку</span>
                     </button>
                   {/if}
-                  <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; purgeForAll = false; showPurgeConfirm = true; }}>
+                  <button type="button" class="profile-dropdown-item" on:click={() => { showMenu = false; promptPurgeHistory(false); }}>
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 18px; height: 18px;"></span>
                     <span>Очистить историю</span>
                   </button>
-                  <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; showDeleteConfirm = true; }}>
+                  <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; promptDeleteChat(); }}>
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 18px; height: 18px;"></span>
                     <span>Удалить чат</span>
                   </button>
@@ -1855,7 +1917,7 @@
             <button
               type="button"
               class="profile-leave-report-large-btn"
-              on:click={() => (showReportLeaveConfirm = true)}
+              on:click={promptReportAndLeave}
             >
               Выйти и пожаловаться
             </button>
@@ -2077,7 +2139,7 @@
         <!-- Danger Actions Card -->
         <div class="profile-card">
           {#if chat}
-            <div class="profile-item-row danger" on:click={() => { purgeForAll = false; showPurgeConfirm = true; }}>
+            <div class="profile-item-row danger" on:click={() => promptPurgeHistory(false)}>
               <div class="profile-item-icon danger">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="3 6 5 6 21 6"></polyline>
@@ -2092,7 +2154,7 @@
 
           {#if isChannel}
             {#if isChannelOwner}
-              <div class="profile-item-row danger" on:click={() => (showDeleteConfirm = true)}>
+              <div class="profile-item-row danger" on:click={promptDeleteChat}>
                 <div class="profile-item-icon danger">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="3 6 5 6 21 6"></polyline>
@@ -2131,7 +2193,7 @@
               </div>
             </div>
           {:else if chat}
-            <div class="profile-item-row danger" on:click={() => (showDeleteConfirm = true)}>
+            <div class="profile-item-row danger" on:click={promptDeleteChat}>
               <div class="profile-item-icon danger">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="3 6 5 6 21 6"></polyline>
@@ -2156,84 +2218,6 @@
     </div>
   {/if}
 </div>
-
-<!-- Modals & Overlays -->
-{#if showAdminModal && adminModalMember}
-  <GroupAdminModal
-    {chatId}
-    member={adminModalMember}
-    isChannel={isChannel}
-    isOwner={isChannel ? isChannelOwner : isGroupOwner}
-    currentUserId={$currentUser}
-    on:close={() => { showAdminModal = false; adminModalMember = null; }}
-    on:saved={onAdminSaved}
-    on:revoked={onAdminRevoked}
-    on:transferOwnership={onOwnershipTransferred}
-  />
-{/if}
-
-{#if showJoinRequestsModal}
-  <GroupJoinRequestsModal
-    {chatId}
-    isChannel={isChannel}
-    on:close={() => (showJoinRequestsModal = false)}
-    on:updated={onJoinRequestsUpdated}
-  />
-{/if}
-
-{#if showDeleteConfirm}
-  <ConfirmModal
-    title={isChannel ? "Удалить канал?" : "Удалить чат?"}
-    message="Это действие нельзя отменить. Вся история сообщений будет удалена для всех."
-    confirmText="Удалить"
-    isDanger={true}
-    on:confirm={deleteChat}
-    on:cancel={() => (showDeleteConfirm = false)}
-  />
-{/if}
-
-{#if showPurgeConfirm}
-  <ConfirmModal
-    title="Очистить историю сообщений?"
-    message="Все сообщения в этом чате будут безвозвратно удалены."
-    confirmText="Очистить"
-    isDanger={true}
-    on:confirm={confirmPurgeHistory}
-    on:cancel={() => (showPurgeConfirm = false)}
-  />
-{/if}
-
-{#if showRemoveMemberConfirm && memberToRemove}
-  <ConfirmModal
-    title="Исключить участника?"
-    message="Вы действительно хотите исключить {getMemberName(memberToRemove)}?"
-    confirmText="Исключить"
-    isDanger={true}
-    on:confirm={kickConfirmedMember}
-    on:cancel={() => { showRemoveMemberConfirm = false; memberToRemove = null; }}
-  />
-{/if}
-
-{#if showRefreshInviteConfirm}
-  <ConfirmModal
-    title="Отозвать ссылку приглашения?"
-    message="Предыдущая ссылка станет недействительной, и будет создана новая ссылка."
-    confirmText="Создать новую"
-    on:confirm={() => { showRefreshInviteConfirm = false; refreshInvite(); }}
-    on:cancel={() => (showRefreshInviteConfirm = false)}
-  />
-{/if}
-
-{#if showReportLeaveConfirm}
-  <ConfirmModal
-    title="Выйти и пожаловаться?"
-    message="Вы покинете эту группу, а диалог будет отмечен как спам."
-    confirmText="Выйти и пожаловаться"
-    isDanger={true}
-    on:confirm={handleReportAndLeave}
-    on:cancel={() => (showReportLeaveConfirm = false)}
-  />
-{/if}
 
 <style>
   .profile-window {
@@ -2276,7 +2260,7 @@
 
   .profile-toolbar-title {
     color: var(--profile-text-primary, #ffffff);
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     line-height: 22px;
     font-weight: 600;
     flex: 1;
@@ -2375,7 +2359,7 @@
   .profile-hero-title {
     margin: 0;
     color: var(--profile-text-primary, #ffffff);
-    font-size: 22px;
+    font-size: var(--font-size-title-1, 24px);
     line-height: 28px;
     font-weight: 600;
     text-align: center;
@@ -2386,7 +2370,7 @@
   .profile-hero-subtitle {
     margin-top: 4px;
     color: var(--profile-text-secondary, #8e8e93);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 18px;
     font-weight: 400;
     display: flex;
@@ -2405,7 +2389,7 @@
     border-radius: 12px;
     background: rgba(0, 122, 255, 0.14);
     color: var(--profile-primary-blue, #007aff);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     border: none;
     cursor: pointer;
@@ -2476,7 +2460,7 @@
 
   .profile-action-tile-label {
     color: var(--profile-primary-blue, #007aff);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     line-height: 15px;
     text-align: center;
@@ -2500,7 +2484,7 @@
     background: var(--profile-primary-blue, #007aff);
     color: #ffffff;
     border: none;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     transition: opacity 0.15s, transform 0.1s;
@@ -2537,7 +2521,7 @@
   }
 
   .profile-card-caption {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--profile-primary-blue, #007aff);
     padding: 6px 6px 2px 6px;
@@ -2545,7 +2529,7 @@
   }
 
   .profile-section-title-outside {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--profile-text-secondary, #8e8e93);
     text-transform: uppercase;
@@ -2596,7 +2580,7 @@
   }
 
   .profile-member-role-text {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--profile-text-secondary, #8e8e93);
     margin-right: 4px;
     flex-shrink: 0;
@@ -2630,13 +2614,13 @@
   }
 
   .profile-item-caption {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--profile-text-secondary, #8e8e93);
     font-weight: 400;
   }
 
   .profile-item-body-text {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     line-height: 21px;
     color: var(--profile-text-primary, #ffffff);
     word-break: break-word;
@@ -2644,7 +2628,7 @@
   }
 
   .profile-item-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     line-height: 21px;
     font-weight: 500;
     color: var(--profile-text-primary, #ffffff);
@@ -2658,7 +2642,7 @@
   }
 
   .profile-item-subtitle {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 17px;
     color: var(--profile-text-secondary, #8e8e93);
     overflow: hidden;
@@ -2686,7 +2670,7 @@
     background: transparent;
     border: none;
     color: var(--profile-primary-blue, #007aff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.12s;
@@ -2726,12 +2710,12 @@
   }
 
   .profile-seg-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
   }
 
   .profile-seg-sub {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     opacity: 0.8;
   }
 
@@ -2749,7 +2733,7 @@
     border: none;
     outline: none;
     color: var(--profile-text-primary, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-family: inherit;
   }
 
@@ -2759,7 +2743,7 @@
 
   .profile-item-hint {
     padding: 0 16px 10px 16px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--profile-text-secondary, #8e8e93);
   }
 
@@ -2769,7 +2753,7 @@
     border: none;
     background: var(--profile-primary-blue, #007aff);
     color: #ffffff;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.12s, transform 0.1s;
@@ -2797,7 +2781,7 @@
   }
 
   .profile-status-badge {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     padding: 2px 6px;
     border-radius: 6px;
@@ -2826,7 +2810,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    z-index: 100;
+    z-index: var(--z-dropdown, 90);
     border: none;
     box-sizing: border-box;
   }
@@ -2837,7 +2821,7 @@
     gap: 12px;
     padding: 10px 14px;
     color: var(--profile-text-primary, #ffffff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     border-radius: 10px;
@@ -2850,7 +2834,7 @@
   }
 
   .profile-dropdown-item:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-hover);
   }
 
   .profile-dropdown-item.danger {
@@ -2858,15 +2842,15 @@
   }
 
   .profile-dropdown-item.danger:hover {
-    background: rgba(255, 59, 48, 0.14);
+    background: var(--status-danger-subtle);
   }
 
   .profile-menu-badge {
     margin-left: auto;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
     background: var(--profile-primary-blue, #007aff);
-    color: #ffffff;
+    color: var(--accent-contrast, #ffffff);
     padding: 2px 7px;
     border-radius: 10px;
   }
@@ -2878,14 +2862,15 @@
     transform: translateX(-50%);
     width: auto !important;
     max-width: min(400px, 90%);
-    background: rgba(33, 35, 44, 0.95);
-    border: none;
-    color: #ffffff;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-card);
+    color: var(--text-primary);
     padding: 10px 20px;
     border-radius: 24px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
-    z-index: 120;
+    z-index: var(--z-toast, 120);
     pointer-events: none;
     white-space: nowrap;
   }
@@ -2911,8 +2896,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #ffffff;
-    z-index: 5;
+    color: var(--accent-contrast, #ffffff);
+    z-index: var(--z-floating, 5);
     pointer-events: none;
     transition: transform 0.15s ease, opacity 0.15s ease;
   }
@@ -2936,7 +2921,7 @@
   .profile-field-clear-btn {
     background: transparent;
     border: none;
-    color: rgba(255, 255, 255, 0.45);
+    color: var(--icon-muted);
     padding: 4px;
     border-radius: 50%;
     display: flex;
@@ -2948,13 +2933,13 @@
   }
 
   .profile-field-clear-btn:hover {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+    background: var(--bg-hover);
   }
 
   .profile-item-trailing {
-    font-size: 14px;
-    color: rgba(255, 255, 255, 0.5);
+    font-size: var(--font-size-subtitle-dynamic, 14px);
+    color: var(--text-muted);
     margin-right: 4px;
     flex-shrink: 0;
   }
@@ -2970,7 +2955,7 @@
     background: transparent;
     border: none;
     color: var(--text-primary, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     outline: none;
     padding: 0;
@@ -2985,7 +2970,7 @@
     background: transparent;
     border: none;
     color: var(--text-primary, #ffffff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.4;
     outline: none;
     padding: 0;

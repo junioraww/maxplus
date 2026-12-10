@@ -11,7 +11,6 @@
   } from "$lib/crypto/asymmetric";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { openSheet } from "$lib/services/layerManager";
-  import { registerBackHandler } from "$lib/utils/backButton";
   import { showAlert } from "$lib/utils/alert";
   import { parseApiError } from "$lib/utils/errors";
   import QRScannerModal from "$components/main/QRScannerModal.svelte";
@@ -19,6 +18,7 @@
   export let chat;
   export let chatSettings;
   export let close = null;
+  export let setBackHandler = null;
   export let onActivated = null;
 
   const dispatch = createEventDispatcher();
@@ -29,7 +29,17 @@
   let busy = false;
   let errorText = "";
   let fullscreenQr = false;
-  let unregisterBack = null;
+
+  $: if (setBackHandler) {
+    setBackHandler(() => {
+      if (fullscreenQr) {
+        fullscreenQr = false;
+        return false;
+      }
+      if (close) close(false);
+      return false;
+    });
+  }
 
   function b64ToBytes(b64) {
     const bin = atob(b64);
@@ -87,25 +97,10 @@
   onMount(() => {
     setBrightness(1.0);
     startInitQr();
-    unregisterBack = registerBackHandler(() => {
-      if (fullscreenQr) {
-        fullscreenQr = false;
-        return true;
-      }
-      if (close) {
-        close(false);
-        return true;
-      }
-      return false;
-    });
   });
 
   onDestroy(() => {
     setBrightness(-1.0);
-    if (unregisterBack) {
-      unregisterBack();
-      unregisterBack = null;
-    }
   });
 
   function openScanner() {
@@ -273,13 +268,13 @@
 
   .qr-title {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
   }
 
   .qr-sub {
     margin: 6px 0 0;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: rgba(255, 255, 255, 0.65);
     line-height: 1.35;
   }
@@ -314,7 +309,7 @@
     bottom: 0;
     width: 100vw;
     height: 100vh;
-    z-index: 99999;
+    z-index: var(--z-modal, 9);
     background: #ffffff;
     display: flex;
     flex-direction: column;
@@ -349,7 +344,7 @@
 
   .qr-loading {
     color: #222;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .qr-fp-box {
@@ -363,12 +358,12 @@
   }
 
   .qr-fp-label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: rgba(255, 255, 255, 0.6);
   }
 
   .qr-fp-emojis {
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     letter-spacing: 3px;
   }
 
@@ -378,7 +373,7 @@
     color: #fca5a5;
     border-radius: 12px;
     padding: 10px 12px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .qr-actions {
@@ -391,7 +386,7 @@
     border: none;
     border-radius: 12px;
     padding: 12px 16px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
   }

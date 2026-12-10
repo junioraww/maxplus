@@ -1,7 +1,6 @@
 <script>
   import { createEventDispatcher, onMount } from "svelte";
   import { fade } from "svelte/transition";
-  import { activeThemeId } from "$lib/stores/theme";
 
   export let selectedCode = "+7";
 
@@ -139,7 +138,6 @@
 
 <div
   class="backdrop"
-  class:dark-theme={$activeThemeId === "dark"}
   in:fade={{ duration: 160 }}
   out:fade={{ duration: 160 }}
   on:click={close}
@@ -198,7 +196,7 @@
     inset: 0;
     width: 100%;
     max-width: 100vw;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--bg-overlay);
     z-index: var(--z-modal, 7);
     display: flex;
     flex-direction: column;
@@ -207,7 +205,7 @@
   }
 
   .sheet {
-    background: #ffffff;
+    background: var(--bg-sheet);
     border-radius: 20px 20px 0 0;
     width: 100%;
     max-width: 100vw;
@@ -219,7 +217,7 @@
     transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1), height 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
     will-change: transform, height;
     box-sizing: border-box;
-    color: #000000;
+    color: var(--text-primary);
     overflow-x: hidden;
   }
 
@@ -248,7 +246,7 @@
   .drag-handle {
     width: 40px;
     height: 4px;
-    background: #d1d1d6;
+    background: var(--text-subtle);
     border-radius: 2px;
   }
 
@@ -264,15 +262,15 @@
     border-radius: 12px;
     border: none;
     outline: none;
-    background: #eff0f4;
-    color: #000000;
-    font-size: 16px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: var(--font-size-body);
     font-family: inherit;
     box-sizing: border-box;
   }
 
   .search-input::placeholder {
-    color: #8e8e93;
+    color: var(--text-muted);
   }
 
   .country-list {
@@ -302,11 +300,11 @@
   }
 
   .country-item:active {
-    background: #f2f2f7;
+    background: var(--bg-active);
   }
 
   .flag {
-    font-size: 24px;
+    font-size: var(--font-size-title-1);
     margin-right: 14px;
     line-height: 1;
     display: inline-flex;
@@ -317,18 +315,18 @@
   .name {
     flex: 1;
     min-width: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body);
     font-weight: 500;
-    color: #000000;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .code {
-    font-size: 16px;
+    font-size: var(--font-size-body);
     font-weight: 400;
-    color: #8e8e93;
+    color: var(--text-muted);
     flex-shrink: 0;
     margin-left: 12px;
   }
@@ -336,29 +334,7 @@
   .empty {
     padding: 36px 0;
     text-align: center;
-    color: #8e8e93;
-    font-size: 15px;
-  }
-
-  .backdrop.dark-theme .sheet {
-    background: #1c1d22;
-    color: #ffffff;
-  }
-
-  .backdrop.dark-theme .drag-handle {
-    background: #505260;
-  }
-
-  .backdrop.dark-theme .search-input {
-    background: #282932;
-    color: #ffffff;
-  }
-
-  .backdrop.dark-theme .name {
-    color: #ffffff;
-  }
-
-  .backdrop.dark-theme .country-item:active {
-    background: #252630;
+    color: var(--text-muted);
+    font-size: var(--font-size-body-compact);
   }
 </style>

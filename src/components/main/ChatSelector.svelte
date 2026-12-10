@@ -85,13 +85,13 @@
   h3 {
     margin: 0;
     color: #fff;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
   }
   .icon-btn {
     background: none;
     border: none;
     color: #999;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     cursor: pointer;
     padding: 10px;
   }
@@ -128,7 +128,7 @@
     justify-content: center;
     color: #1e1e1e;
     font-weight: bold;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     transition: 0.2s;
   }
   .checkbox.checked {

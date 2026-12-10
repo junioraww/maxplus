@@ -237,7 +237,7 @@
 
   /* Title text matching g9k.j in MAX-decompiled (15px semibold) */
   .call-title-text {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     line-height: 1.25;
     color: var(--msg-bubble-in-text, var(--text-primary, #ffffff));
@@ -261,7 +261,7 @@
 
   /* Subtitle matching g9k.t in MAX-decompiled (13px secondary) */
   .call-subtitle-text {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.2;
     color: var(--text-secondary, rgba(255, 255, 255, 0.6));
     white-space: nowrap;

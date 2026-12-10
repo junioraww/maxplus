@@ -819,7 +819,7 @@
 
   .toolbar-title {
     margin: 0;
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     line-height: 24px;
     color: var(--text-primary, #ffffff);
     white-space: nowrap;
@@ -950,7 +950,7 @@
   }
 
   .selection-count {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--text-primary);
   }

@@ -53,7 +53,7 @@
     padding: 0 10px;
     display: inline-flex;
     align-items: center;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     gap: 4px;
     cursor: pointer;
     color: var(--reaction-chip-text, rgba(255, 255, 255, 0.92));
@@ -81,12 +81,12 @@
   }
 
   .reaction-bubble-chip .emoji {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     line-height: 1;
   }
 
   .reaction-bubble-chip .amount {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     line-height: 1;
   }

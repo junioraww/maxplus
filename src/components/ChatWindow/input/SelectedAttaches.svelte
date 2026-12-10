@@ -242,7 +242,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     cursor: pointer;
     z-index: var(--z-header, 4);
     opacity: 1;
@@ -280,7 +280,7 @@
   }
 
   .upload-progress-pct {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     font-weight: 700;
     color: var(--accent-contrast, #ffffff);
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
@@ -307,11 +307,11 @@
   }
 
   .file-icon {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
   }
 
   .file-name {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     color: #aaa;
     max-width: 60px;
     white-space: nowrap;

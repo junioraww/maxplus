@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { openChat, get as sessionGet } from "$lib/stores/session";
+  import { openChat, openConfirmModal, get as sessionGet } from "$lib/stores/session";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { currentUser } from "$lib/stores/api";
   import API from "$lib/stores/api";
@@ -17,7 +17,8 @@
   } from "$lib/stores/webapp";
   import { createBridgeClient } from "$lib/webapp/bridge";
   import { processMaxLink, resolveWebAppUrl } from "$lib/utils/maxLink";
-  import ConfirmModal from "$components/main/ConfirmModal.svelte";
+  import WebAppSubModal from "$components/webapp/WebAppSubModal.svelte";
+  import { openDialog } from "$lib/services/layerManager";
   import { registerBackHandler } from "$lib/utils/backButton";
 
   export let app;
@@ -37,16 +38,6 @@
       })()
     : "";
   let showMenu = false;
-  let showConfirmClose = false;
-  let showPhoneConfirm = false;
-  let customPhoneInput = "";
-  let phoneResolvePromise = null;
-  let showSettingsModal = false;
-  let showReportModal = false;
-  let showShortcutModal = false;
-
-  let reportReason = "spam";
-  let reportDetails = "";
 
   let isDragging = false;
   let startY = 0;
@@ -288,16 +279,31 @@
       onClosingBehaviorChange: (needed) => {
         updateAppMeta(app.id, { needConfirmation: needed });
       },
-      onPhoneRequested: async (botId) => {
-        if (phoneResolvePromise) {
-          phoneResolvePromise(null);
-          phoneResolvePromise = null;
+      onPhoneRequested: async () => {
+        const result = await openDialog(WebAppSubModal, { mode: "phone", app });
+        if (!result?.confirmed) return null;
+        const customPhone = result.customPhone || "";
+        try {
+          if (customPhone) {
+            return {
+              phone: customPhone,
+              authDate: String(Math.floor(Date.now() / 1000)),
+            };
+          }
+          const raw = await $API.sharePhoneWithBot(app.botId);
+          const res = raw?.payload || raw;
+          if (!res || raw?.error || res?.error || !res?.phone) {
+            return { error: true };
+          }
+          const authDateVal = res.authDate ?? res.auth_date;
+          return {
+            phone: String(res.phone),
+            hash: res.hash != null ? String(res.hash) : undefined,
+            authDate: authDateVal != null ? String(authDateVal) : undefined,
+          };
+        } catch {
+          return { error: true };
         }
-        return new Promise((resolve) => {
-          phoneResolvePromise = resolve;
-          customPhoneInput = "";
-          showPhoneConfirm = true;
-        });
       },
       onOpenLink: async (url) => {
         await handleOpenTargetUrl(url);
@@ -389,17 +395,21 @@
     }
   }
 
-  function handleClose() {
+  async function handleClose() {
     if (app.needConfirmation) {
-      showConfirmClose = true;
+      const confirmed = await openConfirmModal({
+        title: "Закрыть приложение?",
+        message: "Несохраненные данные могут быть потеряны.",
+        confirmText: "Закрыть",
+        cancelText: "Отмена",
+        isDangerous: true,
+      });
+      if (confirmed) {
+        closeMiniApp(app.id);
+      }
     } else {
       closeMiniApp(app.id);
     }
-  }
-
-  function handleConfirmClose() {
-    showConfirmClose = false;
-    closeMiniApp(app.id);
   }
 
   function handleLeftBtnClick() {
@@ -414,49 +424,6 @@
     }
   }
 
-  async function handleConfirmPhone() {
-    showPhoneConfirm = false;
-    const customPhone = customPhoneInput.trim();
-    customPhoneInput = "";
-    try {
-      if (customPhone) {
-        if (phoneResolvePromise) {
-          phoneResolvePromise({
-            phone: customPhone,
-            authDate: String(Math.floor(Date.now() / 1000)),
-          });
-        }
-        return;
-      }
-      const raw = await $API.sharePhoneWithBot(app.botId);
-      const res = raw?.payload || raw;
-      if (!res || raw?.error || res?.error || !res?.phone) {
-        if (phoneResolvePromise) phoneResolvePromise({ error: true });
-        return;
-      }
-      const authDateVal = res.authDate ?? res.auth_date;
-      if (phoneResolvePromise) {
-        phoneResolvePromise({
-          phone: String(res.phone),
-          hash: res.hash != null ? String(res.hash) : undefined,
-          authDate: authDateVal != null ? String(authDateVal) : undefined,
-        });
-      }
-    } catch {
-      if (phoneResolvePromise) phoneResolvePromise({ error: true });
-    } finally {
-      phoneResolvePromise = null;
-    }
-  }
-
-  function handleCancelPhone() {
-    showPhoneConfirm = false;
-    if (phoneResolvePromise) {
-      phoneResolvePromise(null);
-      phoneResolvePromise = null;
-    }
-  }
-
   function handleShowBot() {
     showMenu = false;
     const botChatId = app.chatId || (Number($currentUser) ^ Number(app.botId));
@@ -465,7 +432,15 @@
 
   function handleOpenSettings() {
     showMenu = false;
-    showSettingsModal = true;
+    openDialog(WebAppSubModal, {
+      mode: "settings",
+      app,
+      onClearStorage: () => {
+        bridge?.handleIncomingMessage("WebAppDeviceStorageClear", {});
+        bridge?.handleIncomingMessage("WebAppSecureStorageClear", {});
+        alert("Данные приложения очищены");
+      },
+    });
   }
 
   function handleRefresh() {
@@ -475,7 +450,12 @@
 
   function handleOpenShortcutModal() {
     showMenu = false;
-    showShortcutModal = true;
+    openDialog(WebAppSubModal, {
+      mode: "shortcut",
+      app,
+      onDownloadShortcut: handleDownloadDesktopShortcut,
+      onCopyLink: handleCopyLink,
+    });
   }
 
   async function handleCopyLink() {
@@ -487,7 +467,6 @@
         alert("Не удалось скопировать ссылку");
       }
     }
-    showShortcutModal = false;
   }
 
   function handleDownloadDesktopShortcut() {
@@ -499,7 +478,6 @@
     a.download = `${app.title}.desktop`;
     a.click();
     URL.revokeObjectURL(a.href);
-    showShortcutModal = false;
   }
 
   async function handleTerms() {
@@ -515,14 +493,10 @@
 
   function handleOpenReport() {
     showMenu = false;
-    reportReason = "spam";
-    reportDetails = "";
-    showReportModal = true;
-  }
-
-  function handleSubmitReport() {
-    showReportModal = false;
-    alert("Жалоба отправлена на рассмотрение модераторам");
+    openDialog(WebAppSubModal, {
+      mode: "report",
+      app,
+    });
   }
 
   function closeMenuBackdrop(e) {
@@ -753,131 +727,6 @@
   </div>
 </div>
 
-{#if showConfirmClose}
-  <ConfirmModal
-    title="Закрыть приложение?"
-    message="Несохраненные данные могут быть потеряны."
-    confirmText="Закрыть"
-    cancelText="Отмена"
-    isDangerous={true}
-    on:confirm={handleConfirmClose}
-    on:cancel={() => (showConfirmClose = false)}
-  />
-{/if}
-
-{#if showPhoneConfirm}
-  <ConfirmModal
-    title="Передать номер телефона?"
-    message="Мини-приложение запрашивает ваш номер телефона для авторизации. Оставьте поле пустым, чтобы отправить номер аккаунта."
-    confirmText="Поделиться"
-    cancelText="Отклонить"
-    isDangerous={false}
-    on:confirm={handleConfirmPhone}
-    on:cancel={handleCancelPhone}
-  >
-    <input
-      type="tel"
-      class="phone-confirm-input"
-      bind:value={customPhoneInput}
-      placeholder="Свой номер (опционально, +7...)"
-      autocomplete="tel"
-      on:keydown={(e) => e.key === "Enter" && handleConfirmPhone()}
-    />
-  </ConfirmModal>
-{/if}
-
-{#if showSettingsModal}
-  <div class="modal-backdrop" on:click={() => (showSettingsModal = false)}>
-    <div class="modal-card" on:click|stopPropagation>
-      <h4>Настройки приложения</h4>
-      <p class="modal-subtext">ID бота: {app.botId}</p>
-      <div class="modal-actions-col">
-        <button
-          class="modal-btn danger"
-          on:click={() => {
-            bridge?.handleIncomingMessage("WebAppDeviceStorageClear", {});
-            bridge?.handleIncomingMessage("WebAppSecureStorageClear", {});
-            showSettingsModal = false;
-            alert("Данные приложения очищены");
-          }}
-        >
-          Очистить память приложения
-        </button>
-        <button class="modal-btn" on:click={() => (showSettingsModal = false)}>
-          Закрыть
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if showShortcutModal}
-  <div class="modal-backdrop" on:click={() => (showShortcutModal = false)}>
-    <div class="modal-card" on:click|stopPropagation>
-      <h4>Добавить ярлык</h4>
-      <p class="modal-subtext">{app.title}</p>
-      <div class="modal-actions-col">
-        <button class="modal-btn primary" on:click={handleDownloadDesktopShortcut}>
-          Скачать файл ярлыка (.desktop)
-        </button>
-        <button class="modal-btn" on:click={handleCopyLink}>
-          Скопировать ссылку
-        </button>
-        <button class="modal-btn" on:click={() => (showShortcutModal = false)}>
-          Отмена
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if showReportModal}
-  <div class="modal-backdrop" on:click={() => (showReportModal = false)}>
-    <div class="modal-card" on:click|stopPropagation>
-      <h4>Пожаловаться на приложение</h4>
-      <p class="modal-subtext">Выберите причину жалобы:</p>
-      <div class="report-reasons">
-        <label class="reason-label">
-          <input type="radio" bind:group={reportReason} value="spam" />
-          <span>Спам и реклама</span>
-        </label>
-        <label class="reason-label">
-          <input type="radio" bind:group={reportReason} value="fraud" />
-          <span>Мошенничество или вредоносный код</span>
-        </label>
-        <label class="reason-label">
-          <input type="radio" bind:group={reportReason} value="content" />
-          <span>Неприемлемый или опасный контент</span>
-        </label>
-        <label class="reason-label">
-          <input type="radio" bind:group={reportReason} value="copyright" />
-          <span>Нарушение авторских прав</span>
-        </label>
-        <label class="reason-label">
-          <input type="radio" bind:group={reportReason} value="other" />
-          <span>Другое</span>
-        </label>
-      </div>
-
-      <textarea
-        class="report-textarea"
-        bind:value={reportDetails}
-        placeholder="Опишите подробнее (необязательно)"
-        rows="3"
-      ></textarea>
-
-      <div class="modal-actions-row">
-        <button class="modal-btn" on:click={() => (showReportModal = false)}>
-          Отмена
-        </button>
-        <button class="modal-btn danger-filled" on:click={handleSubmitReport}>
-          Пожаловаться
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}
-
 <style>
   .sheet-container {
     position: fixed;
@@ -973,7 +822,7 @@
   }
 
   .sheet-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -1020,7 +869,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    z-index: 20;
+    z-index: var(--z-dropdown, 90);
   }
 
   .menu-item {
@@ -1031,7 +880,7 @@
     border: none;
     background: transparent;
     color: var(--dropout-text, var(--text-primary));
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     border-radius: 8px;
     cursor: pointer;
     text-align: left;
@@ -1077,15 +926,15 @@
     align-items: center;
     justify-content: center;
     gap: 16px;
-    color: #888d96;
-    font-size: 14px;
+    color: var(--text-muted);
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .spinner {
     width: 32px;
     height: 32px;
-    border: 3px solid rgba(255, 255, 255, 0.15);
-    border-top-color: #3b82f6;
+    border: 3px solid var(--border-subtle);
+    border-top-color: var(--accent-primary);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
@@ -1098,160 +947,18 @@
 
   .retry-btn {
     padding: 8px 20px;
-    background: #2563eb;
-    color: #fff;
+    background: var(--accent-primary);
+    color: var(--accent-contrast, #ffffff);
     border: none;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
-  }
-
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.65);
-    z-index: var(--z-modal, 7);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-  }
-
-  .modal-card {
-    width: 100%;
-    max-width: 380px;
-    background: #202225;
-    border-radius: 14px;
-    padding: 20px;
-    color: #fff;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
-  .modal-card h4 {
-    margin: 0 0 6px 0;
-    font-size: 16px;
-  }
-
-  .modal-subtext {
-    color: #9ca3af;
-    font-size: 13px;
-    margin: 0 0 16px 0;
-  }
-
-  .phone-confirm-input {
-    width: 100%;
-    height: 42px;
-    box-sizing: border-box;
-    margin-top: 8px;
-    padding: 0 14px;
-    border-radius: 12px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
-    background: var(--bg-pill, rgba(255, 255, 255, 0.08));
-    color: var(--text-primary, #ffffff);
-    font-size: 16px;
-    text-align: center;
-    outline: none;
-    transition: border-color 0.15s ease;
-  }
-
-  .phone-confirm-input:focus {
-    border-color: var(--accent-primary, #3b82f6);
-  }
-
-  .modal-actions-col {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .modal-actions-row {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-top: 16px;
-  }
-
-  .modal-btn {
-    padding: 10px 16px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #e5e7eb;
-    border: none;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 0.15s ease;
-  }
-
-  .modal-btn:hover {
-    background: rgba(255, 255, 255, 0.14);
-  }
-
-  .modal-btn.primary {
-    background: #2563eb;
-    color: #fff;
-  }
-
-  .modal-btn.primary:hover {
-    background: #1d4ed8;
-  }
-
-  .modal-btn.danger {
-    background: rgba(239, 68, 68, 0.15);
-    color: #f87171;
-  }
-
-  .modal-btn.danger:hover {
-    background: rgba(239, 68, 68, 0.25);
-  }
-
-  .modal-btn.danger-filled {
-    background: #dc2626;
-    color: #fff;
-  }
-
-  .modal-btn.danger-filled:hover {
-    background: #b91c1c;
-  }
-
-  .report-reasons {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-
-  .reason-label {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 13px;
-    color: #d1d5db;
-    cursor: pointer;
-    padding: 4px 0;
-  }
-
-  .report-textarea {
-    width: 100%;
-    background: #16181a;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 8px;
-    padding: 8px 10px;
-    color: #fff;
-    font-size: 13px;
-    resize: none;
-    box-sizing: border-box;
-    outline: none;
-  }
-
-  .report-textarea:focus {
-    border-color: #3b82f6;
   }
 
   .drag-shield {
     position: absolute;
     inset: 0;
-    z-index: var(--z-modal, 7);
+    z-index: var(--z-modal, 9);
     cursor: grabbing;
     background: transparent;
   }

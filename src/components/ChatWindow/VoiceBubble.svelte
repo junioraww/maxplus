@@ -322,7 +322,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: rgba(255, 255, 255, 0.65);
     min-height: 20px;
   }
@@ -343,7 +343,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     transition: background 0.15s, transform 0.1s;
   }
 

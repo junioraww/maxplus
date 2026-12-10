@@ -66,7 +66,7 @@
     background: transparent;
     border: none;
     color: var(--dropout-text);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     text-align: left;
     padding: 10px 12px;

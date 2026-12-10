@@ -569,14 +569,14 @@
 
   .modal-title {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 700;
     color: var(--text-primary);
     letter-spacing: -0.2px;
   }
 
   .modal-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted);
   }
 
@@ -618,7 +618,7 @@
     background: transparent;
     border-radius: 8px;
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     display: flex;
     align-items: center;
@@ -647,7 +647,7 @@
     background: var(--status-danger-subtle);
     border: 1px solid var(--status-danger);
     color: var(--status-danger);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     display: flex;
     align-items: center;
     gap: 8px;
@@ -692,14 +692,14 @@
 
   .standard-title {
     margin: 0 0 6px;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 700;
     color: var(--text-primary);
   }
 
   .standard-desc {
     margin: 0 0 20px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary);
     max-width: 320px;
     line-height: 1.4;
@@ -722,14 +722,14 @@
     border: none;
     background: transparent;
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     padding: 10px 8px;
     outline: none;
   }
 
   @media (min-width: 640px) {
     .search-input {
-      font-size: 13px;
+      font-size: var(--font-size-subtitle-dynamic, 13px);
     }
   }
 
@@ -811,7 +811,7 @@
 
   .item-title {
     margin-top: 6px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
@@ -845,7 +845,7 @@
   }
 
   .input-label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     color: var(--text-secondary);
     display: block;
@@ -870,7 +870,7 @@
     border-radius: 10px;
     color: var(--accent-primary);
     font-family: var(--font-family-mono);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     padding: 10px 12px;
     outline: none;
     letter-spacing: 0.5px;
@@ -878,7 +878,7 @@
 
   @media (min-width: 640px) {
     .uid-field {
-      font-size: 13px;
+      font-size: var(--font-size-subtitle-dynamic, 13px);
     }
   }
 
@@ -887,7 +887,7 @@
     background: var(--bg-pill);
     border-radius: 10px;
     color: var(--text-primary);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     padding: 0 14px;
     cursor: pointer;
@@ -925,14 +925,14 @@
 
   .preview-name {
     display: block;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .preview-author {
     display: block;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--text-muted);
   }
 
@@ -945,7 +945,7 @@
 
   .instructions-title {
     margin: 0 0 10px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 700;
     color: var(--text-primary);
   }
@@ -953,7 +953,7 @@
   .instructions-list {
     margin: 0;
     padding-left: 20px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary);
     line-height: 1.6;
   }
@@ -965,7 +965,7 @@
     border-radius: 12px;
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     display: flex;
     align-items: center;
@@ -998,7 +998,7 @@
     border-radius: 12px;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
   }
@@ -1010,7 +1010,7 @@
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    z-index: 10;
+    z-index: var(--z-sheet, 7);
   }
 
   .preview-sheet {
@@ -1034,7 +1034,7 @@
 
   .preview-sheet-title {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 700;
     color: var(--text-primary);
   }
@@ -1043,7 +1043,7 @@
     background: transparent;
     border: none;
     color: var(--icon-muted);
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     cursor: pointer;
     padding: 4px;
   }
@@ -1067,7 +1067,7 @@
 
   .sheet-desc {
     margin: 0 0 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: rgba(255, 255, 255, 0.6);
     text-align: center;
     max-width: 320px;
@@ -1076,7 +1076,7 @@
   .sheet-meta {
     display: flex;
     gap: 16px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: rgba(255, 255, 255, 0.4);
     margin-bottom: 20px;
   }
@@ -1092,7 +1092,7 @@
     position: absolute;
     inset: 0;
     background: rgba(14, 14, 18, 0.96);
-    z-index: 20;
+    z-index: var(--z-modal, 9);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1101,7 +1101,7 @@
   }
 
   .apply-text {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: #38bdf8;
     margin: 0;

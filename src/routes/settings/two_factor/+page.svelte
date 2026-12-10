@@ -487,13 +487,13 @@
 
   .card-title {
     margin: 0;
-    font-size: 1.2rem;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     color: var(--settings-text-primary, var(--text-primary));
   }
 
   .step-indicator {
-    font-size: 0.8rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     text-transform: uppercase;
     letter-spacing: 0.5px;
     color: var(--settings-accent, var(--accent-primary));
@@ -502,7 +502,7 @@
 
   .status {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: var(--font-size-headline, 17px);
   }
 
   .status.success {
@@ -517,7 +517,7 @@
     margin: 0;
     color: var(--settings-text-secondary, var(--text-secondary));
     line-height: 1.5;
-    font-size: 0.92rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
   }
 
   .info-list {
@@ -539,14 +539,14 @@
 
   .info-label {
     color: var(--settings-text-muted, var(--text-muted));
-    font-size: 0.88rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     white-space: nowrap;
     flex-shrink: 0;
   }
 
   .info-val {
     color: var(--settings-text-primary, var(--text-primary));
-    font-size: 0.92rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     word-break: break-all;
     text-align: right;
   }
@@ -558,7 +558,7 @@
   }
 
   .field label {
-    font-size: 0.85rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--settings-text-muted, var(--text-muted));
   }
 
@@ -570,7 +570,7 @@
     color: var(--settings-text-primary, var(--text-primary));
     padding: 13px 14px;
     box-sizing: border-box;
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     outline: none;
     transition: border-color 0.15s, background 0.15s;
   }
@@ -590,7 +590,7 @@
     width: 100%;
     height: 44px;
     border-radius: 12px;
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     transition: transform 0.12s, opacity 0.15s, background 0.15s;
   }
 
@@ -645,13 +645,13 @@
 
   .cooldown-text {
     text-align: center;
-    font-size: 0.85rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--settings-text-muted);
   }
 
   .status-msg {
     color: var(--settings-text-muted);
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
   }
 
   @media (max-width: 400px) {

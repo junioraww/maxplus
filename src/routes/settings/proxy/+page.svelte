@@ -549,7 +549,7 @@
   .tab-header h1 {
     margin: 0;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--settings-text-primary);
   }
@@ -605,13 +605,13 @@
   }
 
   .status-title {
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--settings-text-primary, var(--text-primary));
   }
 
   .status-badge {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
     padding: 2px 8px;
     border-radius: 6px;
@@ -626,7 +626,7 @@
   }
 
   .status-sub {
-    font-size: 0.8rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-secondary, var(--text-secondary));
     margin-top: 2px;
     overflow: hidden;
@@ -642,7 +642,7 @@
   }
 
   .section-header h2 {
-    font-size: 0.86rem;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     text-transform: uppercase;
     color: var(--settings-text-muted, var(--text-muted));
@@ -683,7 +683,7 @@
     border-radius: 8px;
     background: transparent;
     color: var(--settings-text-muted, var(--text-muted));
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
@@ -726,7 +726,7 @@
   }
 
   .input-label {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-secondary, var(--text-secondary));
     font-weight: 500;
   }
@@ -740,7 +740,7 @@
     border-radius: 10px;
     color: var(--settings-text-primary, var(--text-primary));
     padding: 0 12px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     outline: none;
     box-sizing: border-box;
     transition: border-color 0.15s;
@@ -770,13 +770,13 @@
   }
 
   .bypass-title {
-    font-size: 0.95rem;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--settings-text-primary, var(--text-primary));
   }
 
   .bypass-desc {
-    font-size: 0.8rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-secondary, var(--text-secondary));
     line-height: 1.35;
   }
@@ -785,7 +785,7 @@
     background: transparent;
     border: none;
     color: #248bfe;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     cursor: pointer;
     padding: 2px 6px;
@@ -818,7 +818,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 6px;
     padding: 3px 8px;
-    font-size: 12.5px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-primary);
     line-height: 1.4;
   }
@@ -830,7 +830,7 @@
   }
 
   .bypass-chip-lock {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     opacity: 0.8;
   }
 
@@ -838,7 +838,7 @@
     background: transparent;
     border: none;
     color: var(--settings-text-muted);
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     cursor: pointer;
     padding: 0 2px;
     line-height: 1;
@@ -870,7 +870,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 10px;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -903,13 +903,13 @@
   }
 
   .toggle-title {
-    font-size: 1rem;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     color: var(--settings-text-primary, var(--text-primary));
   }
 
   .toggle-desc {
-    font-size: 0.82rem;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-secondary, var(--text-secondary));
     line-height: 1.35;
   }
@@ -922,7 +922,7 @@
   }
 
   .test-badge {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     padding: 6px 12px;
     border-radius: 8px;
@@ -942,7 +942,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .status-label {
@@ -962,7 +962,7 @@
     height: 44px;
     border-radius: 10px;
     border: none;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
     transition: opacity 0.15s, transform 0.1s;
@@ -996,7 +996,7 @@
     height: 48px;
     min-height: 48px;
     width: 100%;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     border-radius: 12px;
     margin-top: 8px;
     margin-bottom: 24px;

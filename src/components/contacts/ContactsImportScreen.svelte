@@ -442,7 +442,7 @@
   }
 
   .toolbar-title {
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -450,7 +450,7 @@
   }
 
   .toolbar-sub {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary, #8b929e);
   }
 
@@ -458,7 +458,7 @@
     border: none;
     background: var(--accent-subtle, rgba(36, 139, 254, 0.12));
     color: var(--accent-primary, #248bfe);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     padding: 7px 12px;
     border-radius: 10px;
@@ -507,7 +507,7 @@
     outline: none;
     background: transparent;
     color: var(--text-primary, #ffffff);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .search-box input::placeholder {
@@ -559,7 +559,7 @@
     align-items: center;
     justify-content: center;
     color: #ffffff;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
   }
 
@@ -572,7 +572,7 @@
   }
 
   .contact-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--text-primary, #ffffff);
     white-space: nowrap;
@@ -581,7 +581,7 @@
   }
 
   .contact-phone {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary, #8b929e);
     white-space: nowrap;
     overflow: hidden;
@@ -591,7 +591,7 @@
   .empty-filter {
     padding: 32px 16px;
     text-align: center;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-secondary, #8b929e);
   }
 
@@ -610,7 +610,7 @@
     border-radius: 14px;
     background: var(--accent-primary, #248bfe);
     color: #ffffff;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     display: flex;
@@ -635,7 +635,7 @@
     border-radius: 14px;
     background: var(--bg-surface-secondary, #26262e);
     color: var(--text-primary, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     cursor: pointer;
   }
@@ -673,7 +673,7 @@
 
   .inline-error {
     margin-bottom: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--status-danger, #ef4444);
     text-align: center;
   }
@@ -685,20 +685,20 @@
   }
 
   .state-title {
-    font-size: 19px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     color: var(--text-primary, #ffffff);
   }
 
   .state-desc {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.45;
     color: var(--text-secondary, #8b929e);
     max-width: 320px;
   }
 
   .error-hint {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--status-danger, #ef4444);
     max-width: 320px;
   }

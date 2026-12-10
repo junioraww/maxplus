@@ -721,7 +721,7 @@
   }
 
   .reaction-pill {
-    font-size: 20px;
+    font-size: var(--font-size-title-2, 20px);
     width: 34px;
     height: 34px;
     border-radius: 50%;
@@ -854,13 +854,13 @@
   .read-by-empty {
     padding: 20px 14px;
     text-align: center;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--msg-views-color, #8b98a5);
   }
 
   .action-label {
     flex: 1;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 400;
     color: var(--dropout-text, #ffffff);
     line-height: 20px;
@@ -927,7 +927,7 @@
   .picker-pill {
     width: 34px;
     height: 34px;
-    font-size: 22px;
+    font-size: var(--font-size-title-1, 24px);
     border-radius: 50%;
     display: inline-flex;
     align-items: center;

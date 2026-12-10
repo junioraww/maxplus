@@ -285,9 +285,9 @@
   }
 
   .sec-name {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
-    color: #8b929e;
+    color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -295,7 +295,7 @@
   }
 
   .header-info-btn:hover .sec-name {
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .header-actions {
@@ -311,7 +311,7 @@
     border: none;
     padding: 4px 8px;
     border-radius: 8px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     cursor: pointer;
     transition: background-color 0.15s, color 0.15s;

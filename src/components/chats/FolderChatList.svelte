@@ -140,7 +140,7 @@
   .state {
     text-align: center;
     color: var(--text-muted, #8b929e);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     margin-top: 60px;
   }
 
@@ -174,7 +174,7 @@
   }
 
   .empty-title {
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: var(--font-weight-title, 600);
     line-height: 22px;
     color: var(--text-primary);
@@ -182,7 +182,7 @@
   }
 
   .empty-subtitle {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: var(--font-weight-normal, 400);
     line-height: 18px;
     color: var(--text-muted, #8b929e);
@@ -239,7 +239,7 @@
   }
 
   .action-label {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--text-primary, #ffffff);
     line-height: 20px;

@@ -208,7 +208,7 @@
 
   .plugin-portal-title {
     flex: 1;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -251,7 +251,7 @@
 
   .plugin-portal-dialog-title {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
   }
 

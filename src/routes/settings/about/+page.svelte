@@ -263,14 +263,14 @@
   .app-title {
     margin: 0 0 4px;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 22px;
+    font-size: var(--font-size-title-1, 24px);
     font-weight: 700;
     color: var(--settings-text-primary);
   }
 
   .app-desc {
     margin: 0;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--settings-text-muted);
   }
 
@@ -304,7 +304,7 @@
     background: var(--settings-accent, #007aff);
     color: #ffffff;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.15s, transform 0.1s;

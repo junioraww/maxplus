@@ -1,7 +1,6 @@
 <script>
   import { onMount, onDestroy } from "svelte";
   import { createEventDispatcher } from "svelte";
-  import { registerBackHandler } from "$lib/utils/backButton";
   import { pickFileBytes } from "$lib/utils/filePicker";
   import { invoke } from "@tauri-apps/api/core";
 
@@ -21,7 +20,6 @@
   let scanTimeout = null;
   let isProcessingFrame = false;
   let errorMsg = null;
-  let unregisterBack = null;
   let fileInputEl;
   let hasScanned = false;
   let detectorInstance = null;
@@ -51,10 +49,6 @@
 
   function close() {
     stopCamera();
-    if (unregisterBack) {
-      unregisterBack();
-      unregisterBack = null;
-    }
     if (propClose) propClose();
     if (onClose) onClose();
     dispatch("close");
@@ -64,10 +58,6 @@
     if (!content || hasScanned) return;
     hasScanned = true;
     stopCamera();
-    if (unregisterBack) {
-      unregisterBack();
-      unregisterBack = null;
-    }
     if (onScan) onScan(content);
     dispatch("scan", content);
     if (propClose) propClose(content);
@@ -264,18 +254,11 @@
   }
 
   onMount(() => {
-    if (!setBackHandler) {
-      unregisterBack = registerBackHandler(handleBack);
-    }
     startCamera();
   });
 
   onDestroy(() => {
     stopCamera();
-    if (unregisterBack) {
-      unregisterBack();
-      unregisterBack = null;
-    }
   });
 </script>
 
@@ -353,7 +336,7 @@
 
   .header h3 {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: #f4f4f5;
   }
@@ -468,7 +451,7 @@
     color: #fff;
     padding: 8px 12px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     text-align: center;
   }
 
@@ -493,7 +476,7 @@
     background: #27272a;
     color: #e4e4e7;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;

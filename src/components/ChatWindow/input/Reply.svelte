@@ -72,7 +72,7 @@
   }
 
   .reply-author {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 16px;
     color: var(--text-secondary, #8a8d9b);
     font-weight: 400;
@@ -80,9 +80,9 @@
 
   .reply-text {
     margin-top: 1px;
-    font-size: 15px;
-    line-height: 19px;
-    color: #ffffff;
+    font-size: var(--font-size-compact-dynamic, 15px);
+    line-height: var(--line-height-compact-dynamic, 19px);
+    color: var(--text-primary);
     font-weight: 400;
     white-space: nowrap;
     overflow: hidden;

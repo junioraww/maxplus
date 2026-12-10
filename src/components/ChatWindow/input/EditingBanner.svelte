@@ -52,14 +52,14 @@
   }
 
   .editing-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 400;
     line-height: 16px;
     color: var(--text-secondary, #8a8d9b);
   }
 
   .editing-snippet {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     line-height: 19px;
     color: #ffffff;
     font-weight: 400;

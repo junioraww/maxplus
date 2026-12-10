@@ -424,13 +424,13 @@
 
   .share-title-wrap h2 {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .share-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted);
   }
 
@@ -526,7 +526,7 @@
   }
 
   .preview-file-name {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     color: var(--text-primary);
     max-width: 100%;
     overflow: hidden;
@@ -549,7 +549,7 @@
     border: none;
     background: var(--bg-overlay);
     color: var(--text-primary);
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     line-height: 1;
     cursor: pointer;
     display: flex;
@@ -573,7 +573,7 @@
     padding: 36px 16px;
     text-align: center;
     color: var(--text-muted);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .share-chat-row {
@@ -638,7 +638,7 @@
     background: var(--bg-input);
     color: var(--text-primary);
     padding: 0 14px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     outline: none;
   }
 
@@ -658,7 +658,7 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
   }
@@ -669,12 +669,12 @@
   }
 
   .send-badge {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 700;
   }
 
   .sending-label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     white-space: nowrap;
   }
 </style>

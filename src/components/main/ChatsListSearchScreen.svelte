@@ -1,5 +1,5 @@
 <script>
-  import { createEventDispatcher, onMount, onDestroy } from "svelte";
+  import { createEventDispatcher, onMount } from "svelte";
   import { get } from "svelte/store";
   import { fade } from "svelte/transition";
   import API, { currentRealChats, currentRealContacts, currentUser } from "$lib/stores/api";
@@ -12,7 +12,6 @@
   import { escapeHtml, normalizePhone } from "$lib/utils/text";
   import { debounce } from "$lib/utils/debounce";
   import { invoke } from "$lib/utils/invoke";
-  import { registerBackHandler } from "$lib/utils/backButton";
 
   export let setBackHandler = null;
   export let close = null;
@@ -26,7 +25,6 @@
   let isCheckingPhone = false;
   let searchPublic = [];
   let searchMsg = [];
-  let unregisterBack = null;
 
   function handleClose() {
     if (close) {
@@ -43,26 +41,12 @@
         return false;
       }
       handleClose();
-      return true;
+      return false;
     });
   }
 
   onMount(() => {
-    if (!setBackHandler) {
-      unregisterBack = registerBackHandler(() => {
-        if (searchQuery) {
-          searchQuery = "";
-          return false;
-        }
-        handleClose();
-        return false;
-      });
-    }
     setTimeout(() => searchInputEl?.focus(), 60);
-  });
-
-  onDestroy(() => {
-    if (unregisterBack) unregisterBack();
   });
 
   function handleKeyDown(e) {
@@ -336,8 +320,7 @@
     --search-text-dim: var(--text-muted, #8c93a0);
   }
 
-  :global([data-theme="light"]) .search-screen,
-  :global(body.light) .search-screen {
+  :global([data-theme="light"]) .search-screen {
     --search-text-dim: var(--text-secondary, rgba(6, 7, 8, 0.68));
   }
 
@@ -387,7 +370,7 @@
     border: none;
     outline: none;
     color: var(--text-primary, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
   }
 
   .search-input-field input::placeholder {
@@ -418,7 +401,7 @@
 
   .section-header {
     padding: 14px 16px 6px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.6px;
@@ -442,13 +425,13 @@
   }
 
   .phone-result-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--text-primary, #ffffff);
   }
 
   .phone-result-sub {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--accent-primary, #007aff);
   }
 
@@ -458,7 +441,7 @@
     border: none;
     border-radius: 10px;
     padding: 6px 14px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
   }
@@ -480,7 +463,7 @@
   }
 
   .local-contact-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     color: var(--text-primary, #ffffff);
     font-weight: 500;
   }
@@ -489,6 +472,6 @@
     padding: 40px 20px;
     text-align: center;
     color: var(--search-text-dim);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
   }
 </style>

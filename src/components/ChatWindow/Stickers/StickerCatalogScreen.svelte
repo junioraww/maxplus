@@ -314,7 +314,7 @@
 
   .header-title {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -343,7 +343,7 @@
     border: none;
     background: transparent;
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     outline: none;
     min-width: 0;
   }
@@ -372,7 +372,7 @@
     padding: 48px 16px;
     text-align: center;
     color: var(--text-muted);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .showcase-list {
@@ -418,7 +418,7 @@
   }
 
   .showcase-pack-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -427,7 +427,7 @@
   }
 
   .showcase-pack-count {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary);
   }
 
@@ -435,7 +435,7 @@
     border: none;
     border-radius: 999px;
     padding: 7px 14px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);

@@ -1,9 +1,9 @@
 <script>
   import { fade } from "svelte/transition";
   import Switch from "$components/common/Switch.svelte";
-  import ConfirmModal from "$components/main/ConfirmModal.svelte";
   import API, { currentUser } from "$lib/stores/api";
   import { getChat } from "$lib/stores/messages";
+  import { openConfirmModal } from "$lib/stores/session";
 
   export let chat = null;
   export let close = () => {};
@@ -28,7 +28,6 @@
   $: joinRequestEnabled = Boolean(chat?.options?.JOIN_REQUEST ?? chat?.options?.joinRequest);
 
   let linkInput = "";
-  let showRefreshConfirm = false;
 
   function normalizeLinkSlug(value) {
     return String(value || "")
@@ -105,8 +104,18 @@
     showToast("Ссылка скопирована");
   }
 
+  async function confirmRevokeLink() {
+    const confirmed = await openConfirmModal({
+      title: "Обновить ссылку?",
+      message: "Старая ссылка-приглашение перестанет работать.",
+      confirmText: "Обновить",
+    });
+    if (confirmed) {
+      await revokeLink();
+    }
+  }
+
   async function revokeLink() {
-    showRefreshConfirm = false;
     if (!chatId || !canEdit) return;
     try {
       const res = await $API.revokeChannelInviteLink(chatId);
@@ -199,7 +208,7 @@
               <div class="edit-item-title link">{chat?.link || "Создание ссылки..."}</div>
               <div class="edit-item-subtitle">Нажмите для копирования</div>
             </div>
-            <button type="button" class="edit-action-icon-btn" title="Сбросить" on:click|stopPropagation={() => (showRefreshConfirm = true)}>
+            <button type="button" class="edit-action-icon-btn" title="Сбросить" on:click|stopPropagation={confirmRevokeLink}>
               <span class="mask-icon" style="-webkit-mask-image: url('/icons/reload.svg'); mask-image: url('/icons/reload.svg'); width: 18px; height: 18px;"></span>
             </button>
           </div>
@@ -227,17 +236,6 @@
     </div>
   {/if}
 </div>
-
-{#if showRefreshConfirm}
-  <ConfirmModal
-    title="Обновить ссылку?"
-    message="Старая ссылка-приглашение перестанет работать."
-    confirmText="Обновить"
-    on:confirm={revokeLink}
-    on:cancel={() => (showRefreshConfirm = false)}
-    on:close={() => (showRefreshConfirm = false)}
-  />
-{/if}
 
 <style>
   .edit-screen-root {
@@ -277,7 +275,7 @@
   }
 
   .edit-toolbar-title {
-    font-size: 18px;
+    font-size: var(--font-size-toolbar, 18px);
     font-weight: 600;
   }
 
@@ -296,7 +294,7 @@
   }
 
   .edit-card-caption {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--profile-primary-blue, #007aff);
     padding: 4px 4px 0;
@@ -334,12 +332,12 @@
   }
 
   .edit-seg-title {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
   }
 
   .edit-seg-sub {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     opacity: 0.8;
     margin-top: 2px;
   }
@@ -355,8 +353,8 @@
     flex: 1;
     background: transparent;
     border: none;
-    color: #ffffff;
-    font-size: 15px;
+    color: var(--text-primary);
+    font-size: var(--font-size-compact-dynamic, 15px);
     outline: none;
     min-width: 0;
   }
@@ -367,14 +365,14 @@
     border: none;
     border-radius: 10px;
     padding: 7px 14px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
   }
 
   .edit-item-hint {
     padding: 0 14px 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: rgba(255, 255, 255, 0.5);
   }
 
@@ -407,9 +405,9 @@
   }
 
   .edit-item-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
-    color: #ffffff;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -420,7 +418,7 @@
   }
 
   .edit-item-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: rgba(255, 255, 255, 0.5);
     margin-top: 2px;
   }
@@ -451,7 +449,7 @@
     color: #ffffff;
     padding: 10px 18px;
     border-radius: 12px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     z-index: var(--z-toast, 120);
   }
 </style>

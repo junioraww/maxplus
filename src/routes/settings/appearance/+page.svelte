@@ -9,6 +9,12 @@
   import { activeThemeId, themeMode, setTheme } from "$lib/stores/theme";
   import { clientSettings, initClientSettings, updateClientSetting } from "$lib/stores/clientSettings";
   import {
+    MIN_FONT_TIER,
+    MAX_FONT_TIER,
+    DEFAULT_FONT_TIER,
+    getMsgFontSizeForTier,
+  } from "$lib/utils/typography";
+  import {
     CHAT_BG_THEMES,
     chatBackgroundsStore,
     initChatBackgrounds,
@@ -21,10 +27,12 @@
   export let onClose = null;
   $: from = $page.url.searchParams.get("from") || "/?card=settings";
 
-  const DEFAULT_FONT_SIZE = 15;
   let fileInputEl;
   let editorOpen = false;
   let editorSource = null;
+
+  $: currentTier = $clientSettings.fontSizeTier ?? DEFAULT_FONT_TIER;
+  $: previewMsgPx = getMsgFontSizeForTier(currentTier);
 
   onMount(() => {
     initClientSettings();
@@ -32,11 +40,11 @@
   });
 
   function handleFontSize(e) {
-    updateClientSetting("fontSize", Number(e.target.value));
+    updateClientSetting("fontSizeTier", Number(e.target.value));
   }
 
   function resetFontSize() {
-    updateClientSetting("fontSize", DEFAULT_FONT_SIZE);
+    updateClientSetting("fontSizeTier", DEFAULT_FONT_TIER);
   }
 
   function handlePickPhotoClick() {
@@ -65,7 +73,7 @@
   <div class="appearance-page">
     <div class="section-header-row">
       <span class="section-label">Размер текста</span>
-      {#if $clientSettings.fontSize !== DEFAULT_FONT_SIZE}
+      {#if currentTier !== DEFAULT_FONT_TIER}
         <button type="button" class="reset-btn" on:click={resetFontSize}>Сбросить</button>
       {/if}
     </div>
@@ -74,15 +82,15 @@
         <span class="slider-label-small">A</span>
         <input
           type="range"
-          min="12"
-          max="22"
+          min={MIN_FONT_TIER}
+          max={MAX_FONT_TIER}
           step="1"
-          value={$clientSettings.fontSize}
+          value={currentTier}
           on:input={handleFontSize}
           aria-label="Размер текста"
         />
         <span class="slider-label-large">A</span>
-        <span class="slider-value">{$clientSettings.fontSize} px</span>
+        <span class="slider-value">{previewMsgPx} px</span>
       </div>
     </SettingsSection>
 
@@ -121,21 +129,21 @@
       <div class="chat-preview-inner">
         <div
           class="bubble incoming"
-          style="font-size: {$clientSettings.fontSize}px; {activePalette ? `background: ${activePalette.bubbleIn};` : ''}"
+          style="font-size: {previewMsgPx}px; {activePalette ? `background: ${activePalette.bubbleIn};` : ''}"
         >
           Выберите тему, чтобы изменить фон и цвет сообщений
           <span class="bubble-time">12:40</span>
         </div>
         <div
           class="bubble outgoing"
-          style="font-size: {$clientSettings.fontSize}px; {activePalette ? `background: ${activePalette.bubbleOut};` : ''}"
+          style="font-size: {previewMsgPx}px; {activePalette ? `background: ${activePalette.bubbleOut};` : ''}"
         >
           Посмотрите, как с ней будут выглядеть ваши чаты
           <span class="bubble-time out">12:41</span>
         </div>
         <div
           class="bubble incoming"
-          style="font-size: {$clientSettings.fontSize}px; {activePalette ? `background: ${activePalette.bubbleIn};` : ''}"
+          style="font-size: {previewMsgPx}px; {activePalette ? `background: ${activePalette.bubbleIn};` : ''}"
         >
           Меняйте тему в любое время
           <span class="bubble-time">12:42</span>
@@ -253,7 +261,7 @@
   }
 
   .section-label {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--settings-text-muted, var(--text-secondary));
   }
@@ -262,7 +270,7 @@
     background: none;
     border: none;
     color: var(--settings-accent, #248bfe);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
     padding: 0;
@@ -282,7 +290,7 @@
     border: none;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     padding: 9px 8px;
     border-radius: 10px;
@@ -339,7 +347,7 @@
   }
 
   .bubble-time {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     opacity: 0.72;
     margin-left: auto;
   }
@@ -431,7 +439,7 @@
     border-radius: 50%;
     background: var(--accent-primary, #248bfe);
     color: #fff;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 700;
     display: flex;
     align-items: center;
@@ -462,7 +470,7 @@
   }
 
   .theme-card-name {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     text-align: center;
     color: var(--text-secondary);
     line-height: 1.2;
@@ -486,7 +494,7 @@
   }
 
   .slider-label-small {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-muted);
   }
 
@@ -499,7 +507,7 @@
   .slider-value {
     min-width: 44px;
     text-align: right;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--settings-text-muted);
     font-weight: 500;
   }

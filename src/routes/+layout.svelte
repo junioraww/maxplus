@@ -20,7 +20,6 @@
   import { showAlert } from '$lib/utils/alert';
   import Alerts from '$components/main/Alerts.svelte';
   import GlobalMediaPlayer from "$components/media/GlobalMediaPlayer.svelte";
-  import MediaPlaylistModal from "$components/media/MediaPlaylistModal.svelte";
   import VideoCropModal from "$components/media/VideoCropModal.svelte";
   import TraceOverlay from "$components/main/dev/TraceOverlay.svelte";
   import { isStoryComposerOpen, activeStoryViewer } from "$lib/stores/stories";
@@ -329,7 +328,7 @@
 </script>
 
 {#if isAuthRoute}
-  <div class="auth-underlay" class:dark-underlay={$activeThemeId === "dark"}></div>
+  <div class="auth-underlay"></div>
 {/if}
 
 {#if $Session.loaded}
@@ -352,7 +351,6 @@
 
 <Alerts />
 <GlobalMediaPlayer />
-<MediaPlaylistModal />
 <TraceOverlay />
 {#if $isCamouflageLocked}
   <DecoyApp isPreview={false} />
@@ -397,8 +395,6 @@
 <svelte:body
   class:modal-media-active={$isStoryComposerOpen || Boolean($activeStoryViewer)}
   class:modal-open={isAnyModalActive}
-  class:auth-light-body={isAuthRoute && $activeThemeId === "light"}
-  class:auth-dark-body={isAuthRoute && $activeThemeId === "dark"}
 />
 
 <style>
@@ -413,13 +409,9 @@
   .auth-underlay {
     position: fixed;
     inset: 0;
-    background-color: #ffffff;
+    background-color: var(--bg-surface);
     z-index: 0;
     pointer-events: none;
-  }
-
-  .auth-underlay.dark-underlay {
-    background-color: #121316;
   }
 
   :global(body.modal-open main *) {

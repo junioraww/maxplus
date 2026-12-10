@@ -323,7 +323,7 @@
   .plugin-name {
     font-weight: 600;
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     line-height: 1.25;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -332,7 +332,7 @@
 
   .plugin-author {
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -340,7 +340,7 @@
 
   .description {
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -370,7 +370,7 @@
     gap: 4px;
     padding: 4px 8px;
     border-radius: 999px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     white-space: nowrap;
   }
@@ -408,7 +408,7 @@
     border: 1px solid rgba(239, 68, 68, 0.3);
     border-radius: 6px;
     padding: 4px 8px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -487,17 +487,17 @@
 
   .detail-label {
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .detail-value {
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .full-description {
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     line-height: 1.5;
     white-space: pre-wrap;
     word-break: break-word;
@@ -507,7 +507,7 @@
     margin: 0;
     padding-left: 20px;
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .trash-btn {
@@ -553,13 +553,13 @@
   }
 
   .update-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: #38bdf8;
   }
 
   .update-changelog {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted, #a1a1aa);
     line-height: 1.3;
   }
@@ -571,7 +571,7 @@
     border: none;
     border-radius: 6px;
     padding: 6px 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     cursor: pointer;
     transition: background 150ms ease, opacity 150ms ease;

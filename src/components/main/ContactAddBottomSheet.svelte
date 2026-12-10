@@ -184,7 +184,7 @@
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
     background: var(--bg-input, #1e2027);
     color: var(--text-primary, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     padding: 0 14px;
     outline: none;
     box-sizing: border-box;
@@ -205,7 +205,7 @@
   }
 
   .error-text {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--status-danger, #ef4444);
     padding-left: 6px;
   }
@@ -222,7 +222,7 @@
     border: none;
     background: var(--accent-primary, #248bfe);
     color: #ffffff;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     display: flex;

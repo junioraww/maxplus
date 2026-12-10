@@ -1,8 +1,7 @@
 <script>
-  import { createEventDispatcher, getContext, onMount, onDestroy } from "svelte";
+  import { createEventDispatcher, getContext, onMount } from "svelte";
   import { fade, scale } from "svelte/transition";
   import API from "$lib/stores/api";
-  import { registerBackHandler } from "$lib/utils/backButton";
   import SeenByItem from "./SeenByItem.svelte";
 
   export let chat = null;
@@ -14,7 +13,6 @@
   const dispatch = createEventDispatcher();
   const inPortal = Boolean(setBackHandler || getContext("appPortalHost"));
   let detailedReactions = {};
-  let unregisterBack = null;
 
   $: if (setBackHandler) {
     setBackHandler(() => {
@@ -35,13 +33,6 @@
   }
 
   onMount(async () => {
-    if (!setBackHandler && !inPortal) {
-      unregisterBack = registerBackHandler(() => {
-        handleClose();
-        return true;
-      });
-    }
-
     if (chat?.id && msg?.id) {
       try {
         const res = await $API.getDetailedReactions(chat.id, msg.id);
@@ -58,13 +49,6 @@
       } catch (err) {
         console.error("Failed to load detailed reactions:", err);
       }
-    }
-  });
-
-  onDestroy(() => {
-    if (unregisterBack) {
-      unregisterBack();
-      unregisterBack = null;
     }
   });
 
@@ -175,13 +159,13 @@
 
   .header-left h3 {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: #edf0f5;
   }
 
   .header-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: #8b98a5;
   }
 
@@ -190,7 +174,7 @@
     border: none;
     color: #8b98a5;
     cursor: pointer;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     width: 32px;
     height: 32px;
     border-radius: 8px;
@@ -223,6 +207,6 @@
     padding: 32px 16px;
     text-align: center;
     color: #8b98a5;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 </style>

@@ -811,13 +811,13 @@
   }
 
   .active-call-name {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .active-call-status {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--status-success);
   }
 
@@ -826,7 +826,7 @@
     border-radius: 16px;
     background: var(--status-success);
     color: #ffffff;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     border: none;
     cursor: pointer;
@@ -897,7 +897,7 @@
   }
 
   .tile-title {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -907,7 +907,7 @@
   }
 
   .tile-desc {
-    font-size: 10.5px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
@@ -959,7 +959,7 @@
     border-radius: 9px;
     background: transparent;
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
     transition: color 0.15s;
@@ -972,7 +972,7 @@
   }
 
   .count-tag {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     padding: 1px 6px;
     border-radius: 10px;
     background: var(--bg-hover);
@@ -1033,7 +1033,7 @@
     gap: 12px;
     height: 180px;
     color: var(--text-muted, #8b929e);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .spinner {
@@ -1074,14 +1074,14 @@
 
   .empty-headline {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .empty-caption {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-muted);
     line-height: 1.4;
   }
@@ -1132,7 +1132,7 @@
   }
 
   .caller-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -1145,13 +1145,13 @@
   }
 
   .repeat-badge {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     opacity: 0.8;
   }
 
   .call-time {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--text-muted, #8b929e);
     flex-shrink: 0;
   }
@@ -1160,7 +1160,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted, #8b929e);
   }
 
@@ -1253,7 +1253,7 @@
     border: none;
     background: transparent;
     color: var(--dropout-text, var(--text-primary));
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     cursor: pointer;
     text-align: left;

@@ -49,7 +49,7 @@
     display: flex;
     align-items: center;
     position: relative;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     box-sizing: border-box;
     padding: 0 12px;
     gap: 8px;
@@ -67,7 +67,7 @@
     outline: none;
     border: none;
     background: none;
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     line-height: 20px;
     color: var(--text-primary, #ffffff);
     padding: 0;

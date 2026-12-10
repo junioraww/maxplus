@@ -346,7 +346,7 @@
   }
 
   .toolbar-hint {
-    font-size: 12px;
+    font-size: var(--font-size-caption, 12px);
     color: var(--text-muted);
   }
 
@@ -357,7 +357,7 @@
     padding: 6px 12px;
     border-radius: 8px;
     border: none;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle, 13px);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s;
@@ -618,7 +618,7 @@
     left: 14px;
     background: var(--status-danger);
     color: var(--accent-contrast);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle, 13px);
     font-weight: 400;
     font-feature-settings: "tnum";
     min-width: 20px;

@@ -183,7 +183,7 @@
 
   .bottom-sheet-title {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     color: var(--text-primary, #ffffff);
   }

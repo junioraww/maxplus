@@ -383,7 +383,7 @@
   }
 
   .header-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: #ffffff;
   }
@@ -486,7 +486,7 @@
   }
 
   .field-label {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     color: rgba(255, 255, 255, 0.5);
     text-align: center;
     text-transform: uppercase;
@@ -499,7 +499,7 @@
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 8px;
     color: #ffffff;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     font-family: inherit;
     padding: 6px 4px;
@@ -561,7 +561,7 @@
   .action-btn {
     border: none;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     padding: 7px 12px;
     cursor: pointer;

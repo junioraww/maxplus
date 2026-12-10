@@ -1,7 +1,6 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { fade } from "svelte/transition";
-  import { registerBackHandler } from "$lib/utils/backButton";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getMountStore } from "$lib/plugins/mount-registry";
@@ -45,16 +44,10 @@
     dispatch("close");
   }
 
-  let unregisterBack = null;
-  if (typeof setBackHandler === "function") {
+  $: if (typeof setBackHandler === "function") {
     setBackHandler(() => {
       handleClose();
       return false;
-    });
-  } else {
-    unregisterBack = registerBackHandler(() => {
-      handleClose();
-      return true;
     });
   }
 
@@ -62,7 +55,6 @@
   let handleVisibilityRefresh = null;
 
   onDestroy(() => {
-    if (unregisterBack) unregisterBack();
     if (unlistenResumed) unlistenResumed();
     if (handleVisibilityRefresh && typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", handleVisibilityRefresh);
@@ -795,7 +787,7 @@
     flex-direction: column;
     align-items: center;
     gap: 6px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: var(--text-secondary);
   }
@@ -897,14 +889,14 @@
   }
 
   .permission-title {
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     color: var(--text-primary);
     margin-bottom: 6px;
   }
 
   .permission-subtitle {
-    font-size: 13.5px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-muted);
     line-height: 1.4;
     margin-bottom: 18px;
@@ -917,7 +909,7 @@
     border: none;
     border-radius: 999px;
     padding: 11px 28px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     transition: opacity 0.15s ease;
@@ -940,7 +932,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 999px;
     padding: 11px 20px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
   }
@@ -959,14 +951,14 @@
     border-radius: 10px;
     background: var(--bg-surface-secondary);
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
   }
 
   .limited-permission-btn {
     border: none;
     background: transparent;
     color: var(--accent-primary);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     cursor: pointer;
     padding: 2px 4px;
@@ -1002,7 +994,7 @@
   }
 
   .gallery-top-title {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: var(--text-primary);
     letter-spacing: 0.2px;
@@ -1056,7 +1048,7 @@
     border: 2px solid var(--accent-contrast);
     background: var(--bg-overlay);
     color: var(--accent-contrast);
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 700;
     display: flex;
     align-items: center;
@@ -1091,7 +1083,7 @@
     border: none;
     background: var(--accent-primary);
     color: var(--accent-contrast);
-    font-size: 14.5px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     display: flex;
     align-items: center;
@@ -1109,7 +1101,7 @@
     background: rgba(255, 255, 255, 0.22);
     border-radius: 999px;
     padding: 1px 8px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 700;
   }
 
@@ -1144,7 +1136,7 @@
     }
 
     .gallery-top-title {
-      font-size: 13px;
+      font-size: var(--font-size-subtitle-dynamic, 13px);
     }
 
     .recent-media-grid {
@@ -1262,7 +1254,7 @@
   }
 
   .media-cell-name {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     color: #ffffff;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1321,7 +1313,7 @@
   }
 
   .empty-gallery-text {
-    font-size: 13.5px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-muted);
     max-width: 280px;
     line-height: 1.4;
@@ -1340,7 +1332,7 @@
     background: transparent;
     border: none;
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
     padding: 6px 4px;
     border-radius: 8px;
@@ -1363,7 +1355,7 @@
     padding: 12px 20px;
     border-radius: 12px;
     border: none;
-    font-size: 14.5px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -1434,7 +1426,7 @@
   }
 
   .sheet-tab-btn .tab-label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted);
     transition: color 0.15s ease;
   }

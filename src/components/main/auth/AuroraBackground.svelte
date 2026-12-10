@@ -81,12 +81,11 @@
   .aurora-overlay {
     position: absolute;
     inset: 0;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.25) 55%, var(--auth-bg, #ffffff) 100%);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.25) 55%, var(--bg-surface, #ffffff) 100%);
   }
 
-  :global(.dark-theme) .aurora-overlay,
   :global([data-theme="dark"]) .aurora-overlay {
-    background: linear-gradient(180deg, rgba(18, 19, 22, 0) 0%, rgba(18, 19, 22, 0.35) 55%, var(--auth-bg, #121316) 100%);
+    background: linear-gradient(180deg, rgba(18, 19, 22, 0) 0%, rgba(18, 19, 22, 0.35) 55%, var(--bg-surface, #17181c) 100%);
   }
 
   @keyframes aurora-flow {

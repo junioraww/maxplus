@@ -333,7 +333,7 @@
 
   .header-title {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     line-height: 1.25;
     white-space: nowrap;
@@ -342,7 +342,7 @@
   }
 
   .header-subtitle {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-secondary, #6b7280);
   }
 
@@ -377,7 +377,7 @@
   }
 
   .user-chip-name {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
@@ -429,7 +429,7 @@
     border: none;
     background: transparent;
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     outline: none;
     min-width: 0;
   }
@@ -459,7 +459,7 @@
     border-radius: 10px;
     background: rgba(239, 68, 68, 0.12);
     color: #ef4444;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     flex-shrink: 0;
   }
 
@@ -484,12 +484,12 @@
   }
 
   .empty-text {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .letter-header {
     padding: 8px 16px 4px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 700;
     color: var(--accent-color, #2563eb);
     text-transform: uppercase;
@@ -537,7 +537,7 @@
   }
 
   .contact-name {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
@@ -550,7 +550,7 @@
   }
 
   .contact-status {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary, #6b7280);
     white-space: nowrap;
     overflow: hidden;
@@ -589,7 +589,7 @@
     border-radius: 12px;
     background: var(--accent-primary);
     color: var(--accent-contrast, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     transition: opacity 0.15s ease;

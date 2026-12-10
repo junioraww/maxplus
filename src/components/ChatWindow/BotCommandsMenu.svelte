@@ -61,7 +61,7 @@
   }
 
   .menu-title {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     color: #8e8e93;
     text-transform: uppercase;
@@ -72,7 +72,7 @@
     background: none;
     border: none;
     color: #8e8e93;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
     padding: 2px 6px;
     border-radius: 4px;
@@ -98,8 +98,8 @@
     background: none;
     border: none;
     border-radius: 8px;
-    color: #fff;
-    font-size: 14px;
+    color: var(--text-primary);
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     cursor: pointer;
     text-align: left;
     transition: background-color 0.15s ease;
@@ -117,7 +117,7 @@
 
   .cmd-desc {
     color: #8e8e93;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

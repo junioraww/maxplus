@@ -472,7 +472,7 @@
     background: var(--viewer-pill-bg);
     border: none;
     color: var(--viewer-text);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.16s;
@@ -537,7 +537,7 @@
     border: none;
     cursor: pointer;
     color: var(--viewer-text-muted);
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     padding: 2px;
     border-radius: 8px;
     transition: transform 0.15s, color 0.15s;
@@ -605,7 +605,7 @@
     background: var(--viewer-pill-bg);
     border: 1px solid var(--viewer-control-border);
     color: var(--viewer-text);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     padding: 6px 10px;
     border-radius: 8px;
@@ -644,7 +644,7 @@
     background: transparent;
     border: none;
     color: var(--viewer-text-muted);
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     padding: 6px 12px;
     border-radius: 6px;
     cursor: pointer;
@@ -718,7 +718,7 @@
     border: 1px solid var(--viewer-control-border, rgba(255, 255, 255, 0.2));
     background: var(--viewer-pill-bg, rgba(255, 255, 255, 0.08));
     color: var(--viewer-text-muted, rgba(255, 255, 255, 0.72));
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;

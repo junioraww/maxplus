@@ -341,7 +341,7 @@
     border: none;
     color: var(--text-secondary);
     padding: 6px 12px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     border-radius: 6px;
     cursor: pointer;
@@ -410,13 +410,13 @@
   }
 
   .empty-title {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .empty-desc {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: var(--text-secondary);
     line-height: 1.4;
     max-width: 300px;
@@ -426,7 +426,7 @@
     text-align: center;
     padding: 40px;
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .plugin-list {
@@ -447,7 +447,7 @@
     color: var(--text-primary);
     border: 1px solid var(--border-card);
     border-radius: 12px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     cursor: pointer;
     transition: all 150ms ease;
@@ -472,7 +472,7 @@
     border: 1px solid var(--border-card);
     border-radius: 12px;
     color: var(--text-primary);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     box-sizing: border-box;
     transition: border-color 150ms ease;
   }
@@ -539,18 +539,18 @@
   .plugin-name {
     font-weight: 600;
     color: var(--text-primary);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
   }
 
   .plugin-author {
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .badge {
     padding: 2px 7px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 500;
   }
 
@@ -566,7 +566,7 @@
 
   .description {
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -581,7 +581,7 @@
     padding: 6px 14px;
     border-radius: 7px;
     font-weight: 600;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
@@ -612,7 +612,7 @@
     color: #e74c3c;
     padding: 10px 14px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     text-align: center;
   }
@@ -641,13 +641,13 @@
   }
 
   .auto-update-title {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .auto-update-desc {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: var(--text-muted, #71717a);
   }
 
@@ -665,7 +665,7 @@
     border: 1px solid var(--border-card);
     border-radius: 6px;
     padding: 6px 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     cursor: pointer;
     display: inline-flex;
@@ -689,7 +689,7 @@
     border: none;
     border-radius: 6px;
     padding: 6px 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 600;
     cursor: pointer;
     transition: opacity 150ms ease;

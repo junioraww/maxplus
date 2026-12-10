@@ -410,7 +410,7 @@
     display: inline-block;
     padding: 8px 14px;
     border-radius: 10px;
-    font-size: 19px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     line-height: 1.3;
     white-space: pre-wrap;
@@ -441,7 +441,7 @@
     background: #2481cc;
     color: #ffffff;
     border-radius: 20px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     max-width: 280px;
     overflow: hidden;

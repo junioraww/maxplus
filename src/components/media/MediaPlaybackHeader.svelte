@@ -1,9 +1,10 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import { openDialog } from '$lib/services/layerManager';
+  import MediaPlaylistModal from '$components/media/MediaPlaylistModal.svelte';
   import {
     activeMedia,
     mediaPlaylist,
-    showPlaylistModal,
     togglePlayPause,
     stopCurrentMedia,
     seekMedia,
@@ -268,7 +269,7 @@
     if (currentTrack?.chatId) {
       buildChatPlaylist(currentTrack.chatId, currentTrack.messageId);
     }
-    showPlaylistModal.set(true);
+    openDialog(MediaPlaylistModal);
   }
 </script>
 
@@ -411,7 +412,7 @@
     flex-direction: column;
     position: relative;
     user-select: none;
-    z-index: 40;
+    z-index: var(--z-header, 4);
     flex-shrink: 0;
   }
   .media-playback-header.chat-header {
@@ -517,7 +518,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     color: #ffffff;
     white-space: nowrap;
@@ -533,7 +534,7 @@
     text-overflow: ellipsis;
   }
   .playlist-badge {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     font-weight: 600;
     padding: 1px 5px;
     border-radius: 10px;
@@ -544,7 +545,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: #8e9aa8;
     white-space: nowrap;
     overflow: hidden;
@@ -566,7 +567,7 @@
     touch-action: none;
   }
   .speed-btn {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
     letter-spacing: -0.2px;
     padding: 3px 6px;
@@ -583,14 +584,14 @@
     color: #fff;
     padding: 2px 7px;
     border-radius: 4px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     white-space: nowrap;
     pointer-events: none;
-    z-index: 100;
+    z-index: var(--z-floating, 5);
     border: 1px solid rgba(255, 255, 255, 0.1);
   }
   .close-btn {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 700;
     padding: 5px 7px;
   }

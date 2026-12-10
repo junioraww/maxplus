@@ -1,5 +1,6 @@
 import { writable, get } from "svelte/store";
 import { saveChatScroll } from "$lib/stores/chatScroll";
+import { getActiveTypographyMetrics } from "$lib/utils/typography";
 
 export const DEFAULT_HEIGHT = 48;
 export const MESSAGE_GAP = 8;
@@ -13,7 +14,8 @@ export function getWidthBucket(clientWidth = 800) {
 }
 
 export function getCacheKey(id, clientWidth = 800) {
-  return `${id}_${getWidthBucket(clientWidth)}`;
+  const { tier } = getActiveTypographyMetrics();
+  return `${id}_${getWidthBucket(clientWidth)}_t${tier}`;
 }
 
 export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false) {
@@ -60,12 +62,14 @@ export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false)
   }
 
   // 3. Polls (header + title + options + footer)
+  const { msgSize, msgLine, compactLine, subtitleSize } = getActiveTypographyMetrics();
   const polls = attaches.filter((a) => (a._type || a.type) === "POLL");
   for (const poll of polls) {
     const answersCount = (poll.answers && poll.answers.length) || 3;
     const titleLength = (poll.title || "").length;
     const titleLines = Math.max(1, Math.ceil(titleLength / 35));
-    attachHeight += 44 + (titleLines * 24 + 8) + answersCount * 54 + 20;
+    const optionRowH = subtitleSize >= 15 ? 48 : 42;
+    attachHeight += 26 + (titleLines * (compactLine || 20) + 8) + (answersCount * optionRowH - 6) + 71;
   }
 
   // 4. File attachments
@@ -107,17 +111,21 @@ export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false)
   let textHeight = 0;
   let totalLines = 0;
   if (text) {
-    const bubbleMaxW = clientWidth <= 500 ? clientWidth * 0.85 : Math.min(480, clientWidth * 0.72);
-    const charsPerLine = Math.max(20, Math.floor((bubbleMaxW - 32) / 7.2));
+    const bubbleMaxW = clientWidth <= 500 ? clientWidth * 0.75 : Math.min(520, clientWidth * 0.78);
+    const avgCharW = msgSize * 0.56;
+    const charsPerLine = Math.max(20, Math.floor((bubbleMaxW - 24) / avgCharW));
     const rawLines = text.split("\n");
     for (const l of rawLines) {
       totalLines += Math.max(1, Math.ceil(l.length / charsPerLine));
     }
+    const effectiveLineH = Math.max(msgLine, msgSize * 1.4);
     if (totalLines === 1) {
       textHeight =
         mediaItems.length > 0 && text.length <= 24 && !msg.reactionInfo?.totalCount ? 30 : 48.6;
+    } else if (totalLines === 2) {
+      textHeight = totalLines * effectiveLineH + 16;
     } else {
-      textHeight = totalLines * 20.1 + 38;
+      textHeight = totalLines * effectiveLineH + 36;
     }
   }
 

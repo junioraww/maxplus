@@ -959,7 +959,9 @@
     width: fit-content;
     max-width: 100%;
     box-sizing: border-box;
-    font-size: 15px;
+    font-size: var(--msg-font-size, 17px);
+    line-height: var(--msg-line-height, 22px);
+    letter-spacing: var(--msg-letter-spacing, 0.0088em);
     position: relative;
     user-select: text;
     -webkit-user-select: text;
@@ -1035,7 +1037,7 @@
     padding: 0;
     margin: 0;
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     line-height: 1.25;
     text-align: left;
@@ -1057,7 +1059,7 @@
   }
 
   .role-badge {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 400;
     color: rgba(255, 255, 255, 0.52);
     text-transform: lowercase;
@@ -1106,7 +1108,7 @@
   }
 
   .forward-label {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     opacity: 0.78;
     color: inherit;
     line-height: 1.2;
@@ -1115,7 +1117,7 @@
   .forward-name {
     font-weight: 600;
     color: inherit;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1127,7 +1129,7 @@
     padding: 4px 8px;
     margin-bottom: 6px;
     border-radius: 4px 8px 8px 4px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     background: var(--msg-quote-bg, rgba(255, 255, 255, 0.06));
     cursor: pointer;
     width: 100%;
@@ -1189,7 +1191,7 @@
     border-radius: 12px;
     padding: 6px 12px;
     color: var(--msg-views-color, rgba(255, 255, 255, 0.75));
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s ease, opacity 0.15s ease;
@@ -1268,7 +1270,7 @@
     padding: 2px 7px;
     margin-bottom: 3px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
     background: rgba(255, 255, 255, 0.16);
     color: inherit;
@@ -1346,7 +1348,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: var(--msg-views-color, rgba(255, 255, 255, 0.65));
     line-height: 1;
   }
@@ -1362,7 +1364,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     color: #ef4444;
     margin-bottom: 4px;
     font-weight: 500;
@@ -1370,11 +1372,11 @@
 
   .deleted-notice-time {
     color: rgba(239, 68, 68, 0.7);
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
   }
 
   .deleted-badge {
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     color: #ef4444;
     font-weight: 600;
     line-height: 1;
@@ -1383,7 +1385,7 @@
   .edited-badge {
     background: transparent;
     border: none;
-    font-size: 10px;
+    font-size: var(--font-size-meta-dynamic, 10px);
     line-height: 1;
     color: var(--msg-time-color, rgba(255, 255, 255, 0.6));
     cursor: pointer;
@@ -1409,7 +1411,7 @@
   }
 
   .timestamp {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     line-height: 1;
     color: var(--msg-time-color, rgba(255, 255, 255, 0.65));
     display: inline-block;
@@ -1589,7 +1591,7 @@
 
   .sticker-floating-meta .timestamp {
     color: rgba(255, 255, 255, 0.85);
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 500;
   }
 
@@ -1658,7 +1660,7 @@
     justify-content: space-between;
     align-items: center;
     margin-bottom: 4px;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
     color: #38bdf8;
   }
@@ -1674,7 +1676,7 @@
     border: none;
     color: rgba(255, 255, 255, 0.5);
     cursor: pointer;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     padding: 2px 4px;
     border-radius: 4px;
   }
@@ -1688,7 +1690,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     color: rgba(255, 255, 255, 0.65);
     font-style: italic;
     padding: 4px 0;
@@ -1704,7 +1706,7 @@
   }
 
   .transcription-text {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.45;
     color: rgba(255, 255, 255, 0.92);
     word-break: break-word;

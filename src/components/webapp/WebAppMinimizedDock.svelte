@@ -277,7 +277,7 @@
   .dock-pill.dragging {
     transition: none;
     cursor: grabbing;
-    z-index: 10;
+    z-index: var(--z-floating, 5);
   }
 
   .dock-pill:hover:not(.dragging) {
@@ -290,7 +290,7 @@
     border-radius: 50%;
     background: #3b82f6;
     color: #fff;
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: bold;
     display: flex;
     align-items: center;
@@ -299,7 +299,7 @@
   }
 
   .pill-title {
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 500;
     color: #e5e7eb;
     max-width: 110px;

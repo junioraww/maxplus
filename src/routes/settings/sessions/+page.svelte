@@ -205,7 +205,7 @@
     border-radius: 12px;
     background: var(--settings-card-elevated, #25262d);
     color: var(--settings-text-secondary);
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     display: inline-flex;
     align-items: center;
@@ -223,7 +223,7 @@
     text-align: center;
     padding: 48px 16px;
     color: var(--settings-text-muted);
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 
   .session-details {
@@ -239,7 +239,7 @@
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
   }
 
   .detail-label {
@@ -268,7 +268,7 @@
     background: var(--settings-accent, #007aff);
     color: #ffffff;
     font-family: var(--settings-font-title, var(--font-family-title));
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 600;
     display: flex;
     align-items: center;

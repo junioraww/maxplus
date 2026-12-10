@@ -1,5 +1,5 @@
 <script>
-  import { createEventDispatcher, onDestroy } from "svelte";
+  import { createEventDispatcher } from "svelte";
   import { fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "svelte/store";
@@ -11,11 +11,10 @@
   import Switch from "$components/common/Switch.svelte";
   import { showAlert } from "$lib/utils/alert";
   import { showConfirm } from "$lib/stores/session";
-  import { registerBackHandler } from "$lib/utils/backButton";
 
   export let folder = null;
   export let allChats = [];
-  export let close = null;
+  export let close = () => {};
   export let setBackHandler = null;
 
   const dispatch = createEventDispatcher();
@@ -43,8 +42,6 @@
     { id: 10, label: "Боты", desc: "Чат-боты", icon: "/icons/bot.svg" },
   ];
 
-  let unregisterBack = null;
-
   $: if (setBackHandler) {
     setBackHandler(() => {
       if (searchQuery) {
@@ -56,28 +53,9 @@
         return false;
       }
       dismissFolderEditor();
-      return true;
+      return false;
     });
   }
-
-  if (typeof window !== "undefined" && !setBackHandler) {
-    unregisterBack = registerBackHandler(() => {
-      if (searchQuery) {
-        searchQuery = "";
-        return false;
-      }
-      if (view === "picker") {
-        view = "main";
-        return false;
-      }
-      dismissFolderEditor();
-      return true;
-    });
-  }
-
-  onDestroy(() => {
-    if (unregisterBack) unregisterBack();
-  });
 
   function handleKeyDown(e) {
     if (e.key === "Escape") {
@@ -540,19 +518,15 @@
 
 <style>
   .folder-screen-wrapper {
-    position: fixed;
-    top: 0;
-    left: 0;
+    position: relative;
     width: 100%;
     height: 100%;
     background-color: var(--bg-app, #17181c);
     color: var(--text-primary, #ffffff);
-    z-index: var(--z-modal, 100);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     box-sizing: border-box;
-    will-change: transform;
   }
 
   .picker-stage {
@@ -613,7 +587,7 @@
 
   .toolbar-title {
     margin: 0 0 0 14px;
-    font-size: 19px;
+    font-size: var(--font-size-title-2, 20px);
     font-weight: 600;
     color: var(--text-primary, #ffffff);
     letter-spacing: -0.2px;
@@ -657,13 +631,13 @@
     border: none;
     outline: none;
     color: var(--text-primary, #ffffff);
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 400;
     box-sizing: border-box;
   }
 
   .section-title-centered {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--text-secondary, #8b929e);
     text-align: center;
@@ -674,7 +648,7 @@
   }
 
   .sticky-section-header {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
     color: var(--text-secondary, #8b929e);
     text-transform: uppercase;
@@ -717,7 +691,7 @@
   }
 
   .add-chats-text {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     color: var(--accent-primary, #248bfe);
   }
@@ -751,7 +725,7 @@
   }
 
   .member-title {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 500;
     color: var(--text-primary, #ffffff);
     white-space: nowrap;
@@ -761,7 +735,7 @@
   }
 
   .member-sub {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     color: var(--text-secondary, #8b929e);
     white-space: nowrap;
     overflow: hidden;
@@ -864,7 +838,7 @@
   }
 
   .delete-text {
-    font-size: 16px;
+    font-size: var(--font-size-body-dynamic, 16px);
     font-weight: 500;
     color: var(--danger, #ff4d4f);
     text-align: left;
@@ -898,7 +872,7 @@
     border: none;
     outline: none;
     color: var(--text-primary, #ffffff);
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
   }
 
   .search-clear-btn {
@@ -983,7 +957,7 @@
     border: none;
     background: var(--accent-primary, #248bfe);
     color: #ffffff;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     transition: background 0.15s ease, opacity 0.15s ease;
   }
 

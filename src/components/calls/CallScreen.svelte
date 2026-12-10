@@ -952,7 +952,7 @@
     bottom: calc(100px + var(--safe-bottom, 0px));
     left: 0;
     right: 0;
-    z-index: 1003;
+    z-index: var(--z-chat, 3);
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -961,7 +961,7 @@
   }
 
   .group-title-label {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: #ffffff;
     letter-spacing: 0.2px;
@@ -976,7 +976,7 @@
   }
 
   .caller-title-label {
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: #ffffff;
     white-space: nowrap;
@@ -1023,7 +1023,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    z-index: 1020;
+    z-index: var(--z-sheet, 7);
   }
 
   .error-svg {
@@ -1031,7 +1031,7 @@
   }
 
   .error-text {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
     word-break: break-word;
   }
@@ -1051,7 +1051,7 @@
   .debug-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 1030;
+    z-index: calc(var(--z-call, 110) + 1);
     background: rgba(0, 0, 0, 0.78);
     display: flex;
     align-items: center;
@@ -1083,7 +1083,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 700;
     color: #38bdf8;
   }
@@ -1112,7 +1112,7 @@
     flex-direction: column;
     gap: 8px;
     font-family: monospace;
-    font-size: 12px;
+    font-size: var(--font-size-caption-dynamic, 12px);
   }
 
   .debug-item {
@@ -1132,7 +1132,7 @@
   }
 
   .debug-val--mono {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     word-break: break-all;
     text-align: right;
     max-width: 180px;
@@ -1182,7 +1182,7 @@
     overflow: hidden;
     cursor: grab;
     touch-action: none;
-    z-index: 1010;
+    z-index: var(--z-sheet-backdrop, 6);
     border: 1.5px solid rgba(255,255,255,0.12);
     user-select: none;
     -webkit-user-select: none;
@@ -1225,7 +1225,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    z-index: 10;
+    z-index: var(--z-panel, 2);
     padding: 0;
     transition: background 0.15s, transform 0.15s;
   }
@@ -1257,7 +1257,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    z-index: 30;
+    z-index: var(--z-chat, 3);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.2s, background 0.15s;
@@ -1288,7 +1288,7 @@
     gap: 10px;
     opacity: 0;
     transition: opacity 0.3s;
-    z-index: 1005;
+    z-index: var(--z-floating, 5);
   }
 
   .top-bar.visible { opacity: 1; }
@@ -1319,14 +1319,14 @@
   .duration {
     font-family: inherit;
     font-feature-settings: "tnum";
-    font-size: 15px;
+    font-size: var(--font-size-compact-dynamic, 15px);
     font-weight: 600;
     color: rgba(255,255,255,0.9);
     letter-spacing: 0.5px;
   }
 
   .status-label {
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: rgba(255,255,255,0.6);
   }
 
@@ -1369,7 +1369,7 @@
   }
 
   .secure-text {
-    font-size: 11px;
+    font-size: var(--font-size-caption-dynamic, 11px);
     font-weight: 600;
     color: #4ade80;
     letter-spacing: 0.5px;
@@ -1388,7 +1388,7 @@
 
   .peer-info {
     position: relative;
-    z-index: 1002;
+    z-index: var(--z-panel, 2);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1444,7 +1444,7 @@
 
   .peer-name {
     margin: 0;
-    font-size: 22px;
+    font-size: var(--font-size-title-1, 24px);
     font-weight: 700;
     color: #fff;
     text-align: center;
@@ -1453,7 +1453,7 @@
 
   .call-status {
     margin: 0;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     color: rgba(255,255,255,0.55);
   }
 
@@ -1466,7 +1466,7 @@
     justify-content: center;
     align-items: center;
     gap: clamp(32px, 12vw, 64px);
-    z-index: 1005;
+    z-index: var(--z-floating, 5);
   }
 
   .action-btn {
@@ -1514,7 +1514,7 @@
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.3s;
-    z-index: 1005;
+    z-index: var(--z-floating, 5);
     box-sizing: border-box;
   }
 
@@ -1608,7 +1608,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.72rem;
+    font-size: var(--font-size-caption-dynamic, 12px);
     font-weight: 700;
     letter-spacing: 0.05em;
     color: #ff4d4f;
@@ -1711,14 +1711,14 @@
   }
 
   .secure-req-title {
-    font-size: 17px;
+    font-size: var(--font-size-headline, 17px);
     font-weight: 600;
     color: #fff;
     margin: 0 0 8px;
   }
 
   .secure-req-desc {
-    font-size: 13px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
     line-height: 1.4;
     color: rgba(255, 255, 255, 0.65);
     margin: 0 0 20px;
@@ -1735,7 +1735,7 @@
     flex: 1;
     height: 42px;
     border-radius: 12px;
-    font-size: 14px;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
     cursor: pointer;
     border: none;

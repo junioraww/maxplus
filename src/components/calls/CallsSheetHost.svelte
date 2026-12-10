@@ -205,72 +205,75 @@
 {/if}
 
 <style>
-  .sheet-desc { margin: 0 0 16px; font-size: 13px; color: var(--text-muted, #8b929e); text-align: center; }
+  .sheet-desc { margin: 0 0 16px; font-size: var(--font-size-subtitle-dynamic, 13px); color: var(--text-muted); text-align: center; }
   .row { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; width: 100%; box-sizing: border-box; }
   .btn-group { margin-top: 16px; }
   .mb { margin-bottom: 12px; }
   .field {
     width: 100%; min-width: 0; box-sizing: border-box;
-    background: var(--bg-app, #17181c); border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 14px; padding: 12px 14px; color: #fff; font-size: 15px; outline: none;
+    background: var(--bg-input); border: 1px solid var(--border-subtle);
+    border-radius: 14px; padding: 12px 14px; color: var(--text-primary); font-size: var(--font-size-compact-dynamic, 15px); outline: none;
     user-select: text; -webkit-user-select: text;
   }
+  .field::placeholder,
+  .search-input::placeholder { color: var(--text-muted); }
   .row .field {
     flex: 1 1 auto;
     width: auto;
   }
   .btn {
-    height: 44px; border: none; border-radius: 22px; font-size: 14px; font-weight: 600;
+    height: 44px; border: none; border-radius: 22px; font-size: var(--font-size-subtitle-dynamic, 14px); font-weight: 600;
     cursor: pointer; display: flex; align-items: center; justify-content: center;
     transition: background 0.15s, opacity 0.15s;
   }
   .copy-btn {
     flex: 0 0 auto; width: auto; min-width: 110px; white-space: nowrap;
-    padding: 0 16px; background: var(--accent-primary, #248bfe); color: #fff;
+    padding: 0 16px; background: var(--accent-primary); color: var(--accent-contrast, #ffffff);
   }
-  .copy-btn.copied { background: var(--status-success, #4ade80); color: #0b2413; }
-  .primary-btn { flex: 1; background: var(--accent-primary, #248bfe); color: #fff; }
-  .primary-btn:hover { background: var(--accent-primary-hover, #1b74d9); }
+  .copy-btn.copied { background: var(--status-success); color: var(--accent-contrast, #ffffff); }
+  .primary-btn { flex: 1; background: var(--accent-primary); color: var(--accent-contrast, #ffffff); }
+  .primary-btn:hover { background: var(--accent-primary-hover); }
   .video-btn { background: #6366f1; }
   .video-btn:hover { background: #4f46e5; }
   .full-btn { width: 100%; margin-top: 16px; }
   .primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .check-row {
     display: flex; align-items: center; gap: 10px; padding: 10px 0;
-    cursor: pointer; font-size: 14px; color: #fff;
+    cursor: pointer; font-size: var(--font-size-subtitle-dynamic, 14px); color: var(--text-primary);
   }
   .check-row input[type="checkbox"] {
     -webkit-appearance: none; appearance: none; margin: 0;
     width: 20px; height: 20px; border-radius: 6px;
-    border: 1.5px solid rgba(255, 255, 255, 0.3);
-    background: rgba(255, 255, 255, 0.05); cursor: pointer; flex-shrink: 0;
+    border: 1.5px solid var(--checkbox-border);
+    background: var(--checkbox-bg); cursor: pointer; flex-shrink: 0;
   }
   .check-row input[type="checkbox"]:checked {
-    background-color: var(--accent-primary, #248bfe);
-    border-color: var(--accent-primary, #248bfe);
+    background-color: var(--accent-primary);
+    border-color: var(--accent-primary);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
     background-size: 13px; background-position: center; background-repeat: no-repeat;
   }
   .search-box {
-    display: flex; align-items: center; gap: 10px; background: var(--bg-app, #17181c);
-    border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px;
+    display: flex; align-items: center; gap: 10px; background: var(--bg-input);
+    border: 1px solid var(--border-subtle); border-radius: 12px;
     padding: 8px 12px; margin-bottom: 12px;
+    color: var(--text-muted);
   }
-  .search-input { flex: 1; background: transparent; border: none; outline: none; color: #fff; font-size: 14px; }
+  .search-input { flex: 1; background: transparent; border: none; outline: none; color: var(--text-primary); font-size: var(--font-size-subtitle-dynamic, 14px); }
   .contacts-list { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
   .contact-item {
     display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 10px;
     cursor: pointer; transition: background 0.12s;
   }
-  .contact-item:hover { background: rgba(255, 255, 255, 0.05); }
+  .contact-item:hover { background: var(--bg-hover); }
   .contact-info { display: flex; flex-direction: column; min-width: 0; }
-  .contact-name { font-size: 15px; font-weight: 500; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .contact-phone { font-size: 12px; color: var(--text-muted, #8b929e); }
-  .empty { text-align: center; padding: 32px 0; color: var(--text-muted, #8b929e); font-size: 14px; }
-  .loading-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 0; color: var(--text-muted, #8b929e); }
+  .contact-name { font-size: var(--font-size-compact-dynamic, 15px); font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .contact-phone { font-size: var(--font-size-caption-dynamic, 12px); color: var(--text-muted); }
+  .empty { text-align: center; padding: 32px 0; color: var(--text-muted); font-size: var(--font-size-subtitle-dynamic, 14px); }
+  .loading-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 0; color: var(--text-muted); }
   .spinner {
-    width: 28px; height: 28px; border: 2px solid rgba(255, 255, 255, 0.15);
-    border-top-color: var(--accent-primary, #248bfe); border-radius: 50%;
+    width: 28px; height: 28px; border: 2px solid var(--border-subtle);
+    border-top-color: var(--accent-primary); border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
