@@ -1,0 +1,56 @@
+Categories:
+  - Internet
+  - Connectivity
+License: GPL-3.0-only
+AuthorName: junioraww
+SourceCode: https://github.com/junioraww/maxplus
+IssueTracker: https://github.com/junioraww/maxplus/issues
+Changelog: https://github.com/junioraww/maxplus/releases
+
+AutoName: MAX+
+
+RepoType: git
+Repo: https://github.com/junioraww/maxplus.git
+
+Builds:
+  - versionName: 0.2.0-beta.4
+    versionCode: 20004
+    commit: v0.2.0-beta.4
+    subdir: src-tauri/gen/android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y clang libclang-dev cmake unzip curl
+    output: build/outputs/apk/arm64Foss/release/app-arm64-foss-release-unsigned.apk
+    scanignore:
+      - node_modules/@esbuild
+    srclibs:
+      - rumax@<RUMAX_COMMIT_OR_TAG>
+    rm:
+      - src-tauri/gen/android/app/google-services.json
+      - src-tauri/gen/android/app/src/fcm
+    prebuild:
+      - export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
+      - curl -fsSL https://bun.sh/install | bash
+      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+      - . "$HOME/.cargo/env"
+      - rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - sed -i 's|path = "../../rumax"|path = "$$rumax$$"|g' ../../../Cargo.toml
+      - cd ../../../.. && bun install --frozen-lockfile && VITE_FDROID=1 bun run build
+      - cargo fetch --manifest-path ../../../Cargo.toml --locked
+    build:
+      - export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
+      - . "$HOME/.cargo/env"
+      - export FDROID=true
+      - export VITE_FDROID=1
+      - cd ../../../.. && bunx tauri android build --apk --split-per-abi -- -- -Pfdroid
+    ndk: 27.3.13750724
+
+MaintainerNotes: |
+  - Uses Tauri v2 (SvelteKit + Rust + rumax).
+  - Builds the `foss` flavor (pushless daemon, zero Google Play Services / Firebase).
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags
+UpdateCheckData: src-tauri/tauri.conf.json|"versionCode":\s*(\d+)|.|"version":\s*"([^"]+)"
+CurrentVersion: 0.2.0-beta.4
+CurrentVersionCode: 20004

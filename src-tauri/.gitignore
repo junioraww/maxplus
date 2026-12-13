@@ -8,5 +8,4 @@
 /gen/android/keystore.properties
 /icons/
 
-Cargo.lock
 tauri.android.conf.json
