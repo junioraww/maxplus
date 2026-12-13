@@ -19,6 +19,7 @@ playwright-report
 **/__pycache__
 /decoy_icons
 /static/decoy
+/static/encoderWorker.min.js
 /src/lib/camouflage/decoys.json
 **/res/**/ic_decoy_*
 **/res/**/decoy_*

@@ -14,6 +14,8 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val isFdroid = project.hasProperty("fdroid") || System.getenv("FDROID") == "true"
+
 android {
     compileSdk = 36
     namespace = "me.junioraww.max"
@@ -45,32 +47,30 @@ android {
       buildConfig = true
     }
     
+    val isCI = System.getenv("CI") == "true"
+    val ciStoreFilePath = System.getenv("ANDROID_KEYSTORE")
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val hasReleaseSigning = (isCI && !ciStoreFilePath.isNullOrBlank() && file(ciStoreFilePath).exists()) ||
+        keystorePropertiesFile.exists()
+
     signingConfigs {
-      create("release") {
-        val isCI = System.getenv("CI") == "true"
-        
-        if (isCI) { // github actions
-          val storeFilePath = System.getenv("ANDROID_KEYSTORE")
-          
-          keyAlias = System.getenv("ANDROID_KEY_ALIAS")
-          keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
-          storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-          storeFile = file(storeFilePath)
-          
-        } else { // using local keystore
-          val keystorePropertiesFile = rootProject.file("keystore.properties")
-          val keystoreProperties = Properties()
-          
-          if (keystorePropertiesFile.exists()) {
+      if (hasReleaseSigning) {
+        create("release") {
+          if (isCI && !ciStoreFilePath.isNullOrBlank()) { // github actions
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            storeFile = file(ciStoreFilePath)
+          } else { // using local keystore
+            val keystoreProperties = Properties()
             keystorePropertiesFile.inputStream().use {
               keystoreProperties.load(it)
             }
+            keyAlias = keystoreProperties["keyAlias"] as String
+            keyPassword = keystoreProperties["password"] as String
+            storePassword = keystoreProperties["password"] as String
+            storeFile = file(keystoreProperties["storeFile"] as String)
           }
-          
-          keyAlias = keystoreProperties["keyAlias"] as String
-          keyPassword = keystoreProperties["password"] as String
-          storePassword = keystoreProperties["password"] as String
-          storeFile = file(keystoreProperties["storeFile"] as String)
         }
       }
     }
@@ -88,7 +88,9 @@ android {
             }
         }
         getByName("release") {
-			signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -117,7 +119,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.8.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
-    "fcmImplementation"("com.google.firebase:firebase-messaging:23.4.1")
+    if (!isFdroid) {
+        "fcmImplementation"("com.google.firebase:firebase-messaging:23.4.1")
+    }
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
@@ -150,7 +154,7 @@ tasks.named("preBuild") {
 
 apply(from = "tauri.build.gradle.kts")
 
-if (file("google-services.json").exists()) {
+if (!isFdroid && file("google-services.json").exists()) {
     val isFcmBuild = gradle.startParameter.taskNames.any { it.contains("Fcm", ignoreCase = true) }
     val isFossOnly = gradle.startParameter.taskNames.isNotEmpty() && gradle.startParameter.taskNames.all { it.contains("Foss", ignoreCase = true) }
     if (isFcmBuild || !isFossOnly) {

@@ -11,9 +11,11 @@
   import { unloadAllPlugins } from "$lib/plugins/runtime";
   import { showAlert } from "$lib/utils/alert";
 
+  const isFdroidBuild = import.meta.env.VITE_FDROID === "1" || import.meta.env.VITE_FDROID === "true";
+
   let version = "...";
   let environment = "...";
-  let showObtainium = import.meta.env.DEV;
+  let showObtainium = !isFdroidBuild && import.meta.env.DEV;
   let obtainiumVariant = "foss-arm64";
   let doingStuff = "";
   let checking = false;
@@ -109,7 +111,7 @@
     version = "v" + (await app.getVersion());
     const _platform = await platform();
     const isAndroid = _platform.toLowerCase() === "android";
-    showObtainium = isAndroid || import.meta.env.DEV;
+    showObtainium = !isFdroidBuild && (isAndroid || import.meta.env.DEV);
     environment = _platform[0].toUpperCase() + _platform.slice(1) + " " + (await getVersion());
     if (isAndroid) {
       const [identifier, cpuArch] = await Promise.all([
@@ -220,9 +222,11 @@
   </div>
 
   <div class="about-footer" slot="footer">
-    <button type="button" class="check-btn" on:click={checkUpdates} disabled={checking}>
-      Проверить обновления{doingStuff}
-    </button>
+    {#if !isFdroidBuild}
+      <button type="button" class="check-btn" on:click={checkUpdates} disabled={checking}>
+        Проверить обновления{doingStuff}
+      </button>
+    {/if}
   </div>
 </SettingsPageWrapper>
 

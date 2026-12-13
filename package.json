@@ -4,11 +4,11 @@
   "description": "",
   "type": "module",
   "scripts": {
-    "prepare": "python3 tools/generate_decoy_icons.py && svelte-kit sync",
+    "prepare": "python3 tools/generate_decoy_icons.py && node -e \"require('fs').copyFileSync('node_modules/opus-recorder/dist/encoderWorker.min.js','static/encoderWorker.min.js')\" && svelte-kit sync",
     "start": "rm -rf node_modules/.vite && tauri dev",
-    "dev": "python3 tools/generate_decoy_icons.py && vite dev",
+    "dev": "python3 tools/generate_decoy_icons.py && node -e \"require('fs').copyFileSync('node_modules/opus-recorder/dist/encoderWorker.min.js','static/encoderWorker.min.js')\" && vite dev",
     "build:decoys": "python3 tools/generate_decoy_icons.py",
-    "build": "python3 tools/generate_decoy_icons.py && vite build",
+    "build": "python3 tools/generate_decoy_icons.py && node -e \"require('fs').copyFileSync('node_modules/opus-recorder/dist/encoderWorker.min.js','static/encoderWorker.min.js')\" && vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
@@ -27,6 +27,7 @@
     "lottie-web": "^5.13.0",
     "mp4-muxer": "^5.2.2",
     "omggif": "^1.0.10",
+    "opus-recorder": "^8.0.5",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
