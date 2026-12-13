@@ -139,10 +139,19 @@ configurations.all {
     }
 }
 
+fun findJsRuntime(): String {
+    val isWindows = System.getProperty("os.name").lowercase().contains("win")
+    val names = if (isWindows) listOf("bun.exe", "node.exe") else listOf("bun", "node")
+    val pathDirs = (System.getenv("PATH") ?: "").split(java.io.File.pathSeparator).filter { it.isNotEmpty() }
+    val candidates = pathDirs.flatMap { dir -> names.map { name -> java.io.File(dir, name) } } +
+        names.map { name -> java.io.File(System.getProperty("user.home"), ".bun/bin/$name") }
+    return candidates.firstOrNull { it.isFile && it.canExecute() }?.absolutePath ?: "bun"
+}
+
 tasks.register<Exec>("generateDecoyIcons") {
-    val script = rootProject.file("../../../tools/generate_decoy_icons.py")
+    val script = rootProject.file("../../../tools/generate_decoy_icons.mjs")
     if (script.exists()) {
-        commandLine("python3", script.absolutePath)
+        commandLine(findJsRuntime(), script.absolutePath)
     } else {
         commandLine("echo", "decoy generator not found")
     }
