@@ -50,6 +50,8 @@
   } from "$lib/stores/contacts";
   import { isChatMuted } from "$lib/utils/notifications";
   import { forwardDraft, clearForwardDraft } from "$lib/stores/forwardDraft";
+  import SeasonalGarland from "$components/common/SeasonalGarland.svelte";
+  import { effectiveSnowConfig } from "$lib/stores/clientSettings";
   import { forwardMessages } from "$components/ChatWindow/actions";
   import { showAlert } from "$lib/utils/alert";
 
@@ -692,6 +694,10 @@
       </div>
     {/if}
   </div>
+
+  {#if $effectiveSnowConfig.garlandsEnabled && $effectiveSnowConfig.scope === "everywhere"}
+    <SeasonalGarland overlay />
+  {/if}
 
   <StoriesTray
     bind:this={storiesTrayEl}

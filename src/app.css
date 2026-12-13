@@ -314,6 +314,8 @@ img {
   --z-camouflage: 150;
   --z-camouflage-preview: 151;
   --z-camouflage-control: 152;
+  --z-snow-chat: 4;
+  --z-snow-global: 95;
 
   /* Settings UI tokens (1-to-1 with Space Dark) */
   --settings-bg: #0f0f12;
@@ -363,6 +365,14 @@ img {
   --editor-overlay-bg: rgba(0, 0, 0, 0.45);
   --editor-tool-active-bg: #ffffff;
   --editor-tool-active-fg: #0c0d0e;
+  --snow-flake-color: rgba(255, 255, 255, 0.9);
+  --snow-flake-glow: rgba(210, 232, 255, 0.35);
+  --snow-drift-fill: rgba(242, 247, 255, 0.95);
+  --snow-drift-highlight: rgba(255, 255, 255, 1);
+  --snow-drift-shadow: rgba(15, 23, 42, 0.24);
+  --snow-garland-wire: rgba(255, 255, 255, 0.22);
+  --snow-garland-warm: #ffe8a3;
+  --snow-garland-cool: #9bd6ff;
 }
 
 [data-theme="dark"] {
@@ -552,6 +562,14 @@ img {
   --settings-icon-muted: rgba(255, 255, 255, 0.64);
   --settings-input-bg: #25262d;
   --settings-input-border: rgba(255, 255, 255, 0.09);
+  --snow-flake-color: rgba(255, 255, 255, 0.9);
+  --snow-flake-glow: rgba(210, 232, 255, 0.35);
+  --snow-drift-fill: rgba(242, 247, 255, 0.95);
+  --snow-drift-highlight: rgba(255, 255, 255, 1);
+  --snow-drift-shadow: rgba(15, 23, 42, 0.24);
+  --snow-garland-wire: rgba(255, 255, 255, 0.22);
+  --snow-garland-warm: #ffe8a3;
+  --snow-garland-cool: #9bd6ff;
 }
 
 [data-theme="light"] {
@@ -714,6 +732,14 @@ img {
   --settings-icon-muted: rgba(6, 7, 8, 0.48);
   --settings-input-bg: #f5f7fa;
   --settings-input-border: rgba(9, 9, 9, 0.08);
+  --snow-flake-color: rgba(182, 210, 242, 0.9);
+  --snow-flake-glow: rgba(120, 165, 215, 0.28);
+  --snow-drift-fill: rgba(235, 244, 255, 0.96);
+  --snow-drift-highlight: rgba(255, 255, 255, 1);
+  --snow-drift-shadow: rgba(80, 115, 160, 0.3);
+  --snow-garland-wire: rgba(6, 7, 8, 0.2);
+  --snow-garland-warm: #f5b942;
+  --snow-garland-cool: #3b9eff;
 }
 
 input[type="checkbox"] {

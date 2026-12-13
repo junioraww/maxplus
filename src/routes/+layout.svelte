@@ -12,7 +12,8 @@
   import { type } from "@tauri-apps/plugin-os";
 
   import { initTheme, activeThemeId } from '$lib/stores/theme';
-  import { initClientSettings, reloadClientSettings } from '$lib/stores/clientSettings';
+  import { initClientSettings, reloadClientSettings, effectiveSnowConfig } from '$lib/stores/clientSettings';
+  import SnowOverlay from "$components/common/SnowOverlay.svelte";
   import { initCallRecorderSettings } from '$lib/services/callRecorder';
   import { initDrafts } from '$lib/stores/drafts';
   import API from '$lib/stores/api';
@@ -340,6 +341,13 @@
 {/if}
 
 <AppPortalHost />
+
+{#if $effectiveSnowConfig.active && $effectiveSnowConfig.scope === "everywhere"}
+  <SnowOverlay
+    scope="everywhere"
+    paused={$isCamouflageLocked || Boolean($lockScreenState) || $activeCall.phase !== CALL_PHASE.IDLE || $isStoryComposerOpen || Boolean($activeStoryViewer)}
+  />
+{/if}
 
 {#if $activeCall.phase !== CALL_PHASE.IDLE}
   {#if !$activeCall.minimized}
