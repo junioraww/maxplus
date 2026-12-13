@@ -9,6 +9,9 @@
   import { getMountStore } from "$lib/plugins/mount-registry";
   import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { currentRealChats } from "$lib/stores/api";
+  import Session from "$lib/stores/session";
+  import { effectiveSnowConfig } from "$lib/stores/clientSettings";
+  import SnowDriftBar from "$components/common/SnowDriftBar.svelte";
 
   const pluginNavTop = getMountStore("nav:top");
   const pluginNavItems = getMountStore("nav:item");
@@ -192,6 +195,9 @@
 {/if}
 
 <div class="panel-container" class:editing={isEditing}>
+  {#if $effectiveSnowConfig.active && $effectiveSnowConfig.scope === "everywhere" && !isEditing && $Session.openedChats.length === 0}
+    <SnowDriftBar surface="panel" />
+  {/if}
   {#if isEditing}
     <div class="edit-toolbar" transition:fly={{ y: 20, duration: 200, easing: cubicOut }}>
       <button

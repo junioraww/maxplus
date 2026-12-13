@@ -8,6 +8,8 @@
   import Signature from "$components/main/Signature.svelte";
   import Avatar from "$components/main/Avatar.svelte";
   import { showAlert } from "$lib/utils/alert";
+  import SeasonalGarland from "$components/common/SeasonalGarland.svelte";
+  import { effectiveSnowConfig } from "$lib/stores/clientSettings";
 
   export let hideHeader = false;
 
@@ -96,6 +98,9 @@
       </div>
       <Search input={(q) => (filter = q)} placeholder="Поиск контактов" />
     </div>
+    {#if $effectiveSnowConfig.garlandsEnabled && $effectiveSnowConfig.scope === "everywhere"}
+      <SeasonalGarland />
+    {/if}
   {:else}
     <div class="modal-search-wrapper">
       <Search input={(q) => (filter = q)} placeholder="Поиск контактов" />

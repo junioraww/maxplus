@@ -2,6 +2,8 @@
   import { goto } from "$app/navigation";
   import { onMount, createEventDispatcher } from "svelte";
   import { registerBackHandler } from "$lib/utils/backButton";
+  import SeasonalGarland from "$components/common/SeasonalGarland.svelte";
+  import { effectiveSnowConfig } from "$lib/stores/clientSettings";
 
   export let title = "";
   export let from = "/?card=settings";
@@ -74,6 +76,10 @@
         <slot name="header-extra" />
       </div>
     </div>
+
+    {#if $effectiveSnowConfig.garlandsEnabled && $effectiveSnowConfig.scope === "everywhere"}
+      <SeasonalGarland overlay />
+    {/if}
 
     <div class="settings-page-content">
       <slot {close} />

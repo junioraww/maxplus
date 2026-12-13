@@ -41,6 +41,7 @@ const DEFAULTS = {
   rememberVideoPlaybackSpeed: false,
   videoPlaybackSpeed: 1.0,
   loopVideo: true,
+  snowConfig: [null, 0, 1, 1, 1, 1],
 };
 
 export const clientSettings = writable({ ...DEFAULTS });
@@ -88,6 +89,75 @@ function createClientBoolStore(key) {
 export const saveOthersDeletedMessages = createClientBoolStore("saveOthersDeletedMessages");
 export const hideMyDeletedMessages = createClientBoolStore("hideMyDeletedMessages");
 export const autoDownloadEncryptedMedia = createClientBoolStore("autoDownloadEncryptedMedia");
+
+export function isSeasonalSnowWindow(date = new Date()) {
+  const month = date.getMonth();
+  const day = date.getDate();
+  return (month === 11 && day >= 1) || (month === 0 && day <= 14);
+}
+
+export function updateSnowConfig(index, value) {
+  const cur = get(clientSettings).snowConfig;
+  const next = Array.isArray(cur) ? [...cur] : [...DEFAULTS.snowConfig];
+  while (next.length < DEFAULTS.snowConfig.length) {
+    next.push(DEFAULTS.snowConfig[next.length]);
+  }
+  next[index] = value;
+  return updateClientSetting("snowConfig", next);
+}
+
+function getLocalDayKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+}
+
+const dayKey = writable(getLocalDayKey(), (set) => {
+  if (!browser) return;
+  const syncDay = () => set(getLocalDayKey());
+  const timer = setInterval(syncDay, 300_000);
+  const onVisible = () => {
+    if (document.visibilityState === "visible") syncDay();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("focus", syncDay);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("focus", syncDay);
+  };
+});
+
+export const effectiveSnowConfig = derived([clientSettings, dayKey], ([$s]) => {
+  const cfg = Array.isArray($s.snowConfig) ? $s.snowConfig : DEFAULTS.snowConfig;
+  const rawEnabled = cfg[0];
+  const rawScope = cfg[1];
+  const rawDensity = cfg[2];
+  const rawGarland = cfg[3];
+  const rawBlockSettle = cfg[4];
+  const rawSpeed = cfg[5];
+
+  const animationsAllowed = !$s.reducedMotion && $s.animationsEnabled !== false;
+  let active = false;
+  if (animationsAllowed) {
+    if (rawEnabled === 1 || rawEnabled === true) {
+      active = true;
+    } else if (rawEnabled === null || rawEnabled === undefined) {
+      active = isSeasonalSnowWindow();
+    }
+  }
+  const speed = Number(rawSpeed);
+  const density = rawDensity === 0 ? "low" : rawDensity === 2 ? "high" : "normal";
+  const densityFactor = density === "low" ? 0.6 : density === "high" ? 1.6 : 1.0;
+  return {
+    active,
+    scope: rawScope === 1 ? "chats" : "everywhere",
+    speedMultiplier: Number.isFinite(speed) ? Math.max(1, Math.min(100, speed)) : 1,
+    blockSettleEnabled: rawBlockSettle !== 0 && rawBlockSettle !== false,
+    density,
+    densityFactor,
+    garlandsEnabled: active && rawGarland !== 0 && rawGarland !== false,
+  };
+});
 
 export async function reloadClientSettings() {
   if (!browser) return;

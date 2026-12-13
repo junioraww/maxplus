@@ -70,6 +70,8 @@
   import { encodeStegoMessage, parseStegoColors } from "$lib/formatting/colorStego";
   import { lastUsedColor } from "$lib/stores/colorSettings";
   import { composerSelection } from "$lib/stores/composerSelection";
+  import { effectiveSnowConfig } from "$lib/stores/clientSettings";
+  import SnowDriftBar from "$components/common/SnowDriftBar.svelte";
 
   export let replyTo;
   export let scrollElement;
@@ -2117,6 +2119,9 @@
 />
 
 <div class="input-area">
+  {#if $effectiveSnowConfig.active}
+    <SnowDriftBar surface={`input-${chat?.id ?? "default"}`} />
+  {/if}
   {#if $forwardDraft && $forwardDraft.messages?.length > 0}
     <ForwardPreview />
   {/if}

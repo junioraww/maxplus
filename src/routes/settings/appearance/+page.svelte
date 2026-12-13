@@ -7,7 +7,13 @@
   import ChatBackgroundLayer from "$components/chat/ChatBackgroundLayer.svelte";
   import WallpaperEditorModal from "$components/chat/WallpaperEditorModal.svelte";
   import { activeThemeId, themeMode, setTheme } from "$lib/stores/theme";
-  import { clientSettings, initClientSettings, updateClientSetting } from "$lib/stores/clientSettings";
+  import {
+    clientSettings,
+    initClientSettings,
+    updateClientSetting,
+    updateSnowConfig,
+    effectiveSnowConfig,
+  } from "$lib/stores/clientSettings";
   import {
     MIN_FONT_TIER,
     MAX_FONT_TIER,
@@ -220,6 +226,139 @@
         />
       </SettingsRow>
     </SettingsSection>
+
+    <SettingsSection title="Сезонные эффекты">
+      <SettingsRow
+        title="Снег в приложении"
+        subtitle="Автоматически включается с 1 декабря по 14 января, если не отключался вручную"
+        chevron={false}
+        on:click={() => {
+          const raw = Array.isArray($clientSettings.snowConfig) ? $clientSettings.snowConfig[0] : null;
+          const isSavedOn = raw === 1 || raw === true || (raw == null && $effectiveSnowConfig.active);
+          updateSnowConfig(0, isSavedOn ? 0 : 1);
+        }}
+      >
+        <input
+          slot="right"
+          type="checkbox"
+          class="max-checkbox"
+          aria-label="Снег в приложении"
+          checked={$effectiveSnowConfig.active}
+          on:change={(e) => updateSnowConfig(0, e.target.checked ? 1 : 0)}
+          on:click|stopPropagation
+        />
+      </SettingsRow>
+
+      {#if $effectiveSnowConfig.active}
+        <div class="snow-subcontrol">
+          <span class="snow-sub-label">Где показывать снег</span>
+          <div class="segmented-control cols-2" role="group" aria-label="Область снега">
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={$effectiveSnowConfig.scope === "everywhere"}
+              aria-pressed={$effectiveSnowConfig.scope === "everywhere"}
+              on:click={() => updateSnowConfig(1, 0)}
+            >
+              Во всём приложении
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={$effectiveSnowConfig.scope === "chats"}
+              aria-pressed={$effectiveSnowConfig.scope === "chats"}
+              on:click={() => updateSnowConfig(1, 1)}
+            >
+              Только в чатах
+            </button>
+          </div>
+        </div>
+
+        <div class="snow-subcontrol">
+          <span class="snow-sub-label">Количество снега</span>
+          <div class="segmented-control" role="group" aria-label="Количество снега">
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={$effectiveSnowConfig.density === "low"}
+              aria-pressed={$effectiveSnowConfig.density === "low"}
+              on:click={() => updateSnowConfig(2, 0)}
+            >
+              Мало
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={$effectiveSnowConfig.density === "normal"}
+              aria-pressed={$effectiveSnowConfig.density === "normal"}
+              on:click={() => updateSnowConfig(2, 1)}
+            >
+              Обычно
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={$effectiveSnowConfig.density === "high"}
+              aria-pressed={$effectiveSnowConfig.density === "high"}
+              on:click={() => updateSnowConfig(2, 2)}
+            >
+              Много
+            </button>
+          </div>
+        </div>
+
+        <SettingsRow
+          title="Гирлянда в шапке чата"
+          subtitle="Тонкая гирлянда под шапкой открытого чата"
+          chevron={false}
+          on:click={() => updateSnowConfig(3, $effectiveSnowConfig.garlandsEnabled ? 0 : 1)}
+        >
+          <input
+            slot="right"
+            type="checkbox"
+            class="max-checkbox"
+            aria-label="Гирлянда в шапке чата"
+            checked={$effectiveSnowConfig.garlandsEnabled}
+            on:change={(e) => updateSnowConfig(3, e.target.checked ? 1 : 0)}
+            on:click|stopPropagation
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          title="Оседание на блоках"
+          subtitle="Снежинки иногда задерживаются на верхнем крае блоков"
+          chevron={false}
+          on:click={() => updateSnowConfig(4, $effectiveSnowConfig.blockSettleEnabled ? 0 : 1)}
+        >
+          <input
+            slot="right"
+            type="checkbox"
+            class="max-checkbox"
+            aria-label="Оседание на блоках"
+            checked={$effectiveSnowConfig.blockSettleEnabled}
+            on:change={(e) => updateSnowConfig(4, e.target.checked ? 1 : 0)}
+            on:click|stopPropagation
+          />
+        </SettingsRow>
+
+        <div class="snow-subcontrol">
+          <span class="snow-sub-label">Скорость снега (для теста)</span>
+          <div class="segmented-control cols-4" role="group" aria-label="Скорость снега">
+            {#each [1, 10, 50, 100] as mult}
+              <button
+                type="button"
+                class="seg-btn"
+                class:active={$effectiveSnowConfig.speedMultiplier === mult}
+                aria-pressed={$effectiveSnowConfig.speedMultiplier === mult}
+                on:click={() => updateSnowConfig(5, mult)}
+              >
+                {mult}×
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </SettingsSection>
   </div>
 
   <input
@@ -260,6 +399,20 @@
     padding: 4px 4px 0;
   }
 
+  .snow-subcontrol {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--settings-separator);
+  }
+
+  .snow-sub-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--settings-text-secondary);
+  }
+
   .section-label {
     font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 600;
@@ -284,6 +437,14 @@
     border-radius: 14px;
     background: var(--bg-surface, rgba(255, 255, 255, 0.06));
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  }
+
+  .segmented-control.cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .segmented-control.cols-4 {
+    grid-template-columns: repeat(4, 1fr);
   }
 
   .seg-btn {

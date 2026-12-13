@@ -109,6 +109,9 @@
 
   import ChatHeader from "$components/ChatWindow/ChatHeader.svelte";
   import ChatBackgroundLayer from "$components/chat/ChatBackgroundLayer.svelte";
+  import SnowOverlay from "$components/common/SnowOverlay.svelte";
+  import SeasonalGarland from "$components/common/SeasonalGarland.svelte";
+  import { effectiveSnowConfig } from "$lib/stores/clientSettings";
   import WallpaperEditorModal from "$components/chat/WallpaperEditorModal.svelte";
   import ChatBgPickerModal from "$components/chat/ChatBgPickerModal.svelte";
   import {
@@ -2355,6 +2358,9 @@
   on:click|capture={handleClick}
 >
   <ChatBackgroundLayer chatId={chat?.id} />
+  {#if $effectiveSnowConfig.active && $effectiveSnowConfig.scope === "chats"}
+    <SnowOverlay scope="chats" />
+  {/if}
 
   <div class="chat-header-container">
     <ChatHeader
@@ -2374,6 +2380,9 @@
       on:searchPrev={handleSearchPrev}
       on:searchNext={handleSearchNext}
     />
+    {#if $effectiveSnowConfig.garlandsEnabled}
+      <SeasonalGarland overlay />
+    {/if}
     {#if $isSelecting}
       <div class="action-header" transition:fly={{ y: -56, duration: 180 }}>
         <div class="action-left">

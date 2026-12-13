@@ -15,7 +15,8 @@
   import { openDigitalIdApp, openSferumApp } from "$lib/stores/webapp";
   import { safeAvatarMapStore } from "$lib/services/AvatarSyncManager";
   import { getSafeAvatarMediaUrl } from "$lib/services/uplink";
-  import { disableMaxPlusAvatars } from "$lib/stores/clientSettings";
+  import { disableMaxPlusAvatars, effectiveSnowConfig } from "$lib/stores/clientSettings";
+  import SeasonalGarland from "$components/common/SeasonalGarland.svelte";
   import { activeThemeId } from "$lib/stores/theme";
   import { activeStoryViewer, openStoryComposer, selfStoryPreview } from "$lib/stores/stories";
   import { showAlert } from "$lib/utils/alert";
@@ -200,6 +201,12 @@
     </button>
   </div>
 
+  {#if $effectiveSnowConfig.garlandsEnabled && $effectiveSnowConfig.scope === "everywhere"}
+    <div class="settings-garland-wrap">
+      <SeasonalGarland />
+    </div>
+  {/if}
+
   <div class="settings-scroll" bind:this={scrollContainerEl} on:scroll={handleScroll}>
     <div class="settings-hero" style="opacity: {1 - scrollProgress * 0.6};">
       <div class="self-avatar-wrap" bind:this={selfAvatarWrapEl}>
@@ -347,6 +354,15 @@
   .settings-main-topbar.scrolled {
     background-color: var(--settings-topbar-bg);
     border-bottom-color: var(--settings-separator);
+  }
+
+  .settings-garland-wrap {
+    position: absolute;
+    top: calc(var(--settings-topbar-height, 56px) + var(--safe-top, 0px));
+    left: 0;
+    right: 0;
+    pointer-events: none;
+    z-index: var(--z-header, 4);
   }
 
   .topbar-icon-btn {
