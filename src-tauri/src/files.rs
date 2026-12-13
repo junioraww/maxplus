@@ -1614,57 +1614,74 @@ pub struct RecentMediaItem {
 #[cfg(target_os = "android")]
 async fn call_main_bool(method: &'static std::ffi::CStr) -> Result<bool, String> {
     let Some(method_str) = jni::strings::JNIStr::from_cstr(method) else {
-        return Ok(false);
+        return Err("Invalid JNI method name".to_string());
     };
+    let method_name = method.to_string_lossy().into_owned();
     tokio::task::spawn_blocking(move || {
-        if let (Some(vm), Some(main_class)) = (
+        let (Some(vm), Some(main_class)) = (
             crate::notifications::GLOBAL_JVM.get(),
             crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-        ) {
-            if let Ok(val) = vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
-                env.call_static_method(main_class, method_str, jni::jni_sig!("()Z"), &[])?.z()
-            }) {
-                return val;
+        ) else {
+            let msg = format!("{method_name}: GLOBAL_JVM or GLOBAL_MAIN_ACTIVITY_CLASS not initialized");
+            crate::notifications::android_log(5, "MaxPlusMedia", &msg);
+            return Err(msg);
+        };
+        match vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
+            env.call_static_method(main_class, method_str, jni::jni_sig!("()Z"), &[])?.z()
+        }) {
+            Ok(val) => Ok(val),
+            Err(e) => {
+                let msg = format!("{method_name} JNI call failed: {e}");
+                crate::notifications::android_log(6, "MaxPlusMedia", &msg);
+                Err(msg)
             }
         }
-        false
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(target_os = "android")]
 async fn call_main_string(method: &'static std::ffi::CStr, fallback: &'static str) -> Result<String, String> {
     let Some(method_str) = jni::strings::JNIStr::from_cstr(method) else {
-        return Ok(fallback.to_string());
+        return Err("Invalid JNI method name".to_string());
     };
+    let method_name = method.to_string_lossy().into_owned();
     tokio::task::spawn_blocking(move || {
-        if let (Some(vm), Some(main_class)) = (
+        let (Some(vm), Some(main_class)) = (
             crate::notifications::GLOBAL_JVM.get(),
             crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-        ) {
-            if let Ok(Some(val)) = vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
-                let obj = env
-                    .call_static_method(
-                        main_class,
-                        method_str,
-                        jni::jni_sig!("()Ljava/lang/String;"),
-                        &[],
-                    )?
-                    .l()?;
-                if obj.is_null() {
-                    return Ok(None);
-                }
-                let jstr = env.cast_local::<jni::objects::JString>(obj)?;
-                Ok(jstr.try_to_string(env).ok())
-            }) {
-                return val;
+        ) else {
+            let msg = format!("{method_name}: GLOBAL_JVM or GLOBAL_MAIN_ACTIVITY_CLASS not initialized");
+            crate::notifications::android_log(5, "MaxPlusMedia", &msg);
+            return Err(msg);
+        };
+        match vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
+            let obj = env
+                .call_static_method(
+                    main_class,
+                    method_str,
+                    jni::jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            if obj.is_null() {
+                return Ok(None);
+            }
+            let jstr = env.cast_local::<jni::objects::JString>(obj)?;
+            Ok(jstr.try_to_string(env).ok())
+        }) {
+            Ok(Some(val)) => Ok(val),
+            Ok(None) => Ok(fallback.to_string()),
+            Err(e) => {
+                let msg = format!("{method_name} JNI call failed: {e}");
+                crate::notifications::android_log(6, "MaxPlusMedia", &msg);
+                Err(msg)
             }
         }
-        fallback.to_string()
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1725,31 +1742,44 @@ pub async fn get_recent_media(
         let max_items = limit.unwrap_or(36);
         #[cfg(target_os = "android")]
         {
-            if let (Some(vm), Some(main_class)) = (
+            let (Some(vm), Some(main_class)) = (
                 crate::notifications::GLOBAL_JVM.get(),
                 crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-            ) {
-                if let Ok(Some(json_str)) = vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
-                    let obj = env
-                        .call_static_method(
-                            main_class,
-                            jni::jni_str!("getRecentMediaJsonStatic"),
-                            jni::jni_sig!("(I)Ljava/lang/String;"),
-                            &[jni::objects::JValue::Int(max_items as i32)],
-                        )?
-                        .l()?;
-                    if obj.is_null() {
-                        return Ok(None);
-                    }
-                    let jstr = env.cast_local::<jni::objects::JString>(obj)?;
-                    Ok(jstr.try_to_string(env).ok())
-                }) {
-                    if let Ok(items) = serde_json::from_str::<Vec<RecentMediaItem>>(&json_str) {
-                        return Ok(items);
-                    }
+            ) else {
+                let msg = "getRecentMediaJsonStatic: GLOBAL_JVM or GLOBAL_MAIN_ACTIVITY_CLASS not initialized".to_string();
+                crate::notifications::android_log(5, "MaxPlusMedia", &msg);
+                return Err(msg);
+            };
+            let json_opt = match vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
+                let obj = env
+                    .call_static_method(
+                        main_class,
+                        jni::jni_str!("getRecentMediaJsonStatic"),
+                        jni::jni_sig!("(I)Ljava/lang/String;"),
+                        &[jni::objects::JValue::Int(max_items as i32)],
+                    )?
+                    .l()?;
+                if obj.is_null() {
+                    return Ok(None);
                 }
-            }
-            return Ok(Vec::new());
+                let jstr = env.cast_local::<jni::objects::JString>(obj)?;
+                Ok(jstr.try_to_string(env).ok())
+            }) {
+                Ok(v) => v,
+                Err(e) => {
+                    let msg = format!("getRecentMediaJsonStatic JNI call failed: {e}");
+                    crate::notifications::android_log(6, "MaxPlusMedia", &msg);
+                    return Err(msg);
+                }
+            };
+            let Some(json_str) = json_opt else {
+                return Ok(Vec::new());
+            };
+            return serde_json::from_str::<Vec<RecentMediaItem>>(&json_str).map_err(|e| {
+                let msg = format!("get_recent_media JSON parse failed: {e}");
+                crate::notifications::android_log(6, "MaxPlusMedia", &msg);
+                msg
+            });
         }
         #[cfg(not(target_os = "android"))]
         {

@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit
 object MediaGalleryBridge {
   private const val TAG = "MaxPlusMedia"
   private const val PERM_VISUAL_USER_SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+  private const val APP_OPS_MODE_ASK = 4 // MIUI / HyperOS custom "Ask" mode
 
   private data class MediaEntry(
     val uri: String,
@@ -53,8 +54,14 @@ object MediaGalleryBridge {
         @Suppress("DEPRECATION")
         appOps.checkOpNoThrow(op, Process.myUid(), ctx.packageName)
       }
-      mode != AppOpsManager.MODE_IGNORED && mode != AppOpsManager.MODE_ERRORED
-    } catch (_: Throwable) {
+      if (mode == AppOpsManager.MODE_IGNORED || mode == AppOpsManager.MODE_ERRORED || mode == APP_OPS_MODE_ASK) {
+        Log.w(TAG, "AppOps blocked $permission: mode=$mode")
+        false
+      } else {
+        true
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "AppOps check failed for $permission", t)
       true
     }
   }
@@ -91,44 +98,62 @@ object MediaGalleryBridge {
     val current = getPermissionState(activity)
     if (current == "full") return "full"
 
-    val perms = when {
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
-        Manifest.permission.READ_MEDIA_IMAGES,
-        Manifest.permission.READ_MEDIA_VIDEO,
-        PERM_VISUAL_USER_SELECTED,
-      )
+    val corePerms = when {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
         Manifest.permission.READ_MEDIA_IMAGES,
         Manifest.permission.READ_MEDIA_VIDEO,
       )
       else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
+    val perms = when {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
+        PERM_VISUAL_USER_SELECTED,
+      )
+      else -> corePerms
+    }
 
-    val hadRationaleBefore = perms.any {
+    val prefs = activity.getSharedPreferences("maxplus_media_prefs", Context.MODE_PRIVATE)
+    val wasRequestedBefore = prefs.getBoolean("media_perm_requested", false)
+    val hadRationaleBefore = corePerms.any {
       ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
     }
     val startMs = SystemClock.elapsedRealtime()
 
     val latch = CountDownLatch(1)
     activity.launchMediaPermissions(perms, latch)
-    try {
+    val completed = try {
       latch.await(60, TimeUnit.SECONDS)
-    } catch (_: InterruptedException) {}
+    } catch (_: InterruptedException) {
+      false
+    }
+    if (!completed) {
+      Log.w(TAG, "requestPermission latch timed out after 60s")
+    }
+    prefs.edit().putBoolean("media_perm_requested", true).apply()
 
     val nextState = getPermissionState(activity)
+    val elapsed = SystemClock.elapsedRealtime() - startMs
     if (nextState != "denied") {
+      Log.d(TAG, "requestPermission granted: next=$nextState, elapsed=${elapsed}ms")
       return nextState
     }
 
-    val elapsed = SystemClock.elapsedRealtime() - startMs
-    val hasRationaleAfter = perms.any {
+    val hasRationaleAfter = corePerms.any {
       ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
     }
-    return if (!hadRationaleBefore && !hasRationaleAfter && elapsed < 450L) {
-      "blocked"
-    } else {
-      "denied"
-    }
+    val permanentlyDenied = !hasRationaleAfter && (
+      (!hadRationaleBefore && elapsed < 450L) ||
+      (wasRequestedBefore && completed)
+    )
+    val result = if (permanentlyDenied) "blocked" else "denied"
+    Log.d(
+      TAG,
+      "requestPermission result=$result, elapsed=${elapsed}ms, wasRequested=$wasRequestedBefore, " +
+        "rationaleBefore=$hadRationaleBefore, rationaleAfter=$hasRationaleAfter, completed=$completed"
+    )
+    return result
   }
 
   @JvmStatic

@@ -405,13 +405,12 @@ class MainActivity : TauriActivity() {
   external fun notifyScreenCaptureResultNative(success: Boolean, port: Int, width: Int, height: Int)
   external fun notifyScreenCaptureStoppedNative()
 
-  @Volatile private var pendingMediaPermLatch: CountDownLatch? = null
+  private val pendingMediaPermLatch = java.util.concurrent.atomic.AtomicReference<CountDownLatch?>(null)
 
   private val mediaPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.RequestMultiplePermissions()
   ) {
-    pendingMediaPermLatch?.countDown()
-    pendingMediaPermLatch = null
+    pendingMediaPermLatch.getAndSet(null)?.countDown()
   }
 
   private var pendingGeoOrigin: String? = null
@@ -431,12 +430,14 @@ class MainActivity : TauriActivity() {
   }
 
   fun launchMediaPermissions(perms: Array<String>, latch: CountDownLatch) {
-    pendingMediaPermLatch = latch
+    // Release any previous waiter before installing the new latch to avoid a 60s hang on rapid taps.
+    pendingMediaPermLatch.getAndSet(latch)?.countDown()
     runOnUiThread {
       try {
         mediaPermissionLauncher.launch(perms)
-      } catch (_: Throwable) {
-        pendingMediaPermLatch = null
+      } catch (t: Throwable) {
+        android.util.Log.e("MaxPlusMedia", "launchMediaPermissions failed", t)
+        pendingMediaPermLatch.compareAndSet(latch, null)
         latch.countDown()
       }
     }

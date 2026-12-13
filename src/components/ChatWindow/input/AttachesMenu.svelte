@@ -1,7 +1,7 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { fade } from "svelte/transition";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "$lib/utils/invoke";
   import { listen } from "@tauri-apps/api/event";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import { openSheet, openScreen } from "$lib/services/layerManager";
@@ -244,12 +244,26 @@
     try {
       const invokeFn = getTauriInvoke();
       if (isMobile) {
-        const state = await invokeFn("check_media_permission_state").catch(() => null);
-        if (state === "full" || state === "limited" || state === "denied") {
+        const state = await invokeFn("check_media_permission_state").catch((err) => {
+          console.error("[AttachesMenu] check_media_permission_state failed:", err);
+          return null;
+        });
+        if (state === "full" || state === "limited") {
           permissionState = state;
+        } else if (state === "denied") {
+          if (permissionState !== "blocked") {
+            permissionState = "denied";
+          }
         } else {
-          const ok = await invokeFn("check_media_permission").catch(() => false);
-          permissionState = ok ? "full" : "denied";
+          const ok = await invokeFn("check_media_permission").catch((err) => {
+            console.error("[AttachesMenu] check_media_permission failed:", err);
+            return false;
+          });
+          if (ok === true) {
+            permissionState = "full";
+          } else if (permissionState !== "blocked") {
+            permissionState = "denied";
+          }
         }
         if (permissionState === "denied" || permissionState === "blocked") {
           recentMedia = [];
@@ -258,9 +272,13 @@
       } else {
         permissionState = "full";
       }
-      const res = await invokeFn("get_recent_media", { limit: 40 }).catch(() => []);
+      const res = await invokeFn("get_recent_media", { limit: 40 }).catch((err) => {
+        console.error("[AttachesMenu] get_recent_media failed:", err);
+        return [];
+      });
       recentMedia = Array.isArray(res) ? res : [];
-    } catch (_) {
+    } catch (err) {
+      console.error("[AttachesMenu] loadRecentMedia failed:", err);
       recentMedia = [];
     } finally {
       loadingRecent = false;
@@ -270,23 +288,33 @@
   async function handleRequestMediaPermission() {
     try {
       const invokeFn = getTauriInvoke();
-      const nextState = await invokeFn("request_media_permission_state").catch(async () => {
-        const ok = await invokeFn("request_media_permission").catch(() => false);
-        return ok ? "full" : "denied";
-      });
-      if (nextState) {
-        permissionState = nextState;
+      let nextState = await invokeFn("request_media_permission_state").catch(() => null);
+      if (nextState !== "full" && nextState !== "limited" && nextState !== "denied" && nextState !== "blocked") {
+        console.warn("[AttachesMenu] request_media_permission_state fallback:", nextState);
+        const ok = await invokeFn("request_media_permission").catch((err2) => {
+          console.error("[AttachesMenu] request_media_permission failed:", err2);
+          return false;
+        });
+        nextState = ok === true ? "full" : "denied";
       }
+      permissionState = nextState;
       if (permissionState === "full" || permissionState === "limited") {
         await loadRecentMedia();
       }
-    } catch {}
+    } catch (err) {
+      console.error("[AttachesMenu] handleRequestMediaPermission failed:", err);
+    }
   }
 
   async function handleOpenMediaSettings() {
     try {
-      await getTauriInvoke()("open_media_settings");
-    } catch {}
+      const opened = await getTauriInvoke()("open_media_settings");
+      if (!opened) {
+        console.error("[AttachesMenu] open_media_settings returned false");
+      }
+    } catch (err) {
+      console.error("[AttachesMenu] handleOpenMediaSettings failed:", err);
+    }
   }
 
   onMount(async () => {
