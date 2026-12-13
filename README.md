@@ -16,9 +16,9 @@
 </div>
 
 <p align="center">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_chat.png" width="32%" alt="Чат" />
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_settings.png" width="32%" alt="Настройки" />
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_digitalid.png" width="32%" alt="Цифровой ID" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_chat.png" width="250" alt="Чат" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_settings.png" width="250" alt="Настройки" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_digitalid.png" width="250" alt="Цифровой ID" />
 </p>
 
 ## ✨ Попробовать Max+
