@@ -11,7 +11,7 @@ async function ensureDecoyAssets() {
     if (!fs.existsSync(decoysJson)) {
       try {
         const cp = await import("node:child_process");
-        cp.execSync("python3 tools/generate_decoy_icons.py", { stdio: "inherit" });
+        cp.execFileSync(process.execPath, ["tools/generate_decoy_icons.mjs"], { stdio: "inherit" });
       } catch {}
       if (!fs.existsSync(decoysJson)) {
         const fallback = {

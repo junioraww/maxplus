@@ -114,7 +114,6 @@
 
 - **[Bun](https://bun.sh)** (обязателен для скриптов `dev`, `build` и `test`; Node.js используется только для совместимости с `npm install`)
 - **[Rust](https://www.rust-lang.org/)** (актуальный stable toolchain)
-- **[Python 3](https://www.python.org/downloads/)**
 - Немного знания Svelte 5 и Rust
 
 ### Клонирование и установка зависимостей
