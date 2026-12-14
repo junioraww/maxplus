@@ -309,8 +309,8 @@
   );
 
   $: shouldPauseMedia = Boolean(
-    $hasActiveLayers ||
     $lockScreenState ||
+    $isCamouflageLocked ||
     $videoCropState?.isOpen ||
     $isStoryComposerOpen
   );

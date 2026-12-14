@@ -1,9 +1,12 @@
 <script>
   import { activeCall, patchCallState, CALL_PHASE } from '$lib/stores/calls';
   import { CallService } from '$lib/services/CallService';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, setContext } from 'svelte';
   import { scale, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
+  import Avatar from '$components/main/Avatar.svelte';
+
+  setContext('mediaOverlayActive', true);
 
   let elapsed = 0;
   let elapsedTimer;
@@ -107,10 +110,14 @@
     out:scale={{ start: 0.8, duration: 180, easing: cubicOut }}
     aria-label="Вернуться к звонку"
   >
-    <div class="badge-avatar" style={peerAvatar ? `background-image: url('${peerAvatar}')` : ''}>
-      {#if !peerAvatar}
-        <span>{(peerName || '?')[0].toUpperCase()}</span>
-      {/if}
+    <div class="badge-avatar">
+      <Avatar
+        contactId={$activeCall.peerId}
+        src={peerAvatar}
+        title={peerName}
+        size={36}
+        showOnline={false}
+      />
       <div class="pulsing-ring" class:active={phase === CALL_PHASE.ACTIVE}></div>
     </div>
 
@@ -190,12 +197,6 @@
     align-items: center;
     justify-content: center;
     overflow: visible;
-  }
-
-  .badge-avatar span {
-    font-size: var(--font-size-subtitle-dynamic, 14px);
-    font-weight: 700;
-    color: #fff;
   }
 
   .pulsing-ring {

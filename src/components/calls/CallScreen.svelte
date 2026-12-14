@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, setContext, tick } from 'svelte';
   import { fly, fade, scale } from 'svelte/transition';
   import { cubicOut, cubicInOut } from 'svelte/easing';
   import { get } from 'svelte/store';
@@ -9,8 +9,11 @@
   import { CallService } from '$lib/services/CallService';
   import { callRecorder, callRecordSettings } from '$lib/services/callRecorder';
   import ParticipantGrid from '$components/calls/ParticipantGrid.svelte';
+  import Avatar from '$components/main/Avatar.svelte';
   import { getMountStore } from "$lib/plugins/mount-registry";
   import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
+
+  setContext('mediaOverlayActive', true);
 
   const pluginCallActions = getMountStore('call:action');
   const pluginCallPanels = getMountStore('call:panel');
@@ -595,9 +598,11 @@
             </div>
           {:else}
             <div class="pip-fallback">
-              <span class="pip-avatar-fallback">
-                {($currentUserDetails?.name || 'Вы')[0].toUpperCase()}
-              </span>
+              <Avatar
+                isSelf={true}
+                size={64}
+                showOnline={false}
+              />
             </div>
           {/if}
         {:else}
@@ -619,15 +624,14 @@
               ></video>
             {/if}
           {:else}
-            <div
-              class="pip-fallback"
-              style={peerAvatar ? `background-image: url('${peerAvatar}'); background-size: cover; background-position: center;` : ''}
-            >
-              {#if !peerAvatar}
-                <span class="pip-avatar-fallback">
-                  {(peerName || '?')[0].toUpperCase()}
-                </span>
-              {/if}
+            <div class="pip-fallback">
+              <Avatar
+                contactId={$activeCall.peerId}
+                src={peerAvatar}
+                title={peerName}
+                size={64}
+                showOnline={false}
+              />
             </div>
           {/if}
         {/if}
@@ -780,22 +784,21 @@
     </div>
   {:else}
     <div class="peer-info" class:hidden={mainVideoActive}>
-      {#if peerAvatar}
-        <div class="peer-avatar" class:ringing={isRinging} class:speaking={isRemoteSpeaking} style="background-image: url('{peerAvatar}')">
-          {#if isRinging}
-            <div class="ring-pulse ring-1"></div>
-            <div class="ring-pulse ring-2"></div>
-          {/if}
-        </div>
-      {:else}
-        <div class="peer-avatar peer-avatar--fallback" class:ringing={isRinging} class:speaking={isRemoteSpeaking}>
-          <span>{(peerName || '?')[0].toUpperCase()}</span>
-          {#if isRinging}
-            <div class="ring-pulse ring-1"></div>
-            <div class="ring-pulse ring-2"></div>
-          {/if}
-        </div>
-      {/if}
+      <div class="peer-avatar" class:ringing={isRinging} class:speaking={isRemoteSpeaking}>
+        {#if !mainVideoActive}
+          <Avatar
+            contactId={$activeCall.peerId}
+            src={peerAvatar}
+            title={peerName}
+            size={96}
+            showOnline={false}
+          />
+        {/if}
+        {#if isRinging}
+          <div class="ring-pulse ring-1"></div>
+          <div class="ring-pulse ring-2"></div>
+        {/if}
+      </div>
       <p class="peer-name">{isGroupCall ? (roomName || peerName || 'Групповой звонок') : (peerName || 'Собеседник')}</p>
       <p class="call-status">
         {#if phase === CALL_PHASE.OUTGOING}Вызов...
@@ -1147,6 +1150,8 @@
     background-size: cover;
     background-position: center;
     background-color: #1a1a2e;
+    filter: blur(24px);
+    transform: scale(1.1);
   }
 
   .avatar-blur {

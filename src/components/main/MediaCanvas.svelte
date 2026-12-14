@@ -1,7 +1,8 @@
 <script>
-  import { onMount, onDestroy, createEventDispatcher } from "svelte";
+  import { onMount, getContext, createEventDispatcher } from "svelte";
   import { MediaPool } from "$lib/services/MediaPool";
   import { getAssetUrl } from "$lib/utils/images";
+  import { hasOpaqueOverlay } from "$lib/services/layerManager";
 
   export let src = "";
   export let type = "auto";
@@ -16,29 +17,41 @@
   export { className as class };
 
   const dispatch = createEventDispatcher();
+  const inPortalHost = Boolean(getContext("appPortalHost"));
+  const inOverlayHost = Boolean(getContext("mediaOverlayActive"));
 
   let canvasEl;
   let ctx = null;
   let observer = null;
   let currentKey = null;
   let isReady = false;
-  let isPosterDrawn = false;
   let hasFrameDrawn = false;
-  let isVisible = true;
+  let isIntersecting = true;
+  let resolvedPosterSrc = null;
+  let lastPosterUrl = null;
+
+  $: effectiveVisible = Boolean(isIntersecting && (inPortalHost || inOverlayHost || !$hasOpaqueOverlay));
+
+  function getEntryFrame(entry) {
+    return MediaPool._getCurrentFrame ? MediaPool._getCurrentFrame(entry) : (entry?.masterCanvas || entry?.source || null);
+  }
 
   function drawCover(source) {
-    if (!ctx || !canvasEl || !source) return;
+    if (!ctx || !canvasEl || !source) return false;
+    if (typeof source.readyState === "number" && source.readyState < 3 && source.currentTime <= 0) {
+      return false;
+    }
     const sw = source.videoWidth || source.naturalWidth || source.width;
     const sh = source.videoHeight || source.naturalHeight || source.height;
-    if (!sw || !sh) return;
+    if (!sw || !sh) return false;
 
     const side = Math.min(canvasEl.width, canvasEl.height);
-    if (side <= 0) return;
+    if (side <= 0) return false;
 
     if (sw === sh) {
       ctx.drawImage(source, 0, 0, side, side);
       hasFrameDrawn = true;
-      return;
+      return true;
     }
 
     let sx = 0;
@@ -56,22 +69,25 @@
 
     ctx.drawImage(source, sx, sy, sWidth, sHeight, 0, 0, side, side);
     hasFrameDrawn = true;
+    return true;
   }
 
-  async function loadAndDrawPoster(url) {
-    if (!url || isReady || typeof Image === "undefined") return;
-    try {
-      const assetUrl = await getAssetUrl(url).catch(() => null);
-      if (!assetUrl) return;
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => {
-        if (isReady || !canvasEl) return;
-        isPosterDrawn = true;
-        drawCover(img);
-      };
-      img.src = assetUrl;
-    } catch {}
+  function resolvePoster(url) {
+    if (!url) {
+      lastPosterUrl = null;
+      resolvedPosterSrc = null;
+      return;
+    }
+    if (url === lastPosterUrl) return;
+    lastPosterUrl = url;
+    resolvedPosterSrc = url;
+    getAssetUrl(url)
+      .then((assetUrl) => {
+        if (lastPosterUrl === url && assetUrl) {
+          resolvedPosterSrc = assetUrl;
+        }
+      })
+      .catch(() => {});
   }
 
   const consumer = {
@@ -80,18 +96,19 @@
     onReady(entry) {
       isReady = true;
       dispatch("ready", entry);
-      const readySource = (entry?.isBuffered && entry?.frames?.length > 0) ? entry.frames[entry.frameIndex] : (entry?.masterCanvas || entry?.source);
+      const readySource = getEntryFrame(entry);
       if (readySource) {
         drawCover(readySource);
       }
     },
     onError(err) {
       isReady = false;
+      hasFrameDrawn = false;
       dispatch("error", err);
     },
     onFrame(frameSource) {
       if (!isReady) isReady = true;
-      if (isVisible) {
+      if (effectiveVisible) {
         drawCover(frameSource);
       }
     },
@@ -107,17 +124,19 @@
   function handleContextLost(e) {
     e.preventDefault();
     ctx = null;
+    hasFrameDrawn = false;
   }
 
   function handleContextRestored() {
-    ctx = canvasEl.getContext("2d");
+    if (!canvasEl) return;
+    ctx = canvasEl.getContext("2d", { alpha: false });
     if (ctx) {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "medium";
     }
     if (currentKey) {
       const item = MediaPool.getEntry(currentKey);
-      const frameSource = (item?.isBuffered && item?.frames?.length > 0) ? item.frames[item.frameIndex] : (item?.masterCanvas || item?.source);
+      const frameSource = getEntryFrame(item);
       if (frameSource) {
         drawCover(frameSource);
       }
@@ -129,7 +148,7 @@
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const pixelSize = Math.max(1, Math.round(size * dpr));
     if (!ctx) {
-      ctx = canvasEl.getContext("2d");
+      ctx = canvasEl.getContext("2d", { alpha: false });
       if (ctx) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "medium";
@@ -142,12 +161,16 @@
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "medium";
       }
+      let redrawn = false;
       if (currentKey) {
         const item = MediaPool.getEntry(currentKey);
-        const frameSource = (item?.isBuffered && item?.frames?.length > 0) ? item.frames[item.frameIndex] : (item?.masterCanvas || item?.source);
+        const frameSource = getEntryFrame(item);
         if (frameSource) {
-          drawCover(frameSource);
+          redrawn = drawCover(frameSource);
         }
+      }
+      if (!redrawn) {
+        hasFrameDrawn = false;
       }
     }
   }
@@ -157,7 +180,6 @@
       MediaPool.release(currentKey, consumer);
       currentKey = null;
       isReady = false;
-      isPosterDrawn = false;
       hasFrameDrawn = false;
     }
   }
@@ -169,33 +191,33 @@
     }
 
     updateCanvasSize();
-    if (poster && !isReady) {
-      loadAndDrawPoster(poster);
-    }
     const newKey = MediaPool.getKey(src);
     if (newKey === currentKey) return;
 
     detachMedia();
     currentKey = newKey;
 
-    const entry = MediaPool.acquire(newKey, { src, type, targetEntityId, highRes: Boolean(highRes || size > 128) }, consumer);
-    if (isVisible) {
-      MediaPool.setVisible(newKey, consumer, true);
-    }
-    const readySource = (entry?.isBuffered && entry?.frames?.length > 0) ? entry.frames[entry.frameIndex] : (entry?.masterCanvas || entry?.source);
+    const entry = MediaPool.acquire(
+      newKey,
+      { src, type, targetEntityId, highRes: Boolean(highRes || size > 128) },
+      consumer
+    );
+    MediaPool.setVisible(newKey, consumer, effectiveVisible);
+
+    const readySource = getEntryFrame(entry);
     if (entry.status === "ready" && readySource) {
       isReady = true;
-      isPosterDrawn = false;
       drawCover(readySource);
       dispatch("ready", entry);
     }
   }
 
   $: size, updateCanvasSize();
-  $: if (poster && !isReady) {
-    loadAndDrawPoster(poster);
-  }
+  $: resolvePoster(poster);
   $: src, type, targetEntityId, canvasEl && attachMedia();
+  $: if (currentKey) {
+    MediaPool.setVisible(currentKey, consumer, effectiveVisible);
+  }
 
   onMount(() => {
     updateCanvasSize();
@@ -206,30 +228,20 @@
     }
 
     if (!alwaysVisible && typeof IntersectionObserver !== "undefined") {
-      observer = new IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          isVisible = entry.isIntersecting;
-          if (currentKey) {
-            MediaPool.setVisible(currentKey, consumer, isVisible);
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            isIntersecting = entry.isIntersecting;
           }
-          if (isVisible) {
-            const item = MediaPool.getEntry(currentKey);
-            const frameSource = (item?.isBuffered && item?.frames?.length > 0) ? item.frames[item.frameIndex] : (item?.masterCanvas || item?.source);
-            if (frameSource) {
-              drawCover(frameSource);
-            }
-          }
-        }
-      }, { rootMargin: "60px 0px" });
+        },
+        { rootMargin: "120px 120px" }
+      );
 
       if (canvasEl) {
         observer.observe(canvasEl);
       }
     } else {
-      isVisible = true;
-      if (currentKey) {
-        MediaPool.setVisible(currentKey, consumer, true);
-      }
+      isIntersecting = true;
     }
 
     attachMedia();
@@ -252,16 +264,16 @@
   class="media-canvas-wrapper {className}"
   style="width: {size ? `${size}px` : '100%'}; height: {size ? `${size}px` : '100%'}; aspect-ratio: 1 / 1; {style}"
 >
-  {#if poster && !hasFrameDrawn}
+  {#if (resolvedPosterSrc || poster) && !hasFrameDrawn}
     <img
-      src={poster}
+      src={resolvedPosterSrc || poster}
       class="media-poster-underlay"
       alt=""
       loading="eager"
       decoding="async"
     />
   {/if}
-  {#if !isReady && !poster && !isPosterDrawn}
+  {#if !hasFrameDrawn && !resolvedPosterSrc && !poster}
     <div class="media-shimmer-placeholder"></div>
   {/if}
   <canvas
@@ -269,7 +281,7 @@
     width={size}
     height={size}
     class="media-canvas"
-    class:loaded={isReady || isPosterDrawn || hasFrameDrawn}
+    class:loaded={hasFrameDrawn}
     style="aspect-ratio: 1 / 1;"
     aria-label={alt}
   ></canvas>
