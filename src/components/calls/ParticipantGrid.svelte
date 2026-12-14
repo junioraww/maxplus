@@ -3,6 +3,7 @@
   import { currentUserDetails } from '$lib/stores/api';
   import { CallService } from '$lib/services/CallService';
   import { platform } from '@tauri-apps/plugin-os';
+  import Avatar from '$components/main/Avatar.svelte';
 
   let isLinux = false;
   try {
@@ -118,13 +119,16 @@
         {/if}
       {:else}
         <div class="tile-fallback">
-          <div
-            class="participant-avatar"
-            style="background-color: {avatarColor(p.id)}; {p.avatar ? `background-image: url('${p.avatar}'); background-color: transparent;` : ''}"
-          >
-            {#if !p.avatar}
-              <span class="avatar-initials">{initials(p.name)}</span>
-            {/if}
+          <div class="participant-avatar">
+            <Avatar
+              isSelf={p.isSelf}
+              contactId={p.isSelf ? undefined : (p.externalId || p.id)}
+              src={p.avatar}
+              title={p.name}
+              size={72}
+              showOnline={false}
+              style="width: 100%; height: 100%;"
+            />
           </div>
         </div>
       {/if}

@@ -79,22 +79,17 @@
 
   let safeVideoFailed = false;
   let staticMediaFailed = false;
-  let failedUids = new Set();
 
   let prevTargetEntityId = null;
   $: if (targetEntityId !== prevTargetEntityId) {
     prevTargetEntityId = targetEntityId;
     safeVideoFailed = false;
     staticMediaFailed = false;
-    failedUids.clear();
   }
 
   let prevSafeAvatarUid = null;
   $: if (safeAvatarUid !== prevSafeAvatarUid) {
     prevSafeAvatarUid = safeAvatarUid;
-    if (safeAvatarUid) {
-      failedUids.delete(safeAvatarUid);
-    }
     safeVideoFailed = false;
     staticMediaFailed = false;
   }
@@ -115,7 +110,6 @@
   $: avatarStableKey = targetEntityId && avatarPhotoId ? `avatar_${targetEntityId}_${avatarPhotoId}` : null;
 
   let resolvedStaticSrc = null;
-  let lastResolvedAvatarKey = null;
   $: if (activeType === "image" && activeSrc) {
     const reqKey = avatarStableKey || activeSrc;
     const current = activeSrc;
@@ -123,22 +117,19 @@
       .then((url) => {
         if ((current === activeSrc || reqKey === (avatarStableKey || activeSrc)) && url) {
           resolvedStaticSrc = url;
-          lastResolvedAvatarKey = reqKey;
         }
       })
       .catch(() => {});
   } else {
     resolvedStaticSrc = null;
-    lastResolvedAvatarKey = null;
   }
 
   $: if (targetEntityId && avatarUrl && !$disableMaxPlusAvatars) {
     inspectAvatarStego(avatarUrl, targetEntityId, isMe || size >= 70, avatarStableKey);
   }
 
-  function handleMediaError(e) {
+  function handleMediaError() {
     if (activeSrc === safeMediaUrl) {
-      if (safeAvatarUid) failedUids.add(safeAvatarUid);
       safeVideoFailed = true;
     } else {
       staticMediaFailed = true;

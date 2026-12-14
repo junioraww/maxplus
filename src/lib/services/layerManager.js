@@ -9,6 +9,14 @@ export const hasActiveLayers = derived(
   ($stack) => $stack.some((l) => !l.isClosing)
 );
 
+export const hasOpaqueOverlay = derived(
+  layerStack,
+  ($stack) =>
+    $stack.some(
+      (l) => !l.isClosing && (l.type === "viewer" || (l.type === "screen" && !l.options?.transparent))
+    )
+);
+
 export function openLayer(component, type, props = {}, options = {}) {
   let recordId = null;
   const promise = new Promise((resolve, reject) => {

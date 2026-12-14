@@ -56,6 +56,35 @@
 
   let galleryStegoMap = new Map();
   let inspectedUrls = new Set();
+  let resolvedVideoUrls = new Map();
+  let resolvingVideoUrls = new Set();
+  let failedVideoUrls = new Set();
+
+  function ensureResolvedVideoUrl(rawUrl) {
+    if (!rawUrl || resolvedVideoUrls.has(rawUrl) || resolvingVideoUrls.has(rawUrl)) return;
+    resolvingVideoUrls.add(rawUrl);
+    getAssetUrl(rawUrl)
+      .then((assetUrl) => {
+        if (assetUrl) {
+          resolvedVideoUrls.set(rawUrl, assetUrl);
+          resolvedVideoUrls = new Map(resolvedVideoUrls);
+        } else {
+          handleSlideVideoError(rawUrl);
+        }
+      })
+      .catch(() => {
+        handleSlideVideoError(rawUrl);
+      })
+      .finally(() => {
+        resolvingVideoUrls.delete(rawUrl);
+      });
+  }
+
+  function handleSlideVideoError(rawUrl) {
+    if (!rawUrl || failedVideoUrls.has(rawUrl)) return;
+    failedVideoUrls.add(rawUrl);
+    failedVideoUrls = new Set(failedVideoUrls);
+  }
 
   $: myId = Number($currentUserDetails?.id || $currentUser || 0);
   $: isSelf = Boolean(isOwnProfile || (targetEntityId && myId && (Number(targetEntityId) === myId || Math.abs(Number(targetEntityId)) === myId)));
@@ -1116,36 +1145,17 @@
       on:pointercancel={handlePointerUp}
     >
       {#if prevUrl && (slideOffset > 0 || isSlideAnimating) && heroPhase === "idle"}
-        {@const prevMedia = getSlideMedia(prevUrl, currentIndex - 1, galleryStegoMap)}
         <div
           class="ag-image-wrapper"
           style="transform: translate3d(calc(-50% + {slideOffset - (stageEl?.clientWidth || windowWidth)}px), -50%, 0) scale(1); border-radius: 0px;"
         >
-          {#if prevMedia.isVideo}
-            <img
-              src={prevUrl}
-              class="ag-fallback-underlay"
-              alt=""
-            />
-            {#key prevMedia.src}
-              <MediaCanvas
-                src={prevMedia.src}
-                type="video"
-                poster={prevUrl}
-                size={modalMediaSize}
-                alwaysVisible={true}
-                class="ag-media"
-              />
-            {/key}
-          {:else}
-            <MediaCanvas
-              src={prevMedia.src}
-              type="image"
-              size={modalMediaSize}
-              alwaysVisible={true}
-              class="ag-media"
-            />
-          {/if}
+          <MediaCanvas
+            src={prevUrl}
+            type="image"
+            size={modalMediaSize}
+            alwaysVisible={true}
+            class="ag-media"
+          />
         </div>
       {/if}
 
@@ -1155,26 +1165,32 @@
           class="ag-image-wrapper"
           style={mainTransformStyle}
         >
-          {#if currentMedia.isVideo}
+          {#if currentMedia.isVideo && !failedVideoUrls.has(currentMedia.src)}
+            {@const _resolve = ensureResolvedVideoUrl(currentMedia.src)}
+            {@const resolvedVideoUrl = resolvedVideoUrls.get(currentMedia.src)}
             <img
               src={currentUrl}
               class="ag-fallback-underlay"
               alt=""
             />
-            {#key currentMedia.src}
-              <MediaCanvas
-                src={currentMedia.src}
-                type="video"
-                poster={currentUrl}
-                size={modalMediaSize}
-                highRes={true}
-                alwaysVisible={true}
-                class="ag-media"
-              />
-            {/key}
+            {#if resolvedVideoUrl}
+              {#key resolvedVideoUrl}
+                <video
+                  src={resolvedVideoUrl}
+                  autoplay
+                  loop
+                  muted
+                  playsinline
+                  webkit-playsinline
+                  preload="auto"
+                  class="ag-media ag-video"
+                  on:error={() => handleSlideVideoError(currentMedia.src)}
+                ></video>
+              {/key}
+            {/if}
           {:else}
             <MediaCanvas
-              src={currentMedia.src}
+              src={currentMedia.isVideo ? currentUrl : currentMedia.src}
               type="image"
               size={modalMediaSize}
               alwaysVisible={true}
@@ -1187,36 +1203,17 @@
       {/if}
 
       {#if nextUrl && (slideOffset < 0 || isSlideAnimating) && heroPhase === "idle"}
-        {@const nextMedia = getSlideMedia(nextUrl, currentIndex + 1, galleryStegoMap)}
         <div
           class="ag-image-wrapper"
           style="transform: translate3d(calc(-50% + {slideOffset + (stageEl?.clientWidth || windowWidth)}px), -50%, 0) scale(1); border-radius: 0px;"
         >
-          {#if nextMedia.isVideo}
-            <img
-              src={nextUrl}
-              class="ag-fallback-underlay"
-              alt=""
-            />
-            {#key nextMedia.src}
-              <MediaCanvas
-                src={nextMedia.src}
-                type="video"
-                poster={nextUrl}
-                size={modalMediaSize}
-                alwaysVisible={true}
-                class="ag-media"
-              />
-            {/key}
-          {:else}
-            <MediaCanvas
-              src={nextMedia.src}
-              type="image"
-              size={modalMediaSize}
-              alwaysVisible={true}
-              class="ag-media"
-            />
-          {/if}
+          <MediaCanvas
+            src={nextUrl}
+            type="image"
+            size={modalMediaSize}
+            alwaysVisible={true}
+            class="ag-media"
+          />
         </div>
       {/if}
     </div>
@@ -1409,6 +1406,12 @@
     height: 100% !important;
     aspect-ratio: 1 / 1 !important;
     border-radius: inherit !important;
+  }
+
+  .ag-video {
+    display: block;
+    object-fit: cover;
+    pointer-events: none;
   }
 
   .ag-fallback-underlay {
