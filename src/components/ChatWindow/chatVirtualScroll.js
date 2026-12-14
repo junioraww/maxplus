@@ -43,9 +43,9 @@ export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false)
       const maxHeight = 450;
       attachHeight += Math.min(maxWidth / (w / h), maxHeight) + mediaPad;
     } else if (n === 2) {
-      attachHeight += 200 + mediaPad;
+      attachHeight += 210 + mediaPad;
     } else if (n === 3 || n === 4) {
-      attachHeight += 302 + mediaPad;
+      attachHeight += 312 + mediaPad;
     } else {
       const rows = Math.ceil(n / 3);
       attachHeight += rows * 150 + (rows - 1) * 2 + mediaPad;
@@ -65,11 +65,18 @@ export function estimateHeight(msg, clientWidth = 800, hasDateSeparator = false)
   const { msgSize, msgLine, compactLine, subtitleSize } = getActiveTypographyMetrics();
   const polls = attaches.filter((a) => (a._type || a.type) === "POLL");
   for (const poll of polls) {
-    const answersCount = (poll.answers && poll.answers.length) || 3;
+    const answers = Array.isArray(poll.answers) ? poll.answers : [];
+    const answersCount = answers.length || 3;
     const titleLength = (poll.title || "").length;
-    const titleLines = Math.max(1, Math.ceil(titleLength / 35));
+    const titleLines = Math.max(1, Math.ceil(titleLength / 30));
     const optionRowH = subtitleSize >= 15 ? 48 : 42;
-    attachHeight += 26 + (titleLines * (compactLine || 20) + 8) + (answersCount * optionRowH - 6) + 71;
+    const charsPerAnswer = subtitleSize >= 15 ? 36 : (subtitleSize <= 12 ? 46 : 42);
+    const answerLineH = subtitleSize >= 15 ? (compactLine || 20) : 18;
+    const extraAnswerLines = answers.reduce((acc, a) => {
+      const len = (a?.text || "").length;
+      return acc + Math.max(0, Math.ceil(len / charsPerAnswer) - 1);
+    }, 0);
+    attachHeight += 26 + (titleLines * (compactLine || 20) + 8) + (answersCount * optionRowH - 6) + (extraAnswerLines * answerLineH) + 71;
   }
 
   // 4. File attachments

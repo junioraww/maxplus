@@ -245,7 +245,7 @@
     display: flex;
     flex-direction: column;
     min-width: 220px;
-    max-width: 300px;
+    max-width: min(320px, 100%);
     padding: 2px 2px 2px 2px;
     user-select: none;
   }

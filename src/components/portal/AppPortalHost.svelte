@@ -357,18 +357,50 @@
     }
   }
 
-  function computeDropoutPosition(coords) {
+  function computeDropoutPosition(coords, width = 220, height = 260) {
     const safe = getSafeAreaInsets();
     const minX = safe.left + 8;
     const minY = safe.top + 8;
     if (!coords) return `top: ${minY + 52}px; left: ${minX + 8}px;`;
     const w = typeof window !== "undefined" ? window.innerWidth : 360;
     const h = typeof window !== "undefined" ? window.innerHeight : 640;
-    const maxX = Math.max(minX, w - safe.right - 228);
-    const maxY = Math.max(minY, h - safe.bottom - 268);
+    const maxX = Math.max(minX, w - safe.right - width - 8);
+    const maxY = Math.max(minY, h - safe.bottom - height - 8);
     const x = Math.max(minX, Math.min(maxX, coords.x ?? minX + 8));
     const y = Math.max(minY, Math.min(maxY, coords.y ?? minY + 8));
     return `top: ${y}px; left: ${x}px; max-width: calc(100vw - ${safe.left + safe.right + 16}px); max-height: calc(100dvh - ${safe.top + safe.bottom + 16}px);`;
+  }
+
+  function clampDropout(node, coords) {
+    let currentCoords = coords;
+    const applyClamp = () => {
+      if (!currentCoords || typeof window === "undefined") return;
+      const safe = getSafeAreaInsets();
+      const width = node.offsetWidth || 220;
+      const height = node.offsetHeight || 260;
+      const minX = safe.left + 8;
+      const minY = safe.top + 8;
+      const maxX = Math.max(minX, window.innerWidth - safe.right - width - 8);
+      const maxY = Math.max(minY, window.innerHeight - safe.bottom - height - 8);
+      const x = Math.max(minX, Math.min(maxX, currentCoords.x ?? minX + 8));
+      const y = Math.max(minY, Math.min(maxY, currentCoords.y ?? minY + 8));
+      node.style.left = `${x}px`;
+      node.style.top = `${y}px`;
+    };
+
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(applyClamp) : null;
+    ro?.observe(node);
+    requestAnimationFrame(applyClamp);
+
+    return {
+      update(nextCoords) {
+        currentCoords = nextCoords;
+        requestAnimationFrame(applyClamp);
+      },
+      destroy() {
+        ro?.disconnect();
+      },
+    };
   }
 </script>
 
@@ -502,6 +534,7 @@
           <div
             class="portal-dropout-wrapper"
             style={computeDropoutPosition(layer.options?.coords)}
+            use:clampDropout={layer.options?.coords}
           >
             <svelte:component
               this={layer.component}

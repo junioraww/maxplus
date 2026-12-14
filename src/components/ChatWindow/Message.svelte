@@ -532,6 +532,8 @@
                       {handleMediaClick}
                       chatId={linkedMsg.chatId || chat?.id}
                       messageId={linkedMsg.id}
+                      {selectionMode}
+                      elements={(linkedView ? linkedView.elements : linkedMsg.elements) || []}
                       hasText={Boolean((linkedView ? linkedView.cleanText : linkedMsg.text)?.trim())}
                     />
                   {/if}
@@ -568,7 +570,9 @@
                 chatId={msg?.chatId ?? chat?.id}
                 messageId={msg?.id}
                 {isMe}
+                {selectionMode}
                 mediaOnly={true}
+                elements={cleanMsgElements}
                 hasText={Boolean(effectiveText && effectiveText.trim())}
               />
             {/if}
@@ -619,7 +623,9 @@
                 chatId={msg?.chatId ?? chat?.id}
                 messageId={msg?.id}
                 {isMe}
+                {selectionMode}
                 mediaOnly={isMediaOnly}
+                elements={cleanMsgElements}
                 hasText={Boolean(effectiveText && effectiveText.trim())}
               />
             {/if}
@@ -1528,7 +1534,7 @@
   }
 
   .message-row.is-poll .message-bubble-container {
-    max-width: min(380px, 92%);
+    max-width: min(344px, 92%);
     width: 100%;
   }
 

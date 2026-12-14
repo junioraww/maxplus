@@ -243,6 +243,24 @@ img {
   --msg-unread-bar-bg: rgba(59, 130, 246, 0.12);
   --msg-unread-bar-text: var(--accent-primary, #3b82f6);
 
+  --msg-share-radius: 12px;
+  --msg-share-in-bg: rgba(255, 255, 255, 0.06);
+  --msg-share-in-border: rgba(255, 255, 255, 0.10);
+  --msg-share-in-hover: rgba(255, 255, 255, 0.10);
+  --msg-share-in-active: rgba(255, 255, 255, 0.16);
+  --msg-share-in-title: #ffffff;
+  --msg-share-in-meta: rgba(255, 255, 255, 0.65);
+  --msg-share-out-bg: rgba(255, 255, 255, 0.14);
+  --msg-share-out-border: rgba(255, 255, 255, 0.22);
+  --msg-share-out-hover: rgba(255, 255, 255, 0.20);
+  --msg-share-out-active: rgba(255, 255, 255, 0.28);
+  --msg-share-out-title: #ffffff;
+  --msg-share-out-meta: rgba(255, 255, 255, 0.78);
+
+  --snackbar-bg: rgba(58, 58, 60, 0.96);
+  --snackbar-text: #ffffff;
+  --snackbar-radius: 16px;
+
   --msg-quote-border: #38bdf8;
   --msg-quote-bg: rgba(255, 255, 255, 0.06);
 
@@ -487,6 +505,24 @@ img {
   --msg-unread-bar-bg: rgba(59, 130, 246, 0.12);
   --msg-unread-bar-text: var(--accent-primary, #3b82f6);
 
+  --msg-share-radius: 12px;
+  --msg-share-in-bg: rgba(255, 255, 255, 0.06);
+  --msg-share-in-border: rgba(255, 255, 255, 0.10);
+  --msg-share-in-hover: rgba(255, 255, 255, 0.10);
+  --msg-share-in-active: rgba(255, 255, 255, 0.16);
+  --msg-share-in-title: #ffffff;
+  --msg-share-in-meta: rgba(255, 255, 255, 0.65);
+  --msg-share-out-bg: rgba(255, 255, 255, 0.14);
+  --msg-share-out-border: rgba(255, 255, 255, 0.22);
+  --msg-share-out-hover: rgba(255, 255, 255, 0.20);
+  --msg-share-out-active: rgba(255, 255, 255, 0.28);
+  --msg-share-out-title: #ffffff;
+  --msg-share-out-meta: rgba(255, 255, 255, 0.78);
+
+  --snackbar-bg: rgba(58, 58, 60, 0.96);
+  --snackbar-text: #ffffff;
+  --snackbar-radius: 16px;
+
   --msg-quote-border: #38bdf8;
   --msg-quote-bg: rgba(255, 255, 255, 0.06);
 
@@ -675,6 +711,24 @@ img {
   --msg-system-link-color: var(--accent-primary, #248bfe);
   --msg-unread-bar-bg: rgba(36, 139, 254, 0.1);
   --msg-unread-bar-text: var(--accent-primary, #248bfe);
+
+  --msg-share-radius: 12px;
+  --msg-share-in-bg: rgba(0, 122, 255, 0.06);
+  --msg-share-in-border: rgba(0, 122, 255, 0.14);
+  --msg-share-in-hover: rgba(0, 122, 255, 0.10);
+  --msg-share-in-active: rgba(0, 122, 255, 0.16);
+  --msg-share-in-title: #060708;
+  --msg-share-in-meta: rgba(6, 7, 8, 0.56);
+  --msg-share-out-bg: rgba(255, 255, 255, 0.16);
+  --msg-share-out-border: rgba(255, 255, 255, 0.26);
+  --msg-share-out-hover: rgba(255, 255, 255, 0.24);
+  --msg-share-out-active: rgba(255, 255, 255, 0.32);
+  --msg-share-out-title: #ffffff;
+  --msg-share-out-meta: rgba(255, 255, 255, 0.82);
+
+  --snackbar-bg: rgba(92, 92, 96, 0.96);
+  --snackbar-text: #ffffff;
+  --snackbar-radius: 16px;
   --msg-quote-bg: rgba(0, 0, 0, 0.04);
   --msg-quote-border: #248bfe;
   --msg-time-color: rgba(0, 0, 0, 0.45);

@@ -36,6 +36,26 @@ export function showAlert(data, description, onClick, duration = 6000) {
   }, duration);
 }
 
+export function showSnackbar(text, { icon = null, duration = 3500, onClick = null } = {}) {
+  const id = crypto.randomUUID();
+  const normalizedText = normalizeAlertText(text);
+  const entry = { id, data: String(text ?? ""), variant: "snackbar", icon, onClick };
+
+  let added = false;
+  alerts.update(all => {
+    if (normalizedText && all.some(a => normalizeAlertText(a.data) === normalizedText)) {
+      return all;
+    }
+    added = true;
+    return [...all, entry];
+  });
+  if (!added) return;
+
+  setTimeout(() => {
+    removeAlert(id);
+  }, duration);
+}
+
 export function removeAlert(id) {
   alerts.update(all => all.filter((alert) => alert.id !== id));
 }
