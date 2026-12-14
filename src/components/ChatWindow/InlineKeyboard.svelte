@@ -1,6 +1,6 @@
 <script>
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import API from "$lib/stores/api";
+  import API, { currentUser } from "$lib/stores/api";
   import { openMiniApp } from "$lib/stores/webapp";
   import { processMaxLink } from "$lib/utils/maxLink";
 
@@ -97,7 +97,7 @@
 
       if (rawUrl) {
         const handled = await processMaxLink(rawUrl, {
-          currentUserId: null,
+          currentUserId: $currentUser ?? null,
           api: $API,
           onLaunchApp: (appData) => openMiniApp(appData),
         });

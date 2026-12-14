@@ -130,6 +130,7 @@ export async function sendMessage(
     replyTo,
     attaches,
     elements,
+    detectShare: !(isE2eActive || hasObf || (attaches && attaches.length > 0)),
   };
 
   const markFailed = (errorText = "Не удалось отправить сообщение") => {

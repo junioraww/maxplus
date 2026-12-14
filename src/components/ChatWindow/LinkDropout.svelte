@@ -1,215 +1,94 @@
 <script>
-  import { createEventDispatcher, onMount, onDestroy, tick } from "svelte";
-  import { fade } from "svelte/transition";
-  import { openUrl } from "@tauri-apps/plugin-opener";
-  import { handleDeepLinkUrl } from "$lib/utils/deepLink";
-  import { registerBackHandler } from "$lib/utils/backButton";
+  import { createEventDispatcher } from "svelte";
+  import { openLinkWithPolicy, copyLinkWithFeedback } from "$lib/utils/linkHandler";
 
   export let url = "";
-  export let clientX = 0;
-  export let clientY = 0;
+  export let checkResult = 0;
+  export let close = null;
 
   const dispatch = createEventDispatcher();
-  let cardNode;
-  let pos = { top: 0, left: 0 };
-  let copied = false;
-  let unregisterBack = null;
 
-  async function adjustPosition() {
-    await tick();
-    if (!cardNode) return;
-    const width = cardNode.offsetWidth || 260;
-    const height = cardNode.offsetHeight || 120;
-    const vv = typeof window !== "undefined" && window.visualViewport ? window.visualViewport : null;
-    const innerWidth = vv ? vv.width : (typeof window !== "undefined" ? window.innerWidth : 360);
-    const innerHeight = vv ? vv.height : (typeof window !== "undefined" ? window.innerHeight : 640);
-    const offsetTop = vv ? vv.offsetTop : 0;
-    const offsetLeft = vv ? vv.offsetLeft : 0;
-
-    let x = clientX;
-    let y = clientY;
-
-    if (x + width > offsetLeft + innerWidth - 12) {
-      x = offsetLeft + innerWidth - width - 12;
+  function dismiss(result = false) {
+    if (typeof close === "function") {
+      close(result);
+    } else {
+      dispatch("close", result);
     }
-    if (x < offsetLeft + 12) x = offsetLeft + 12;
-
-    if (y + height > offsetTop + innerHeight - 12) {
-      y = offsetTop + innerHeight - height - 12;
-    }
-    if (y < offsetTop + 12) y = offsetTop + 12;
-
-    pos = { top: y, left: x };
-  }
-
-  onMount(() => {
-    adjustPosition();
-    const vv = typeof window !== "undefined" ? window.visualViewport : null;
-    if (vv) {
-      vv.addEventListener("resize", adjustPosition);
-      vv.addEventListener("scroll", adjustPosition);
-    }
-    unregisterBack = registerBackHandler(() => {
-      close();
-      return true;
-    });
-  });
-
-  onDestroy(() => {
-    const vv = typeof window !== "undefined" ? window.visualViewport : null;
-    if (vv) {
-      vv.removeEventListener("resize", adjustPosition);
-      vv.removeEventListener("scroll", adjustPosition);
-    }
-    if (unregisterBack) unregisterBack();
-  });
-
-  function close() {
-    dispatch("close");
   }
 
   async function handleOpen() {
-    close();
+    dismiss(true);
     if (!url) return;
-    try {
-      const handled = await handleDeepLinkUrl(url);
-      if (handled) return;
-    } catch (e) {
-      console.error(e);
-    }
-    try {
-      await openUrl(url);
-    } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    await openLinkWithPolicy(url, { checkResult });
   }
 
   async function handleCopy() {
+    dismiss(true);
     if (!url) return;
-    try {
-      await navigator.clipboard.writeText(url);
-      copied = true;
-      setTimeout(() => {
-        close();
-      }, 500);
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
-  function handleKeyDown(e) {
-    if (e.key === "Escape") {
-      close();
-    }
+    await copyLinkWithFeedback(url);
   }
 </script>
 
-<svelte:window on:keydown={handleKeyDown} />
-
-<div
-  class="dropout-backdrop"
-  on:click|preventDefault|stopPropagation={close}
-  on:pointerdown|preventDefault|stopPropagation={close}
-  on:touchstart|preventDefault|stopPropagation={close}
-  on:touchend|preventDefault|stopPropagation={close}
-  transition:fade={{ duration: 120 }}
-></div>
-
 <div
   class="link-dropout-card"
-  bind:this={cardNode}
-  style="top: {pos.top}px; left: {pos.left}px;"
+  role="menu"
   on:click|stopPropagation
   on:contextmenu|preventDefault|stopPropagation
-  transition:fade={{ duration: 130 }}
 >
-  <div class="url-scroll-container">
-    <span class="url-text" title={url}>{url}</span>
+  <div class="url-header" title={url}>
+    <span class="url-text">{url}</span>
   </div>
 
-  <div class="divider"></div>
-
   <div class="actions-container">
-    <button type="button" class="action-btn" on:click={handleOpen}>
-      <span class="btn-icon">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-          <path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/>
-        </svg>
-      </span>
-      <span class="btn-label">Открыть</span>
+    <button type="button" class="action-btn" role="menuitem" on:click={handleOpen}>
+      <span
+        class="btn-icon"
+        style="-webkit-mask-image: url('/icons/external-link.svg'); mask-image: url('/icons/external-link.svg');"
+        aria-hidden="true"
+      ></span>
+      <span class="btn-label">Перейти по ссылке</span>
     </button>
 
-    <button type="button" class="action-btn" class:is-copied={copied} on:click={handleCopy}>
-      <span class="btn-icon">
-        {#if copied}
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
-          </svg>
-        {:else}
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-            <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
-          </svg>
-        {/if}
-      </span>
-      <span class="btn-label">{copied ? "Скопировано!" : "Копировать ссылку"}</span>
+    <button type="button" class="action-btn" role="menuitem" on:click={handleCopy}>
+      <span
+        class="btn-icon"
+        style="-webkit-mask-image: url('/icons/copy.svg'); mask-image: url('/icons/copy.svg');"
+        aria-hidden="true"
+      ></span>
+      <span class="btn-label">Скопировать ссылку</span>
     </button>
   </div>
 </div>
 
 <style>
-  .dropout-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-dropdown-backdrop, 4);
-    background: transparent;
-  }
-
   .link-dropout-card {
-    position: fixed;
-    z-index: var(--z-dropdown, 6);
-    max-width: 290px;
-    min-width: 220px;
-    background: #1c1e2a;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: var(--oneme-sheet-radius, 20px);
-    padding: 8px 0 6px;
+    min-width: 240px;
+    max-width: min(320px, calc(100vw - 24px));
+    background: var(--dropout-card-bg);
+    border: 1px solid var(--dropout-border);
+    border-radius: var(--dropout-radius, 18px);
+    box-shadow: var(--dropout-shadow);
+    padding: 4px 0 6px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  .url-scroll-container {
-    padding: 4px 12px 6px;
-    max-width: 100%;
-    box-sizing: border-box;
-    overflow-x: auto;
-    overflow-y: hidden;
-    white-space: nowrap;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-  }
-
-  .url-scroll-container::-webkit-scrollbar {
-    height: 4px;
-  }
-
-  .url-scroll-container::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.2);
-    border-radius: 2px;
+  .url-header {
+    padding: 12px 16px 8px;
+    overflow: hidden;
   }
 
   .url-text {
-    font-size: var(--font-size-caption-dynamic, 12px);
-    line-height: 18px;
-    color: #60a5fa;
+    display: block;
+    font-size: var(--font-size-body-compact, 15px);
+    line-height: 20px;
+    font-weight: var(--font-weight-normal, 400);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     user-select: text;
-    display: inline-block;
-  }
-
-  .divider {
-    height: 1px;
-    background: rgba(255, 255, 255, 0.08);
-    margin: 4px 0 2px;
   }
 
   .actions-container {
@@ -220,46 +99,47 @@
   .action-btn {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 14px;
     width: 100%;
-    padding: 8px 12px;
+    padding: 12px 16px;
     border: none;
     background: transparent;
-    color: #ffffff;
-    font-size: var(--font-size-subtitle-dynamic, 13px);
+    color: var(--dropout-text);
+    font-family: inherit;
+    font-size: var(--font-size-body, 16px);
+    line-height: 20px;
+    font-weight: var(--font-weight-normal, 400);
     cursor: pointer;
     text-align: left;
-    transition: background 0.12s ease;
+    transition: background-color 0.12s ease;
+    -webkit-tap-highlight-color: transparent;
   }
 
   .action-btn:hover {
-    background: rgba(255, 255, 255, 0.09);
+    background: var(--dropout-item-hover);
   }
 
   .action-btn:active {
-    background: rgba(255, 255, 255, 0.15);
-  }
-
-  .action-btn.is-copied {
-    color: #4ade80;
+    background: var(--dropout-item-active);
   }
 
   .btn-icon {
-    width: 18px;
-    height: 18px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: rgba(255, 255, 255, 0.8);
+    width: 22px;
+    height: 22px;
     flex-shrink: 0;
-  }
-
-  .action-btn.is-copied .btn-icon {
-    color: #4ade80;
+    background-color: var(--dropout-icon);
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
   }
 
   .btn-label {
     flex: 1;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

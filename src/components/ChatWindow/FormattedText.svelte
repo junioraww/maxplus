@@ -1,10 +1,12 @@
 <script>
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { openChat } from "$lib/stores/session";
-  import { handleDeepLinkUrl } from "$lib/utils/deepLink";
   import { compileDisplayBlocks } from "$lib/formatting/parser";
   import { STYLE_KEYS } from "$lib/formatting/constants";
-  import LinkDropout from "$components/ChatWindow/LinkDropout.svelte";
+  import {
+    openLinkWithPolicy,
+    openLinkContextMenu,
+    getElementCheckResult,
+  } from "$lib/utils/linkHandler";
 
   export let text = "";
   export let elements = [];
@@ -19,7 +21,6 @@
     return res;
   }
 
-  let activeLinkModal = null;
   let longPressTimer = null;
   let didLongPress = false;
   let startX = 0;
@@ -33,11 +34,11 @@
     clearTimeout(longPressTimer);
     longPressTimer = setTimeout(() => {
       didLongPress = true;
-      activeLinkModal = {
-        url,
+      openLinkContextMenu(url, {
         clientX: e.clientX,
         clientY: e.clientY,
-      };
+        checkResult: getElementCheckResult(elements, url),
+      });
     }, 450);
   }
 
@@ -61,11 +62,11 @@
     e.stopPropagation();
     clearTimeout(longPressTimer);
     longPressTimer = null;
-    activeLinkModal = {
-      url,
+    openLinkContextMenu(url, {
       clientX: e.clientX,
       clientY: e.clientY,
-    };
+      checkResult: getElementCheckResult(elements, url),
+    });
   }
 
   async function handleLinkClick(url) {
@@ -74,17 +75,9 @@
       return;
     }
     if (!url) return;
-    try {
-      const handled = await handleDeepLinkUrl(url);
-      if (handled) return;
-    } catch (e) {
-      console.error(e);
-    }
-    try {
-      await openUrl(url);
-    } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    await openLinkWithPolicy(url, {
+      checkResult: getElementCheckResult(elements, url),
+    });
   }
 
   function handleMentionClick(userId) {
@@ -143,15 +136,6 @@
     {/if}
   {/each}
 </div>
-
-{#if activeLinkModal}
-  <LinkDropout
-    url={activeLinkModal.url}
-    clientX={activeLinkModal.clientX}
-    clientY={activeLinkModal.clientY}
-    on:close={() => (activeLinkModal = null)}
-  />
-{/if}
 
 <style>
   .rich-content {

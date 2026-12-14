@@ -21,8 +21,10 @@
   import CallBubble from "$components/ChatWindow/CallBubble.svelte";
   import PollBubble from "$components/ChatWindow/PollBubble.svelte";
   import FileAttachCard from "$components/ChatWindow/FileAttachCard.svelte";
+  import SharePreviewCard from "$components/ChatWindow/SharePreviewCard.svelte";
   import { downloadRemoteFile, downloadAndDecryptFile } from "$lib/utils/fileTransfer";
   import { classifyFile } from "$lib/utils/fileTypeUtils";
+  import { getElementCheckResult } from "$lib/utils/linkHandler";
 
   export let getFile;
   export let attaches;
@@ -32,6 +34,8 @@
   export let isMe = false;
   export let mediaOnly = false;
   export let hasText = false;
+  export let elements = [];
+  export let selectionMode = false;
 
   function formatDuration(msRaw) {
     const totalSec = Math.max(0, Math.round((Number(msRaw) || 0) / 1000));
@@ -820,6 +824,17 @@
   </div>
 {/each}
 
+{#each attaches.filter(a => (a._type || a.type) === "SHARE") as shareAttach}
+  {@const shareUrl = String(shareAttach?.url || shareAttach?.link || shareAttach?.shareUrl || "").trim()}
+  <SharePreviewCard
+    attach={shareAttach}
+    {isMe}
+    {hasText}
+    {selectionMode}
+    checkResult={getElementCheckResult(elements, shareUrl)}
+  />
+{/each}
+
 {#each attaches.filter(a => {
   const t = a._type || a.type;
   return t !== "PHOTO" &&
@@ -1010,6 +1025,9 @@
     display: flex;
     align-items: center;
     gap: 12px;
+    width: 320px;
+    max-width: 100%;
+    box-sizing: border-box;
     padding: 6px 8px;
     background: transparent;
     border-radius: var(--msg-system-radius, 12px);

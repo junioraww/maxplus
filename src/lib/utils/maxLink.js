@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getWebAppProxyBase } from "./proxyConfig";
-import { showAlert } from "./alert";
+import { showAlert, showSnackbar } from "./alert";
 import { parseApiError } from "./errors";
 
 const RESERVED_SLUGS = new Set([
@@ -247,6 +247,8 @@ export async function processMaxLink(targetUrl, { currentUserId, api, onOpenChat
       const contactId = resolved.user.contact?.id || resolved.user.id;
       if (contactId && currentUserId) {
         targetChatId = Number(BigInt(currentUserId) ^ BigInt(contactId));
+      } else if (contactId) {
+        return false;
       }
     }
 
@@ -281,6 +283,14 @@ export async function processMaxLink(targetUrl, { currentUserId, api, onOpenChat
       }
       return true;
     }
+
+    showSnackbar("Информация недоступна", { icon: "/icons/close-circle.svg" });
+    return true;
+  }
+
+  if (info.kind === "app") {
+    showSnackbar("Информация недоступна", { icon: "/icons/close-circle.svg" });
+    return true;
   }
 
   return false;
