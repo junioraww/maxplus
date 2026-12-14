@@ -616,15 +616,20 @@ pub fn run() {
         Ok(app) => {
             app.run(|app_handle, event| {
                 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
-                if let tauri::RunEvent::Opened { urls } = event {
+                if let tauri::RunEvent::Opened { urls } = &event {
                     let file_urls: Vec<String> = urls
-                        .into_iter()
+                        .iter()
                         .filter(|u| u.scheme() == "file")
                         .map(|u| u.to_string())
                         .collect();
                     if !file_urls.is_empty() {
                         share::enqueue_desktop_paths(Some(app_handle), file_urls, "opened");
                     }
+                }
+                #[cfg(target_os = "android")]
+                if let tauri::RunEvent::Exit = event {
+                    crate::stores::storage::flush_pending_writes();
+                    std::process::exit(0);
                 }
                 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
                 let _ = (app_handle, event);
