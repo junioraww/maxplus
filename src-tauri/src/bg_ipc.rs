@@ -15,8 +15,9 @@ mod imp {
     static IS_BG_PROCESS: AtomicBool = AtomicBool::new(false);
     static IPC_CLIENT_ACTIVE: AtomicBool = AtomicBool::new(false);
     static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
+    static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
-    static BG_EVENT_TX: OnceLock<Mutex<Option<mpsc::UnboundedSender<String>>>> = OnceLock::new();
+    static BG_EVENT_TX: OnceLock<Mutex<Option<(u64, mpsc::UnboundedSender<String>)>>> = OnceLock::new();
     static UI_APP_HANDLE: OnceLock<Mutex<Option<AppHandle>>> = OnceLock::new();
     static PROXY_CLIENT: OnceLock<MaxClient> = OnceLock::new();
 
@@ -27,7 +28,7 @@ mod imp {
 
     static IPC_CLIENT: OnceLock<TokioMutex<Option<IpcClientState>>> = OnceLock::new();
 
-    fn bg_event_tx_lock() -> &'static Mutex<Option<mpsc::UnboundedSender<String>>> {
+    fn bg_event_tx_lock() -> &'static Mutex<Option<(u64, mpsc::UnboundedSender<String>)>> {
         BG_EVENT_TX.get_or_init(|| Mutex::new(None))
     }
 
@@ -101,7 +102,10 @@ mod imp {
         if !is_bg_process() {
             return;
         }
-        let tx_opt = bg_event_tx_lock().lock().ok().and_then(|g| g.clone());
+        let tx_opt = bg_event_tx_lock()
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|(_, tx)| tx.clone()));
         if let Some(tx) = tx_opt {
             let line = json!({ "event": event, "payload": payload }).to_string();
             let _ = tx.send(line);
@@ -145,12 +149,13 @@ mod imp {
     }
 
     async fn handle_ui_connection(stream: UnixStream, root: PathBuf) {
+        let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
         crate::notifications::android_log(4, "MaxPlusBG", "IPC UI client connected");
         let (read_half, mut write_half) = stream.into_split();
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
         if let Ok(mut g) = bg_event_tx_lock().lock() {
-            *g = Some(tx.clone());
+            *g = Some((conn_id, tx.clone()));
         }
 
         let writer_task = tokio::spawn(async move {
@@ -188,14 +193,23 @@ mod imp {
         }
 
         crate::notifications::android_log(4, "MaxPlusBG", "IPC UI client disconnected");
-        if let Ok(mut g) = bg_event_tx_lock().lock() {
-            *g = None;
-        }
+        let is_current_conn = if let Ok(mut g) = bg_event_tx_lock().lock() {
+            if g.as_ref().map(|(id, _)| *id) == Some(conn_id) {
+                *g = None;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         drop(tx);
         let _ = writer_task.await;
 
-        crate::session::manager().set_ui_attached(false);
-        crate::daemon::set_app_foreground(false);
+        if is_current_conn {
+            crate::session::manager().set_ui_attached(false);
+            crate::daemon::set_app_foreground(false);
+        }
     }
 
     async fn dispatch_bg_command(root: &PathBuf, cmd: &str, args: Value) -> Result<Value, Value> {
