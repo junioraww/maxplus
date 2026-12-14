@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.io.File
 import java.io.FileInputStream
 
 plugins {
@@ -142,9 +143,9 @@ configurations.all {
 fun findJsRuntime(): String {
     val isWindows = System.getProperty("os.name").lowercase().contains("win")
     val names = if (isWindows) listOf("bun.exe", "node.exe") else listOf("bun", "node")
-    val pathDirs = (System.getenv("PATH") ?: "").split(java.io.File.pathSeparator).filter { it.isNotEmpty() }
-    val candidates = pathDirs.flatMap { dir -> names.map { name -> java.io.File(dir, name) } } +
-        names.map { name -> java.io.File(System.getProperty("user.home"), ".bun/bin/$name") }
+    val pathDirs = (System.getenv("PATH") ?: "").split(File.pathSeparator).filter { it.isNotEmpty() }
+    val candidates = pathDirs.flatMap { dir -> names.map { name -> File(dir, name) } } +
+        names.map { name -> File(System.getProperty("user.home"), ".bun/bin/$name") }
     return candidates.firstOrNull { it.isFile && it.canExecute() }?.absolutePath ?: "bun"
 }
 

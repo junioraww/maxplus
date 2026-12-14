@@ -5340,7 +5340,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-addressbook"
 version = "0.1.0"
-source = "git+https://github.com/junioraww/tauri-plugin-addressbook.git?branch=main#2788638d65952a4bd07ad7ba5888467f74f56a67"
+source = "git+https://github.com/junioraww/tauri-plugin-addressbook.git?branch=main#e5d15c4eea937a0c7a2a80b944fafe8e0aa85329"
 dependencies = [
  "serde",
  "serde_json",
