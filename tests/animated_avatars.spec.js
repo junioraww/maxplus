@@ -43,6 +43,9 @@ test.describe("Animated avatars & portal layer media lifecycle", () => {
   });
 
   test("MediaPool stays unpaused when portal screens/viewers open and replays buffered frames at real timestamps", async ({ page }) => {
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err?.message || String(err)));
+
     await page.goto("/");
     await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
 
@@ -50,12 +53,15 @@ test.describe("Animated avatars & portal layer media lifecycle", () => {
       const { MediaPool } = await import("/src/lib/services/MediaPool.js");
       const { openScreen, openViewer, dismissLayer, finalizeLayer } = await import("/src/lib/services/layerManager.js");
 
+      // Minimal valid Svelte 5 component function so AppPortalHost mounts without throwing
+      const DummyLayerComponent = () => {};
+
       // 1. Opening a portal screen or viewer must NOT pause MediaPool
-      const screen = openScreen({}, {});
+      const screen = openScreen(DummyLayerComponent, {});
       await new Promise((r) => setTimeout(r, 50));
       const pausedOnScreen = MediaPool.isPaused;
 
-      const viewer = openViewer({}, {});
+      const viewer = openViewer(DummyLayerComponent, {});
       await new Promise((r) => setTimeout(r, 50));
       const pausedOnViewer = MediaPool.isPaused;
 
@@ -90,7 +96,6 @@ test.describe("Animated avatars & portal layer media lifecycle", () => {
 
       const key = "https://synthetic.test/api/avatars/speedcheck/media";
       const entry = MediaPool.acquire(key, { src: key, type: "video" }, consumer);
-      // Cancel async _load result by populating buffered state directly
       entry.status = "ready";
       entry.resolvedUrl = key;
       entry.frames = [
@@ -105,13 +110,13 @@ test.describe("Animated avatars & portal layer media lifecycle", () => {
       entry.playbackStartTime = performance.now();
 
       MediaPool.setVisible(key, consumer, true);
-      await new Promise((r) => setTimeout(r, 260));
-      // After ~260ms, frame should still be frame 0 (timeMs=0..399), NOT rushed through 0->1->2 at 30fps!
-      const indexAt260ms = entry.frameIndex;
+      await new Promise((r) => setTimeout(r, 250));
+      const indexAt250ms = entry.frameIndex;
+      const framesBefore400ms = drawnFrames.map((f) => f.id);
 
-      await new Promise((r) => setTimeout(r, 240));
-      // After ~500ms, frame should be frame 1 (timeMs=400..799)
-      const indexAt500ms = entry.frameIndex;
+      await new Promise((r) => setTimeout(r, 260));
+      const indexAt510ms = entry.frameIndex;
+      const framesAfter400ms = drawnFrames.map((f) => f.id);
 
       MediaPool.release(key, consumer);
       MediaPool._evict(key);
@@ -119,14 +124,19 @@ test.describe("Animated avatars & portal layer media lifecycle", () => {
       return {
         pausedOnScreen,
         pausedOnViewer,
-        indexAt260ms,
-        indexAt500ms,
+        indexAt250ms,
+        indexAt510ms,
+        framesBefore400ms,
+        framesAfter400ms,
       };
     });
 
+    expect(pageErrors).toEqual([]);
     expect(result.pausedOnScreen).toBe(false);
     expect(result.pausedOnViewer).toBe(false);
-    expect(result.indexAt260ms).toBe(0);
-    expect(result.indexAt500ms).toBe(1);
+    expect(result.indexAt250ms).toBe(0);
+    expect(result.framesBefore400ms).toEqual(["0"]);
+    expect(result.indexAt510ms).toBe(1);
+    expect(result.framesAfter400ms).toEqual(["0", "1"]);
   });
 });

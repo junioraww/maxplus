@@ -75,6 +75,7 @@ class MediaEntry {
     this.masterCanvas = null;
     this.masterCtx = null;
     this.masterSize = 0;
+    this.masterCanvasStale = false;
 
     // Buffered timestamped frames for decoder-free synchronized playback
     this.frames = [];
@@ -84,6 +85,7 @@ class MediaEntry {
     this.frameIndex = 0;
     this.playbackStartTime = 0;
     this.lastUsedAt = 0;
+    this.pendingResumeFrame = false;
 
     // Live video & capture pass state
     this.isCapturing = false;
@@ -93,6 +95,7 @@ class MediaEntry {
     this.lastCapturedTimeMs = -1;
     this.captureFirstTimeMs = null;
     this.captureEndTriggered = false;
+    this.captureId = 0;
     this.queuedForVideo = false;
     this.hasVideoSlot = false;
     this.videoCleanupFn = null;
@@ -101,6 +104,7 @@ class MediaEntry {
     this.lastLiveDrawTime = 0;
     this.lastPlayAttempt = 0;
     this.loadStartTime = 0;
+    this.stallRetries = 0;
     this.isDisposed = false;
 
     this.refCount = 0;
@@ -121,6 +125,7 @@ class MediaPoolEngine {
     this.isDocumentHidden =
       typeof document !== "undefined" ? document.visibilityState === "hidden" : false;
     this.pauseStartedAt = 0;
+    this.pauseListeners = new Set();
     this.rafId = null;
     this.render = this.render.bind(this);
 
@@ -138,6 +143,17 @@ class MediaPoolEngine {
 
   get isPaused() {
     return this.isExternallyPaused || this.isDocumentHidden;
+  }
+
+  subscribePause(listener) {
+    if (typeof listener !== "function") return () => {};
+    this.pauseListeners.add(listener);
+    try {
+      listener(this.isPaused);
+    } catch {}
+    return () => {
+      this.pauseListeners.delete(listener);
+    };
   }
 
   getKey(src) {
@@ -168,7 +184,10 @@ class MediaPoolEngine {
       entry.source.videoWidth > 0 &&
       (this._hasHighResConsumer(entry) || !entry.isBuffered)
     ) {
-      return entry.masterCanvas || entry.source;
+      if (entry.masterCanvasStale || !entry.masterCanvas) {
+        return entry.source;
+      }
+      return entry.masterCanvas;
     }
     if (entry.isBuffered && entry.frames.length > 0) {
       const idx = Math.min(entry.frameIndex, entry.frames.length - 1);
@@ -270,8 +289,12 @@ class MediaPoolEngine {
         clearTimeout(entry.hideTimer);
         entry.hideTimer = null;
       }
+      const wasHidden = entry.visibleConsumers.size === 0;
       entry.visibleConsumers.add(consumer);
       entry.lastUsedAt = getNow();
+      if (wasHidden && entry.type === "video" && entry.source) {
+        entry.lastProgressCheckTime = entry.lastUsedAt;
+      }
 
       if (entry.status === "ready") {
         const frame = this._getCurrentFrame(entry);
@@ -327,6 +350,7 @@ class MediaPoolEngine {
           this._teardownVideo(entry);
           this._processVideoQueue();
         }
+        this._enforceMemoryBudget();
       }
     }, 100);
   }
@@ -370,6 +394,7 @@ class MediaPoolEngine {
     }
 
     entry.masterCtx.drawImage(video, sx, sy, sSide, sSide, 0, 0, targetSize, targetSize);
+    entry.masterCanvasStale = false;
     return entry.masterCanvas;
   }
 
@@ -422,33 +447,33 @@ class MediaPoolEngine {
     }
   }
 
+  _yieldHiddenVideoSlot(excludeEntry = null) {
+    if (this.activeVideoCount < MAX_CONCURRENT_VIDEOS) return false;
+    for (const other of this.pool.values()) {
+      if (other !== excludeEntry && other.hasVideoSlot && other.visibleConsumers.size === 0) {
+        this._teardownVideo(other);
+        return true;
+      }
+    }
+    return false;
+  }
+
   _requestVideoSlot(entry) {
     if (!entry || entry.isDisposed || entry.source || entry.hasVideoSlot || entry.queuedForVideo) {
       return;
     }
     if (entry.visibleConsumers.size === 0) return;
 
-    // Yield any offscreen video decoder if we are at the concurrency cap
-    if (this.activeVideoCount >= MAX_CONCURRENT_VIDEOS) {
-      for (const other of this.pool.values()) {
-        if (other !== entry && other.hasVideoSlot && other.visibleConsumers.size === 0) {
-          this._teardownVideo(other);
-          break;
-        }
-      }
-    }
-
-    if (this.activeVideoCount < MAX_CONCURRENT_VIDEOS) {
-      this._startVideoElement(entry);
-    } else {
-      entry.queuedForVideo = true;
-      this.videoQueue.push(entry);
+    entry.queuedForVideo = true;
+    this.videoQueue.push(entry);
+    if (!this.isPaused) {
+      this._processVideoQueue();
     }
   }
 
   _processVideoQueue() {
     if (this.isPaused) return;
-    while (this.activeVideoCount < MAX_CONCURRENT_VIDEOS && this.videoQueue.length > 0) {
+    while (this.videoQueue.length > 0) {
       // Prioritize highRes and visible entries
       let bestIdx = -1;
       for (let i = 0; i < this.videoQueue.length; i++) {
@@ -469,14 +494,43 @@ class MediaPoolEngine {
         this.videoQueue.length = 0;
         break;
       }
+      if (this.activeVideoCount >= MAX_CONCURRENT_VIDEOS) {
+        this._yieldHiddenVideoSlot(this.videoQueue[bestIdx]);
+      }
+      if (this.activeVideoCount >= MAX_CONCURRENT_VIDEOS) {
+        break;
+      }
       const [next] = this.videoQueue.splice(bestIdx, 1);
       next.queuedForVideo = false;
       this._startVideoElement(next);
     }
   }
 
+  _handleVideoStall(entry, now) {
+    entry.lastProgressCheckTime = now;
+    entry.stallRetries = (entry.stallRetries || 0) + 1;
+    this._teardownVideo(entry);
+    if (entry.stallRetries <= 2) {
+      if (!entry.isBuffered) {
+        entry.status = "loading";
+      }
+      this._requestVideoSlot(entry);
+      return;
+    }
+    this._processVideoQueue();
+    if (entry.isBuffered) return;
+    if (entry.type === "video" && entry.resolvedUrl) {
+      entry.status = "loading";
+      entry.type = "image";
+      this._loadImage(entry, entry.resolvedUrl);
+    } else {
+      this._handleError(entry, new Error("Video playback stalled"));
+    }
+  }
+
   _teardownVideo(entry) {
     if (!entry) return;
+    entry.captureId++;
     this._removeFromVideoQueue(entry);
     if (entry.videoCleanupFn) {
       const fn = entry.videoCleanupFn;
@@ -524,11 +578,18 @@ class MediaPoolEngine {
 
     entry.lastCapturedTimeMs = clampedMs;
     const captureSize = entry.masterSize;
+    const localCaptureId = entry.captureId;
 
     if (typeof createImageBitmap === "function") {
       const p = createImageBitmap(entry.masterCanvas)
         .then((bmp) => {
-          if (entry.isDisposed || entry.bufferingDisabled || !entry.isCapturing) {
+          if (
+            entry.isDisposed ||
+            entry.bufferingDisabled ||
+            !entry.isCapturing ||
+            entry.captureId !== localCaptureId ||
+            entry.source !== video
+          ) {
             disposeBitmap(bmp);
             return;
           }
@@ -536,15 +597,12 @@ class MediaPoolEngine {
           if (!entry.bufferedSize) entry.bufferedSize = captureSize;
         })
         .catch(() => {
-          if (entry.isDisposed || entry.bufferingDisabled || !entry.isCapturing) return;
-          const fc = cloneCanvasSync(entry.masterCanvas);
-          if (fc) {
-            entry.capturedFrames.push({ bitmap: fc, timeMs: clampedMs });
-            if (!entry.bufferedSize) entry.bufferedSize = captureSize;
-          }
+          // Drop failed frame rather than cloning a newer masterCanvas under an old timestamp
         })
         .finally(() => {
-          entry.pendingBitmapPromises.delete(p);
+          if (entry.captureId === localCaptureId) {
+            entry.pendingBitmapPromises.delete(p);
+          }
         });
       entry.pendingBitmapPromises.add(p);
     } else {
@@ -572,11 +630,13 @@ class MediaPoolEngine {
       entry.captureEndTriggered ||
       entry.isDisposed ||
       entry.bufferingDisabled ||
-      entry.isBuffered
+      entry.isBuffered ||
+      entry.source !== video
     ) {
       return;
     }
     entry.captureEndTriggered = true;
+    const localCaptureId = entry.captureId;
 
     if (entry.pendingBitmapPromises.size > 0) {
       const pending = Array.from(entry.pendingBitmapPromises);
@@ -586,8 +646,20 @@ class MediaPoolEngine {
       ]);
     }
 
-    if (entry.isDisposed || entry.bufferingDisabled || entry.refCount === 0) {
-      disposeFrameList(entry.capturedFrames);
+    if (
+      entry.isDisposed ||
+      entry.bufferingDisabled ||
+      entry.refCount === 0 ||
+      entry.captureId !== localCaptureId ||
+      entry.source !== video
+    ) {
+      if (entry.captureId === localCaptureId) {
+        disposeFrameList(entry.capturedFrames);
+        if (entry.refCount === 0 && entry.source === video) {
+          this._teardownVideo(entry);
+          this._processVideoQueue();
+        }
+      }
       return;
     }
 
@@ -608,7 +680,8 @@ class MediaPoolEngine {
     }
     entry.capturedFrames = [];
 
-    if (deduped.length === 0) {
+    if (deduped.length < 2) {
+      disposeFrameList(deduped);
       entry.isCapturing = false;
       entry.bufferingDisabled = true;
       if (video && entry.source === video) {
@@ -631,7 +704,11 @@ class MediaPoolEngine {
     const avgStep =
       deduped.length >= 2 ? Math.max(16, Math.round(lastFrameT / (deduped.length - 1))) : 1000;
     const totalDurationMs =
-      deduped.length >= 2 ? Math.max(metaDurationMs, lastFrameT + avgStep) : Math.max(metaDurationMs, 1000);
+      metaDurationMs > 0
+        ? metaDurationMs
+        : deduped.length >= 2
+          ? lastFrameT + avgStep
+          : 1000;
 
     disposeFrameList(entry.frames);
     entry.frames = deduped;
@@ -640,8 +717,20 @@ class MediaPoolEngine {
     entry.isBuffered = true;
     entry.isCapturing = false;
     entry.frameIndex = 0;
-    entry.playbackStartTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+    entry.playbackStartTime = getNow();
     entry.lastUsedAt = entry.playbackStartTime;
+
+    const firstFrame = deduped[0]?.bitmap;
+    if (firstFrame) {
+      if (this.isPaused) {
+        entry.pendingResumeFrame = true;
+      } else {
+        entry.pendingResumeFrame = false;
+        for (const consumer of entry.visibleConsumers) {
+          this._notifyConsumerFrame(consumer, firstFrame);
+        }
+      }
+    }
 
     this._enforceMemoryBudget();
     this._teardownVideo(entry);
@@ -710,6 +799,7 @@ class MediaPoolEngine {
 
     entry.isCapturing = shouldCapture;
     entry.captureEndTriggered = false;
+    entry.captureId++;
     entry.lastCapturedTimeMs = -1;
     entry.captureFirstTimeMs = null;
     entry.lastObservedVideoTime = -1;
@@ -724,9 +814,10 @@ class MediaPoolEngine {
     }
 
     let disposedLocal = false;
+    let elementReady = false;
 
     let timeoutTimer = setTimeout(() => {
-      if (!disposedLocal && entry.status !== "ready") {
+      if (!disposedLocal && !elementReady) {
         handleError();
       }
     }, VIDEO_LOAD_TIMEOUT_MS);
@@ -751,6 +842,8 @@ class MediaPoolEngine {
       video.removeEventListener("error", handleError);
       try {
         video.pause();
+        video.removeAttribute("src");
+        video.load();
       } catch {}
       if (video.parentNode) {
         video.parentNode.removeChild(video);
@@ -765,6 +858,7 @@ class MediaPoolEngine {
         return;
       }
 
+      elementReady = true;
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
@@ -824,11 +918,14 @@ class MediaPoolEngine {
       this._teardownVideo(entry);
       this._processVideoQueue();
 
+      if (entry.isBuffered) return;
+
       // Safe avatar /media URLs may actually be static WebP images; try image fallback once
-      if (entry.type === "video" && !entry.isBuffered) {
+      if (entry.type === "video") {
+        entry.status = "loading";
         entry.type = "image";
         this._loadImage(entry, url);
-      } else if (!entry.isBuffered) {
+      } else {
         this._handleError(entry, new Error("Failed to load video element"));
       }
     };
@@ -880,6 +977,7 @@ class MediaPoolEngine {
     } catch (e) {
       // Restore original requested type so future retries aren't stuck on "image"
       entry.type = entry.requestedType;
+      entry.resolvedUrl = null;
       this._handleError(entry, e);
     }
   }
@@ -887,6 +985,7 @@ class MediaPoolEngine {
   _handleError(entry, err) {
     entry.status = "error";
     entry.error = err;
+    entry.resolvedUrl = null;
     console.warn("[Max+ MediaPool]", "error", { key: entry.key, error: err?.message || err });
     for (const consumer of entry.consumers) {
       consumer.onError(err);
@@ -914,12 +1013,25 @@ class MediaPoolEngine {
         }
       }
     } else {
-      const pauseDelta = this.pauseStartedAt ? Math.max(0, now - this.pauseStartedAt) : 0;
+      const pauseStart = this.pauseStartedAt;
       this.pauseStartedAt = 0;
 
       for (const entry of this.pool.values()) {
-        if (entry.isBuffered && entry.playbackStartTime) {
-          entry.playbackStartTime += pauseDelta;
+        if (pauseStart && entry.isBuffered && entry.playbackStartTime) {
+          const effectivePauseStart = Math.max(pauseStart, entry.playbackStartTime);
+          entry.playbackStartTime += Math.max(0, now - effectivePauseStart);
+        }
+        if (entry.isBuffered && entry.frames.length > 0 && (entry.pendingResumeFrame || entry.frames.length === 1)) {
+          entry.pendingResumeFrame = false;
+          const frame = this._getCurrentFrame(entry);
+          if (frame) {
+            for (const consumer of entry.visibleConsumers) {
+              this._notifyConsumerFrame(consumer, frame);
+            }
+          }
+        }
+        if (entry.source) {
+          entry.lastProgressCheckTime = now;
         }
         if (
           entry.type === "video" &&
@@ -932,6 +1044,12 @@ class MediaPoolEngine {
       }
       this._processVideoQueue();
       this._ensureRenderLoop();
+    }
+
+    for (const listener of this.pauseListeners) {
+      try {
+        listener(nowPaused);
+      } catch {}
     }
   }
 
@@ -1014,17 +1132,22 @@ class MediaPoolEngine {
         }
 
         if (video.videoWidth <= 0 || video.videoHeight <= 0 || video.readyState < 2) {
+          if (entry.status === "ready" && now - entry.lastProgressCheckTime > STALL_RECOVERY_MS) {
+            this._handleVideoStall(entry, now);
+          }
           continue;
         }
 
         // Stall watchdog for Android WebView / WebKitGTK
-        if (video.currentTime !== entry.lastObservedVideoTime) {
+        if (entry.lastObservedVideoTime < 0) {
           entry.lastObservedVideoTime = video.currentTime;
           entry.lastProgressCheckTime = now;
-        } else if (now - entry.lastProgressCheckTime > STALL_RECOVERY_MS) {
+        } else if (video.currentTime !== entry.lastObservedVideoTime) {
+          entry.lastObservedVideoTime = video.currentTime;
           entry.lastProgressCheckTime = now;
-          this._teardownVideo(entry);
-          this._requestVideoSlot(entry);
+          entry.stallRetries = 0;
+        } else if (now - entry.lastProgressCheckTime > STALL_RECOVERY_MS) {
+          this._handleVideoStall(entry, now);
           continue;
         }
 
@@ -1038,10 +1161,13 @@ class MediaPoolEngine {
         // Wait until decoder has a painted frame and throttle live blits to ~30fps
         if ((video.readyState >= 3 || video.currentTime > 0) && now - entry.lastLiveDrawTime >= 30) {
           entry.lastLiveDrawTime = now;
-          const frame =
-            !entry.isCapturing && entry.visibleConsumers.size === 1
-              ? video
-              : (this._updateMasterCanvas(entry, video) || video);
+          let frame;
+          if (!entry.isCapturing && entry.visibleConsumers.size === 1) {
+            entry.masterCanvasStale = true;
+            frame = video;
+          } else {
+            frame = this._updateMasterCanvas(entry, video) || video;
+          }
           if (entry.isCapturing && video.currentTime > 0.01) {
             this._captureFrame(entry, video, Math.round(video.currentTime * 1000));
           }

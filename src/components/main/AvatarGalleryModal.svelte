@@ -4,6 +4,7 @@
   import { invoke as tauriInvoke, Channel } from "@tauri-apps/api/core";
   import { registerBackHandler } from "$lib/utils/backButton";
   import MediaCanvas from "$components/main/MediaCanvas.svelte";
+  import { MediaPool } from "$lib/services/MediaPool";
   import API, { currentUserDetails, currentUser } from "$lib/stores/api";
   import { openSafeAvatarPicker } from "$lib/stores/session";
   import { decodeStegoPayload } from "$lib/utils/stego";
@@ -59,6 +60,31 @@
   let resolvedVideoUrls = new Map();
   let resolvingVideoUrls = new Set();
   let failedVideoUrls = new Set();
+  let resolvedStaticMediaUrls = new Map();
+  let resolvingStaticMediaUrls = new Set();
+  let failedStaticMediaUrls = new Set();
+  let videoRetryCounts = new Map();
+  let staticRetryCounts = new Map();
+
+  function ensureResolvedStaticMediaUrl(rawUrl) {
+    if (!rawUrl || resolvedStaticMediaUrls.has(rawUrl) || resolvingStaticMediaUrls.has(rawUrl)) return;
+    resolvingStaticMediaUrls.add(rawUrl);
+    getAssetUrl(rawUrl)
+      .then((assetUrl) => {
+        if (assetUrl) {
+          resolvedStaticMediaUrls.set(rawUrl, assetUrl);
+          resolvedStaticMediaUrls = new Map(resolvedStaticMediaUrls);
+        } else {
+          handleSlideStaticMediaError(rawUrl);
+        }
+      })
+      .catch(() => {
+        handleSlideStaticMediaError(rawUrl);
+      })
+      .finally(() => {
+        resolvingStaticMediaUrls.delete(rawUrl);
+      });
+  }
 
   function ensureResolvedVideoUrl(rawUrl) {
     if (!rawUrl || resolvedVideoUrls.has(rawUrl) || resolvingVideoUrls.has(rawUrl)) return;
@@ -81,9 +107,34 @@
   }
 
   function handleSlideVideoError(rawUrl) {
-    if (!rawUrl || failedVideoUrls.has(rawUrl)) return;
-    failedVideoUrls.add(rawUrl);
-    failedVideoUrls = new Set(failedVideoUrls);
+    if (!rawUrl) return;
+    const retries = (videoRetryCounts.get(rawUrl) || 0) + 1;
+    videoRetryCounts.set(rawUrl, retries);
+    if (readyVideoEl === activeVideoEl) {
+      readyVideoEl = null;
+    }
+    if (resolvedVideoUrls.has(rawUrl)) {
+      resolvedVideoUrls.delete(rawUrl);
+      resolvedVideoUrls = new Map(resolvedVideoUrls);
+    }
+    if (!failedVideoUrls.has(rawUrl)) {
+      failedVideoUrls.add(rawUrl);
+      failedVideoUrls = new Set(failedVideoUrls);
+    }
+  }
+
+  function handleSlideStaticMediaError(rawUrl) {
+    if (!rawUrl) return;
+    const retries = (staticRetryCounts.get(rawUrl) || 0) + 1;
+    staticRetryCounts.set(rawUrl, retries);
+    if (resolvedStaticMediaUrls.has(rawUrl)) {
+      resolvedStaticMediaUrls.delete(rawUrl);
+      resolvedStaticMediaUrls = new Map(resolvedStaticMediaUrls);
+    }
+    if (!failedStaticMediaUrls.has(rawUrl)) {
+      failedStaticMediaUrls.add(rawUrl);
+      failedStaticMediaUrls = new Set(failedStaticMediaUrls);
+    }
   }
 
   $: myId = Number($currentUserDetails?.id || $currentUser || 0);
@@ -393,7 +444,71 @@
     fadeInOriginBadges(0);
   }
 
+  let isPoolPaused = MediaPool.isPaused;
+  let activeVideoEl = null;
+  let unsubPoolPause = null;
+  let slideVideoLoadTimer = null;
+  let slideVideoLoadEl = null;
+  let readyVideoEl = null;
+
+  function clearSlideVideoLoadTimeout() {
+    if (slideVideoLoadTimer) {
+      clearTimeout(slideVideoLoadTimer);
+      slideVideoLoadTimer = null;
+    }
+    slideVideoLoadEl = null;
+  }
+
+  function markSlideVideoReady(videoEl) {
+    clearSlideVideoLoadTimeout();
+    readyVideoEl = videoEl || activeVideoEl || null;
+  }
+
+  function startSlideVideoLoadTimeout(videoEl, rawUrl) {
+    if (!videoEl || !rawUrl || slideVideoLoadEl === videoEl || readyVideoEl === videoEl) return;
+    clearSlideVideoLoadTimeout();
+    slideVideoLoadEl = videoEl;
+    slideVideoLoadTimer = setTimeout(() => {
+      const timedOutEl = slideVideoLoadEl;
+      clearSlideVideoLoadTimeout();
+      if (timedOutEl && activeVideoEl === timedOutEl && currentMedia?.src === rawUrl && !failedVideoUrls.has(rawUrl)) {
+        handleSlideVideoError(rawUrl);
+      }
+    }, 10000);
+  }
+
+  $: {
+    const activeVideoSrc =
+      activeVideoEl &&
+      currentMedia?.isVideo &&
+      currentMedia?.src &&
+      !failedVideoUrls.has(currentMedia.src) &&
+      resolvedVideoUrls.get(currentMedia.src)
+        ? currentMedia.src
+        : null;
+    if (activeVideoSrc && readyVideoEl !== activeVideoEl) {
+      startSlideVideoLoadTimeout(activeVideoEl, activeVideoSrc);
+    } else {
+      clearSlideVideoLoadTimeout();
+    }
+  }
+
+  $: if (activeVideoEl) {
+    if (isPoolPaused) {
+      try {
+        activeVideoEl.pause();
+      } catch {}
+    } else {
+      activeVideoEl.play().catch(() => {});
+    }
+  }
+
   onDestroy(() => {
+    clearSlideVideoLoadTimeout();
+    if (typeof unsubPoolPause === "function") {
+      unsubPoolPause();
+      unsubPoolPause = null;
+    }
     const core = getOriginCoreEl();
     if (core && core.style) {
       core.style.transition = "";
@@ -453,6 +568,9 @@
 
 
   onMount(async () => {
+    unsubPoolPause = MediaPool.subscribePause((paused) => {
+      isPoolPaused = paused;
+    });
     const rect = getActiveOriginRect();
     if (rect && initialUrl) {
       hideOriginImageImmediate();
@@ -546,6 +664,43 @@
   $: prevUrl = currentIndex > 0 ? items[currentIndex - 1]?.url : null;
   $: nextUrl = currentIndex < items.length - 1 ? items[currentIndex + 1]?.url : null;
   $: displayTotal = Math.max(totalCount, items.length);
+  $: currentMedia = getSlideMedia(currentUrl, currentIndex, galleryStegoMap);
+
+  let prevSlideIndex = 0;
+  $: if (currentIndex !== prevSlideIndex) {
+    prevSlideIndex = currentIndex;
+    let cleared = false;
+    for (const url of failedVideoUrls) {
+      if ((videoRetryCounts.get(url) || 0) < 2) {
+        failedVideoUrls.delete(url);
+        cleared = true;
+      }
+    }
+    if (cleared) {
+      failedVideoUrls = new Set(failedVideoUrls);
+    }
+    let clearedStatic = false;
+    for (const url of failedStaticMediaUrls) {
+      if ((staticRetryCounts.get(url) || 0) < 2) {
+        failedStaticMediaUrls.delete(url);
+        clearedStatic = true;
+      }
+    }
+    if (clearedStatic) {
+      failedStaticMediaUrls = new Set(failedStaticMediaUrls);
+    }
+  }
+
+  $: if (currentMedia?.isVideo && currentMedia.src && !failedVideoUrls.has(currentMedia.src)) {
+    ensureResolvedVideoUrl(currentMedia.src);
+  } else if (
+    currentMedia?.isVideo &&
+    currentMedia.src &&
+    failedVideoUrls.has(currentMedia.src) &&
+    !failedStaticMediaUrls.has(currentMedia.src)
+  ) {
+    ensureResolvedStaticMediaUrl(currentMedia.src);
+  }
 
   $: currentPhotoId = (() => {
     if (!currentItem) return null;
@@ -1145,13 +1300,15 @@
       on:pointercancel={handlePointerUp}
     >
       {#if prevUrl && (slideOffset > 0 || isSlideAnimating) && heroPhase === "idle"}
+        {@const prevMedia = getSlideMedia(prevUrl, currentIndex - 1, galleryStegoMap)}
         <div
           class="ag-image-wrapper"
           style="transform: translate3d(calc(-50% + {slideOffset - (stageEl?.clientWidth || windowWidth)}px), -50%, 0) scale(1); border-radius: 0px;"
         >
           <MediaCanvas
-            src={prevUrl}
-            type="image"
+            src={prevMedia.src}
+            type={prevMedia.type}
+            poster={prevMedia.isVideo ? prevUrl : null}
             size={modalMediaSize}
             alwaysVisible={true}
             class="ag-media"
@@ -1160,13 +1317,11 @@
       {/if}
 
       {#if currentUrl}
-        {@const currentMedia = getSlideMedia(currentUrl, currentIndex, galleryStegoMap)}
         <div
           class="ag-image-wrapper"
           style={mainTransformStyle}
         >
           {#if currentMedia.isVideo && !failedVideoUrls.has(currentMedia.src)}
-            {@const _resolve = ensureResolvedVideoUrl(currentMedia.src)}
             {@const resolvedVideoUrl = resolvedVideoUrls.get(currentMedia.src)}
             <img
               src={currentUrl}
@@ -1176,17 +1331,39 @@
             {#if resolvedVideoUrl}
               {#key resolvedVideoUrl}
                 <video
+                  bind:this={activeVideoEl}
                   src={resolvedVideoUrl}
-                  autoplay
+                  autoplay={!isPoolPaused}
                   loop
                   muted
                   playsinline
                   webkit-playsinline
                   preload="auto"
                   class="ag-media ag-video"
-                  on:error={() => handleSlideVideoError(currentMedia.src)}
+                  on:loadeddata={(e) => markSlideVideoReady(e.currentTarget)}
+                  on:canplay={(e) => markSlideVideoReady(e.currentTarget)}
+                  on:error={() => {
+                    clearSlideVideoLoadTimeout();
+                    handleSlideVideoError(currentMedia.src);
+                  }}
                 ></video>
               {/key}
+            {/if}
+          {:else if currentMedia.isVideo && !failedStaticMediaUrls.has(currentMedia.src)}
+            {@const resolvedStaticUrl = resolvedStaticMediaUrls.get(currentMedia.src)}
+            <img
+              src={currentUrl}
+              class="ag-fallback-underlay"
+              alt=""
+            />
+            {#if resolvedStaticUrl}
+              <img
+                src={resolvedStaticUrl}
+                alt=""
+                class="ag-media"
+                draggable="false"
+                on:error={() => handleSlideStaticMediaError(currentMedia.src)}
+              />
             {/if}
           {:else}
             <MediaCanvas
@@ -1203,13 +1380,15 @@
       {/if}
 
       {#if nextUrl && (slideOffset < 0 || isSlideAnimating) && heroPhase === "idle"}
+        {@const nextMedia = getSlideMedia(nextUrl, currentIndex + 1, galleryStegoMap)}
         <div
           class="ag-image-wrapper"
           style="transform: translate3d(calc(-50% + {slideOffset + (stageEl?.clientWidth || windowWidth)}px), -50%, 0) scale(1); border-radius: 0px;"
         >
           <MediaCanvas
-            src={nextUrl}
-            type="image"
+            src={nextMedia.src}
+            type={nextMedia.type}
+            poster={nextMedia.isVideo ? nextUrl : null}
             size={modalMediaSize}
             alwaysVisible={true}
             class="ag-media"

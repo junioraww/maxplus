@@ -129,7 +129,7 @@
 
   function handleContextRestored() {
     if (!canvasEl) return;
-    ctx = canvasEl.getContext("2d", { alpha: false });
+    ctx = canvasEl.getContext("2d");
     if (ctx) {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "medium";
@@ -148,7 +148,7 @@
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const pixelSize = Math.max(1, Math.round(size * dpr));
     if (!ctx) {
-      ctx = canvasEl.getContext("2d", { alpha: false });
+      ctx = canvasEl.getContext("2d");
       if (ctx) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "medium";
