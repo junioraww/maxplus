@@ -247,12 +247,22 @@ export function resolveMessageView(msg, decodedDto = null, options = {}) {
   const isHandshakeRequest = Boolean(freshDecoded?.is_handshake_request);
   const isHandshakeAccept = Boolean(freshDecoded?.is_handshake_accept);
 
+  const decryptedMediaList =
+    Array.isArray(freshDecoded?.media_list) && freshDecoded.media_list.length > 0
+      ? freshDecoded.media_list
+      : freshDecoded?.media
+        ? [freshDecoded.media]
+        : [];
+
   let effectiveAttaches = Array.isArray(msg.attaches) ? msg.attaches : [];
-  if (effectiveAttaches.length && freshDecoded?.media) {
-    const media = freshDecoded.media;
-    const targetIdx = media.attach_index ?? 0;
+  if (effectiveAttaches.length && decryptedMediaList.length > 0) {
+    const mediaByIndex = new Map();
+    for (const m of decryptedMediaList) {
+      if (m) mediaByIndex.set(m.attach_index ?? 0, m);
+    }
     effectiveAttaches = effectiveAttaches.map((att, idx) => {
-      if (idx !== targetIdx) return att;
+      const media = mediaByIndex.get(idx);
+      if (!media) return att;
       const resolvedType = media.media_type || att._type || "FILE";
       return {
         ...att,
@@ -293,8 +303,8 @@ export function resolveMessageView(msg, decodedDto = null, options = {}) {
     previewText = typeof base === "string" ? base.replace(/<[^>]*>/g, "").trim() : "";
   }
 
-  const previewAttachLabel = freshDecoded?.media
-    ? getEncryptedMediaPreviewLabel(freshDecoded.media)
+  const previewAttachLabel = decryptedMediaList.length > 0
+    ? getEncryptedMediaPreviewLabel(decryptedMediaList[0])
     : (getAttachText(chat, msg) || "");
 
   return {

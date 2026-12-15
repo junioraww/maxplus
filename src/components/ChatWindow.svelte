@@ -256,11 +256,20 @@
     const decMap = $decodedMessages || {};
     const effectiveMsgs = rawMsgs.map(msg => {
       const dec = decMap[msg.id];
-      if (!dec?.media || !msg.attaches?.length) return msg;
-      const media = dec.media;
-      const targetIdx = media.attach_index ?? 0;
+      const mediaList =
+        Array.isArray(dec?.media_list) && dec.media_list.length > 0
+          ? dec.media_list
+          : dec?.media
+            ? [dec.media]
+            : [];
+      if (!mediaList.length || !msg.attaches?.length) return msg;
+      const mediaByIndex = new Map();
+      for (const m of mediaList) {
+        if (m) mediaByIndex.set(m.attach_index ?? 0, m);
+      }
       const effectiveAttaches = msg.attaches.map((att, idx) => {
-        if (idx === targetIdx) {
+        const media = mediaByIndex.get(idx);
+        if (media) {
           const resolvedType = media.media_type || att._type || "FILE";
           return {
             ...att,
@@ -1860,10 +1869,20 @@
 
     function extractMediaFromAttaches(attaches, msgObj, decoded) {
       const messageId = msgObj?.id;
-      const media = decoded?.media;
+      const mediaList =
+        Array.isArray(decoded?.media_list) && decoded.media_list.length > 0
+          ? decoded.media_list
+          : decoded?.media
+            ? [decoded.media]
+            : [];
+      const mediaByIndex = new Map();
+      for (const m of mediaList) {
+        if (m) mediaByIndex.set(m.attach_index ?? 0, m);
+      }
       const isMe = Number(decoded?.sender ?? 0) === myId;
       const resolved = (attaches || []).map((att, idx) => {
-        if (media && idx === (media.attach_index ?? 0)) {
+        const media = mediaByIndex.get(idx);
+        if (media) {
           const resolvedType = media.media_type || att._type || "FILE";
           const localPath = att.localPath || (isMe ? att.path : null);
           return {

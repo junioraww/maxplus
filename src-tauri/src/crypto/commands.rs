@@ -42,6 +42,8 @@ pub struct DecryptedMessageDto {
     pub obf: Option<String>,
     pub is_encrypted: bool,
     pub media: Option<MediaDescriptor>,
+    #[serde(default)]
+    pub media_list: Vec<MediaDescriptor>,
     pub is_handshake_request: bool,
     pub is_handshake_accept: bool,
     pub handshake_data: Option<String>,
@@ -193,6 +195,7 @@ fn handshake_dto_from_bytes(hs_bytes: &[u8], obf_name: Option<String>) -> Decryp
                 obf: obf_name,
                 is_encrypted: true,
                 media: None,
+                media_list: Vec::new(),
                 is_handshake_request: is_init,
                 is_handshake_accept: !is_init,
                 handshake_data: Some(hex::encode(hs_bytes)),
@@ -204,6 +207,7 @@ fn handshake_dto_from_bytes(hs_bytes: &[u8], obf_name: Option<String>) -> Decryp
             obf: obf_name,
             is_encrypted: true,
             media: None,
+            media_list: Vec::new(),
             is_handshake_request: false,
             is_handshake_accept: false,
             handshake_data: None,
@@ -230,6 +234,7 @@ fn payload_to_dto(payload: PayloadData, obf_name: Option<String>) -> DecryptedMe
             obf: obf_name,
             is_encrypted: true,
             media: None,
+            media_list: Vec::new(),
             is_handshake_request: false,
             is_handshake_accept: false,
             handshake_data: None,
@@ -239,7 +244,19 @@ fn payload_to_dto(payload: PayloadData, obf_name: Option<String>) -> DecryptedMe
             text,
             obf: obf_name,
             is_encrypted: true,
+            media_list: vec![media.clone()],
             media: Some(media),
+            is_handshake_request: false,
+            is_handshake_accept: false,
+            handshake_data: None,
+            error: None,
+        },
+        PayloadData::MediaList { text, media } => DecryptedMessageDto {
+            text,
+            obf: obf_name,
+            is_encrypted: true,
+            media_list: media.clone(),
+            media: media.into_iter().next(),
             is_handshake_request: false,
             is_handshake_accept: false,
             handshake_data: None,
@@ -568,6 +585,7 @@ fn decrypt_v2_packet_with_session(
         obf: obf_name,
         is_encrypted: true,
         media: None,
+        media_list: Vec::new(),
         is_handshake_request: false,
         is_handshake_accept: false,
         handshake_data: None,
@@ -621,7 +639,7 @@ pub fn try_decrypt_message_for_daemon(
         "Зашифрованное сообщение".to_string()
     } else if !dto.text.trim().is_empty() {
         dto.text
-    } else if let Some(media) = dto.media {
+    } else if let Some(media) = dto.media_list.first().or(dto.media.as_ref()) {
         match media.media_type.to_uppercase().as_str() {
             "PHOTO" | "IMAGE" => "Изображение".to_string(),
             "VIDEO" => {
@@ -637,7 +655,7 @@ pub fn try_decrypt_message_for_daemon(
                 if media.name.is_empty() {
                     "Файл".to_string()
                 } else {
-                    media.name
+                    media.name.clone()
                 }
             }
         }
@@ -726,6 +744,7 @@ pub async fn encrypt_message(
     chat_id: i64,
     text: String,
     media: Option<MediaDescriptor>,
+    media_list: Option<Vec<MediaDescriptor>>,
     password: Option<String>,
     use_session: bool,
     obf: Option<String>,
@@ -739,9 +758,21 @@ pub async fn encrypt_message(
                 .map(|s| s.to_string())
         });
 
-        let payload = match media {
-            Some(m) => PayloadData::Media { text, media: m },
-            None => PayloadData::Text(text),
+        let mut resolved_media = media_list.unwrap_or_default();
+        if resolved_media.is_empty() {
+            if let Some(m) = media {
+                resolved_media.push(m);
+            }
+        }
+        let payload = if resolved_media.len() > 1 {
+            PayloadData::MediaList {
+                text,
+                media: resolved_media,
+            }
+        } else if let Some(m) = resolved_media.into_iter().next() {
+            PayloadData::Media { text, media: m }
+        } else {
+            PayloadData::Text(text)
         };
 
         let packed = if use_session {

@@ -66,6 +66,10 @@ pub enum PayloadData {
         text: String,
         media: MediaDescriptor,
     },
+    MediaList {
+        text: String,
+        media: Vec<MediaDescriptor>,
+    },
     Handshake(Vec<u8>),
 }
 
@@ -95,6 +99,13 @@ fn encode_payload_inner(payload: PayloadData) -> Result<(bool, Vec<u8>), String>
             b.extend_from_slice(&encoded);
             b
         }
+        PayloadData::MediaList { text, media } => {
+            let mut b = Vec::new();
+            b.push(0x03);
+            let encoded = rmp_serde::to_vec(&(text, media)).map_err(|e| e.to_string())?;
+            b.extend_from_slice(&encoded);
+            b
+        }
         PayloadData::Handshake(bytes) => bytes,
     };
     Ok((is_control, raw_bytes))
@@ -116,6 +127,11 @@ fn decode_payload_inner(is_control: bool, current: &[u8]) -> Result<PayloadData,
             let (text, media): (String, MediaDescriptor) =
                 rmp_serde::from_slice(&current[1..]).map_err(|e| e.to_string())?;
             Ok(PayloadData::Media { text, media })
+        }
+        0x03 => {
+            let (text, media): (String, Vec<MediaDescriptor>) =
+                rmp_serde::from_slice(&current[1..]).map_err(|e| e.to_string())?;
+            Ok(PayloadData::MediaList { text, media })
         }
         _ => {
             if let Ok(s) = String::from_utf8(current.to_vec()) {

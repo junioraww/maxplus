@@ -37,10 +37,14 @@ export async function sendMessage(
   const obf = settings?.obfs ?? settings?.obfuscation ?? (isE2eActive ? "ru" : "none");
   const hasObf = Boolean(obf && obf !== "none");
 
-  let effectiveMedia = mediaDescriptor;
-  if (!effectiveMedia && attaches?.length && (isE2eActive || hasObf)) {
+  let effectiveMediaList = Array.isArray(mediaDescriptor)
+    ? mediaDescriptor.filter(Boolean)
+    : mediaDescriptor
+      ? [mediaDescriptor]
+      : [];
+  if (effectiveMediaList.length === 0 && attaches?.length && (isE2eActive || hasObf)) {
     const firstAttach = attaches[0];
-    effectiveMedia = {
+    effectiveMediaList = [{
       attach_index: 0,
       name: firstAttach.name || "attachment",
       mime: firstAttach.mime || "application/octet-stream",
@@ -51,8 +55,9 @@ export async function sendMessage(
       duration: firstAttach.duration ? Number(firstAttach.duration) : null,
       wave: Array.isArray(firstAttach.wave) ? firstAttach.wave : null,
       video_type: firstAttach.videoType != null ? Number(firstAttach.videoType) : null,
-    };
+    }];
   }
+  const effectiveMedia = effectiveMediaList[0] || null;
 
   if (!forceObfuscation && (isE2eActive || hasObf)) {
     const account = await getCurrentAccount();
@@ -61,6 +66,7 @@ export async function sendMessage(
       chatId: Number(chat.id),
       text,
       media: effectiveMedia,
+      mediaList: effectiveMediaList,
       password,
       useSession: hasSession,
       obf,
@@ -73,6 +79,7 @@ export async function sendMessage(
   const plainEntry = (!forceObfuscation && (isE2eActive || hasObf)) ? {
     text: originalPlaintext,
     media: effectiveMedia,
+    media_list: effectiveMediaList,
     is_encrypted: true,
     obf: obf,
     error: null,

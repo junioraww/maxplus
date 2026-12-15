@@ -107,6 +107,25 @@
   }
 
   let prevEditingId = null;
+  let editingBaseAttaches = [];
+  let editingBaseMediaByOrigIdx = new Map();
+
+  function captureEditingMediaSnapshot(msg) {
+    editingBaseAttaches = Array.isArray(msg?.attaches) ? [...msg.attaches] : [];
+    const dec = decodedMessages ? get(decodedMessages)?.[String(msg?.id)] : null;
+    const mediaList =
+      Array.isArray(dec?.media_list) && dec.media_list.length > 0
+        ? dec.media_list
+        : dec?.media
+          ? [dec.media]
+          : [];
+    const map = new Map();
+    for (const m of mediaList) {
+      if (m) map.set(m.attach_index ?? 0, { ...m });
+    }
+    editingBaseMediaByOrigIdx = map;
+  }
+
   $: if (editingMessage && editingMessage.id !== prevEditingId) {
     prevEditingId = editingMessage.id;
     const { cleanText, colorSpans, elements: cleanElements } = parseStegoColors(
@@ -120,13 +139,16 @@
       composerFormat.setStyle(STYLE_KEYS.COLOR, cs.start, cs.end, { color: cs.color });
     }
     formatRevision++;
-    attaches = Array.isArray(editingMessage.attaches) ? [...editingMessage.attaches] : [];
+    captureEditingMediaSnapshot(editingMessage);
+    attaches = [...editingBaseAttaches];
     tick().then(() => {
       autoResize();
       syncScroll();
     });
   } else if (!editingMessage && prevEditingId !== null) {
     prevEditingId = null;
+    editingBaseAttaches = [];
+    editingBaseMediaByOrigIdx = new Map();
     composerFormat.clear();
     formatRevision++;
   }
@@ -138,6 +160,8 @@
   function cancelEdit() {
     editingMessage = null;
     prevEditingId = null;
+    editingBaseAttaches = [];
+    editingBaseMediaByOrigIdx = new Map();
     newMessage = "";
     previousMessageText = "";
     composerFormat.clear();
@@ -712,6 +736,44 @@
 
   let pendingBgSendMeta = null;
 
+  function getAttachCryptoSignature() {
+    const s = get(chatSettings) || {};
+    const sessionKey = s?.session?.shared_secret || "";
+    const hasSession = Boolean(sessionKey);
+    const password = s?.password || "";
+    const obf = s?.obfs ?? s?.obfuscation ?? (hasSession || password ? "ru" : "none");
+    return `${hasSession}|${sessionKey}|${password}|${obf}`;
+  }
+
+  function canReuseUploadedAttach(attach, cryptoSig) {
+    if (!attach?.uploaded || !attach._uploadedResult || attach.editMeta) return false;
+    const currentPath = attach.path || attach.localPath || "";
+    const currentType = attach._type || attach.type || "";
+    return (
+      attach._uploadedPath === currentPath &&
+      attach._uploadedType === currentType &&
+      attach._uploadedCryptoSig === cryptoSig
+    );
+  }
+
+  function cacheUploadedAttachResult(attach, result, desc, cryptoSig) {
+    attach._uploadedResult = result;
+    attach._uploadedMediaDescriptor = desc || null;
+    attach._uploadedPath = attach.path || attach.localPath || "";
+    attach._uploadedType = attach._type || attach.type || "";
+    attach._uploadedCryptoSig = cryptoSig;
+  }
+
+  function clearUploadedAttachCache(attach) {
+    if (!attach) return;
+    attach.uploaded = false;
+    delete attach._uploadedResult;
+    delete attach._uploadedMediaDescriptor;
+    delete attach._uploadedPath;
+    delete attach._uploadedType;
+    delete attach._uploadedCryptoSig;
+  }
+
   function isChatEncryptedOrObf() {
     const s = $chatSettings || {};
     const hasSession = Boolean(s?.keys?.current || s?.session);
@@ -783,14 +845,50 @@
     if (editingMessage) {
       const targetMsgId = editingMessage.id;
       const oldText = editingMessage.text || "";
-      const oldAtts = editingMessage.attaches || [];
+      const oldAtts = editingBaseAttaches.length > 0 ? editingBaseAttaches : (editingMessage.attaches || []);
+      const prevMediaByOrigIdx = editingBaseMediaByOrigIdx;
 
       const _attaches = [];
-      let editMediaDescriptor = null;
+      const editMediaDescriptors = [];
+      const editCryptoSig = getAttachCryptoSignature();
       for (const attach of attaches) {
-        if (attach.uploaded || (attach._type && !attach.path && !attach.localPath)) {
+        if (canReuseUploadedAttach(attach, editCryptoSig)) {
+          const desc = attach._uploadedMediaDescriptor;
+          if (desc) {
+            desc.attach_index = _attaches.length;
+            editMediaDescriptors.push(desc);
+          }
+          _attaches.push(attach._uploadedResult);
+        } else if (
+          attach._type &&
+          (attach.photoId != null ||
+            attach.videoId != null ||
+            attach.fileId != null ||
+            attach.audioId != null ||
+            attach.stickerId != null ||
+            !attach.path)
+        ) {
+          let origIdx = oldAtts.indexOf(attach);
+          if (origIdx < 0) {
+            origIdx = oldAtts.findIndex(
+              (oa) =>
+                oa &&
+                ((attach.fileId != null && oa.fileId === attach.fileId) ||
+                  (attach.photoId != null && oa.photoId === attach.photoId) ||
+                  (attach.videoId != null && oa.videoId === attach.videoId) ||
+                  (attach.audioId != null && oa.audioId === attach.audioId)),
+            );
+          }
+          const keptDesc = origIdx >= 0 ? prevMediaByOrigIdx.get(origIdx) : null;
+          if (keptDesc) {
+            editMediaDescriptors.push({
+              ...keptDesc,
+              attach_index: _attaches.length,
+            });
+          }
           _attaches.push(attach);
         } else {
+          clearUploadedAttachCache(attach);
           attach.processing = Boolean(attach.editMeta);
           attach.uploading = !attach.editMeta;
           attach.progress = 5;
@@ -828,12 +926,11 @@
               attach.processing = false;
               attach.uploading = false;
               attach.uploaded = true;
+              cacheUploadedAttachResult(attach, result, desc, editCryptoSig);
               attaches = attaches;
               if (desc) {
                 desc.attach_index = _attaches.length;
-                if (!editMediaDescriptor) {
-                  editMediaDescriptor = desc;
-                }
+                editMediaDescriptors.push(desc);
               }
               _attaches.push(result);
             } else {
@@ -870,14 +967,16 @@
             account: Number(account?.id || 0),
             chatId: Number(chat.id),
             text: textToSend,
-            media: editMediaDescriptor,
+            media: editMediaDescriptors[0] || null,
+            mediaList: editMediaDescriptors,
             password,
             useSession: hasSession,
             obf,
           });
           plainEntry = {
             text: textToSend,
-            media: editMediaDescriptor,
+            media: editMediaDescriptors[0] || null,
+            media_list: editMediaDescriptors,
             is_encrypted: true,
             obf,
             error: null,
@@ -946,13 +1045,24 @@
 
     const targetChat = chat;
     const targetMessages = (chat?.id != null ? getChat(chat.id)?.messages : null) || messages;
-    let mediaDescriptor = null;
+    const mediaDescriptors = [];
+    const sendCryptoSig = getAttachCryptoSignature();
     for (const attach of attaches) {
       const aType = attach._type || attach.type;
-      if (aType === "POLL" || aType === "LOCATION" || aType === "CONTACT") {
+      if ((aType === "POLL" || aType === "LOCATION" || aType === "CONTACT") && !attach.path && !attach.localPath) {
         _attaches.push(attach);
         continue;
       }
+      if (canReuseUploadedAttach(attach, sendCryptoSig)) {
+        const desc = attach._uploadedMediaDescriptor;
+        if (desc) {
+          desc.attach_index = _attaches.length;
+          mediaDescriptors.push(desc);
+        }
+        _attaches.push(attach._uploadedResult);
+        continue;
+      }
+      clearUploadedAttachCache(attach);
 
       attach.processing = Boolean(attach.editMeta);
       attach.uploading = !attach.editMeta;
@@ -992,13 +1102,12 @@
           attach.processing = false;
           attach.uploading = false;
           attach.uploaded = true;
+          cacheUploadedAttachResult(attach, uploaded, desc, sendCryptoSig);
           attaches = attaches;
 
           if (desc) {
             desc.attach_index = _attaches.length;
-            if (!mediaDescriptor) {
-              mediaDescriptor = desc;
-            }
+            mediaDescriptors.push(desc);
           }
           _attaches.push(uploaded);
         } else {
@@ -1045,7 +1154,7 @@
           _attaches,
           elementsToSend,
           false,
-          mediaDescriptor,
+          mediaDescriptors.length > 0 ? mediaDescriptors : null,
           decodedMessages
         );
       }
