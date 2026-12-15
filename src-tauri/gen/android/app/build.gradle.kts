@@ -118,7 +118,6 @@ rust {
 dependencies {
     implementation("androidx.webkit:webkit:1.6.1")
     implementation("androidx.appcompat:appcompat:1.6.1")
-    implementation("com.google.android.material:material:1.8.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     if (!isFdroid) {
         "fcmImplementation"("com.google.firebase:firebase-messaging:23.4.1")

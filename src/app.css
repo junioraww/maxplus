@@ -222,7 +222,7 @@ img {
   --online: #4fc3f7;
 
   /* Message styling variables (1-to-1 with Max Messenger / Telegram) */
-  --bg-chat-pattern: url('/icons/chat-pattern.png');
+  --bg-chat-pattern: url('/patterns/space.svg');
   --msg-bubble-in-bg: var(--bubble-incoming, #373a4e);
   --msg-bubble-in-text: var(--bubble-incoming-text, #ffffff);
   --msg-bubble-out-bg: var(--bubble-outgoing, linear-gradient(135deg, #4f6cf7 0%, #894df8 52%, #b57dfa 100%));
@@ -484,7 +484,7 @@ img {
   --online: #4fc3f7;
 
   /* Message styling variables (1-to-1 with Max Messenger / Telegram) */
-  --bg-chat-pattern: url('/icons/chat-pattern.png');
+  --bg-chat-pattern: url('/patterns/space.svg');
   --msg-bubble-in-bg: var(--bubble-incoming, #373a4e);
   --msg-bubble-in-text: var(--bubble-incoming-text, #ffffff);
   --msg-bubble-out-bg: var(--bubble-outgoing, linear-gradient(135deg, #4f6cf7 0%, #894df8 52%, #b57dfa 100%));
