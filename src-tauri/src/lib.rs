@@ -146,6 +146,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_biometry::init())
         .plugin(tauri_plugin_addressbook::init())
+        .plugin(tauri_plugin_gallery::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(CamouflageBootPlugin::default());
 
@@ -467,6 +468,7 @@ pub fn run() {
             files::open_media_settings,
             files::get_recent_media,
             files::get_media_albums,
+            files::resolve_media_file,
             share::consume_pending_share,
             share::clear_shared_intake_cache,
             media_validator::validate_media_batch,

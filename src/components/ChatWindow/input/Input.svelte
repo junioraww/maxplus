@@ -786,17 +786,19 @@
       const oldAtts = editingMessage.attaches || [];
 
       const _attaches = [];
+      let editMediaDescriptor = null;
       for (const attach of attaches) {
-        if (attach._type) {
+        if (attach.uploaded || (attach._type && !attach.path && !attach.localPath)) {
           _attaches.push(attach);
         } else {
-          attach.uploading = true;
+          attach.processing = Boolean(attach.editMeta);
+          attach.uploading = !attach.editMeta;
           attach.progress = 5;
           attaches = attaches;
 
           let currentProgress = 5;
           const progressTimer = setInterval(() => {
-            if (currentProgress < 90) {
+            if (!attach.processing && currentProgress < 90) {
               currentProgress += Math.max(1, (90 - currentProgress) * 0.08);
               attach.progress = Math.round(currentProgress);
               attaches = attaches;
@@ -804,21 +806,45 @@
           }, 80);
 
           try {
-            const result = await $API.uploadAttachment(attach);
+            const { uploaded: result, mediaDescriptor: desc } = await prepareAndUploadAttach(
+              attach,
+              ({ phase, progress }) => {
+                if (phase === "processing") {
+                  attach.processing = true;
+                  attach.uploading = false;
+                  attach.progress = Math.max(5, Math.min(55, Math.round(progress * 0.55)));
+                } else {
+                  attach.processing = false;
+                  attach.uploading = true;
+                  currentProgress = Math.max(currentProgress, 60);
+                  attach.progress = Math.max(attach.progress || 60, progress || 60);
+                }
+                attaches = attaches;
+              },
+            );
             clearInterval(progressTimer);
             if (result) {
               attach.progress = 100;
+              attach.processing = false;
               attach.uploading = false;
               attach.uploaded = true;
               attaches = attaches;
+              if (desc) {
+                desc.attach_index = _attaches.length;
+                if (!editMediaDescriptor) {
+                  editMediaDescriptor = desc;
+                }
+              }
               _attaches.push(result);
             } else {
+              attach.processing = false;
               attach.uploading = false;
               attach.uploaded = false;
               attaches = attaches;
             }
           } catch (e) {
             clearInterval(progressTimer);
+            attach.processing = false;
             attach.uploading = false;
             attach.uploaded = false;
             attaches = attaches;
@@ -844,13 +870,14 @@
             account: Number(account?.id || 0),
             chatId: Number(chat.id),
             text: textToSend,
+            media: editMediaDescriptor,
             password,
             useSession: hasSession,
             obf,
           });
           plainEntry = {
             text: textToSend,
-            media: null,
+            media: editMediaDescriptor,
             is_encrypted: true,
             obf,
             error: null,
@@ -967,10 +994,13 @@
           attach.uploaded = true;
           attaches = attaches;
 
-          _attaches.push(uploaded);
-          if (desc && !mediaDescriptor) {
-            mediaDescriptor = desc;
+          if (desc) {
+            desc.attach_index = _attaches.length;
+            if (!mediaDescriptor) {
+              mediaDescriptor = desc;
+            }
           }
+          _attaches.push(uploaded);
         } else {
           attach.uploading = false;
           attach.uploaded = false;

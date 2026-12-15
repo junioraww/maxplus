@@ -6,6 +6,7 @@
   import { sanitizeAndBakeWallpaper } from "$lib/utils/wallpaperImage";
   import { horizontalWheel } from "$lib/utils/horizontalWheel";
   import { getProxiedVideoThumbUrl, extractVideoFrameThumb } from "$lib/utils/images";
+  import { resolveMediaFileDeduped } from "$lib/utils/mediaAttachments";
   import { openSheet } from "$lib/services/layerManager";
   import { STORY_FILTERS } from "$lib/utils/storyCompositor";
   import { getAvailableFonts } from "$lib/utils/fontDetector";
@@ -48,6 +49,39 @@
   let failedProxyThumbPaths = {};
   let pagerVideoReadyPath = "";
   const pendingThumbPaths = new Set();
+  let resolvedPreviewPaths = {};
+  const resolvingPreviewPaths = new Set();
+
+  async function ensurePreviewPathResolved(item) {
+    const rawPath = item?.path;
+    if (!rawPath || !String(rawPath).startsWith("phasset://")) return;
+    if (item.originalPath || resolvedPreviewPaths[rawPath] || resolvingPreviewPaths.has(rawPath)) return;
+    resolvingPreviewPaths.add(rawPath);
+    try {
+      const resolved = await resolveMediaFileDeduped({
+        id: item.id || null,
+        path: rawPath,
+        preserveOriginal: false,
+      });
+      if (resolved?.path) {
+        resolvedPreviewPaths = { ...resolvedPreviewPaths, [rawPath]: resolved.path };
+      }
+    } catch {} finally {
+      resolvingPreviewPaths.delete(rawPath);
+    }
+  }
+
+  function getEditorPreviewSrc(item, previewMap = resolvedPreviewPaths) {
+    if (!item) return "";
+    const direct = item.originalPath || previewMap?.[item.path];
+    if (direct) return getMediaUrl(direct);
+    if (String(item.path || "").startsWith("phasset://")) return "";
+    return getMediaUrl(item.path);
+  }
+
+  $: if (currentItem?.path && String(currentItem.path).startsWith("phasset://")) {
+    ensurePreviewPathResolved(currentItem);
+  }
 
   function getStripThumbSrc(sel) {
     if (!sel) return "";
@@ -754,7 +788,9 @@
       {#if prevSlideItem}
         <div class="pager-ghost-slide prev" aria-hidden="true">
           <img
-            src={prevSlideItem.is_video ? getStripThumbSrc(prevSlideItem) : getMediaUrl(prevSlideItem.originalPath || prevSlideItem.path)}
+            src={prevSlideItem.is_video
+              ? getStripThumbSrc(prevSlideItem)
+              : (getEditorPreviewSrc(prevSlideItem, resolvedPreviewPaths) || (prevSlideItem.thumb_path ? getMediaUrl(prevSlideItem.thumb_path) : ""))}
             alt=""
             class="pager-ghost-img"
             draggable="false"
@@ -764,7 +800,9 @@
       {#if nextSlideItem}
         <div class="pager-ghost-slide next" aria-hidden="true">
           <img
-            src={nextSlideItem.is_video ? getStripThumbSrc(nextSlideItem) : getMediaUrl(nextSlideItem.originalPath || nextSlideItem.path)}
+            src={nextSlideItem.is_video
+              ? getStripThumbSrc(nextSlideItem)
+              : (getEditorPreviewSrc(nextSlideItem, resolvedPreviewPaths) || (nextSlideItem.thumb_path ? getMediaUrl(nextSlideItem.thumb_path) : ""))}
             alt=""
             class="pager-ghost-img"
             draggable="false"
@@ -801,7 +839,7 @@
               <!-- svelte-ignore a11y-media-has-caption -->
               <video
                 bind:this={pagerVideoEl}
-                src={getMediaUrl(currentItem.originalPath || currentItem.path)}
+                src={getEditorPreviewSrc(currentItem, resolvedPreviewPaths)}
                 crossorigin="anonymous"
                 class="pager-media pager-media-fill"
                 class:is-cropped={Boolean(cropTransform)}
@@ -861,15 +899,18 @@
                 <audio bind:this={pagerAudioEl} src={pagerAudioUrl} loop></audio>
               {/if}
             {:else}
-              <img
-                src={getMediaUrl(currentItem.originalPath || currentItem.path)}
-                alt={currentItem.name}
-                class="pager-media pager-media-fill"
-                class:is-cropped={Boolean(cropTransform)}
-                on:load={(e) => recordMediaDim(currentItem.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
-                style="z-index: 2; filter: {currentItem.editMeta?.filterCss || 'none'}; {cropTransform}"
-                draggable="false"
-              />
+              {@const previewSrc = getEditorPreviewSrc(currentItem, resolvedPreviewPaths)}
+              {#if previewSrc}
+                <img
+                  src={previewSrc}
+                  alt={currentItem.name}
+                  class="pager-media pager-media-fill"
+                  class:is-cropped={Boolean(cropTransform)}
+                  on:load={(e) => recordMediaDim(currentItem.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+                  style="z-index: 2; filter: {currentItem.editMeta?.filterCss || 'none'}; {cropTransform}"
+                  draggable="false"
+                />
+              {/if}
             {/if}
 
             <StoryDoodleCanvas

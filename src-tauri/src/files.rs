@@ -1599,450 +1599,93 @@ pub async fn download_to_path(
     Ok(())
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-pub struct RecentMediaItem {
-    pub path: String,
-    #[serde(default)]
-    pub thumb_path: Option<String>,
-    pub name: String,
-    pub size: u64,
-    pub modified: u64,
-    pub is_video: bool,
-    pub mime_type: String,
-}
+pub use tauri_plugin_gallery::{
+    GalleryExt, GetMediaRequest, MediaAlbum, MediaItem as RecentMediaItem, ResolveMediaRequest,
+    ResolveMediaResponse,
+};
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-pub struct MediaAlbum {
-    pub id: String,
-    pub name: String,
-    pub count: usize,
-    pub media_type: String,
-    #[serde(default)]
-    pub cover_path: Option<String>,
-}
-
-#[cfg(target_os = "android")]
-async fn call_main_bool(method: &'static std::ffi::CStr) -> Result<bool, String> {
-    let Some(method_str) = jni::strings::JNIStr::from_cstr(method) else {
-        return Err("Invalid JNI method name".to_string());
-    };
-    let method_name = method.to_string_lossy().into_owned();
-    tokio::task::spawn_blocking(move || {
-        let (Some(vm), Some(main_class)) = (
-            crate::notifications::GLOBAL_JVM.get(),
-            crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-        ) else {
-            let msg = format!("{method_name}: GLOBAL_JVM or GLOBAL_MAIN_ACTIVITY_CLASS not initialized");
-            crate::notifications::android_log(5, "MaxPlusMedia", &msg);
-            return Err(msg);
-        };
-        match vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
-            env.call_static_method(main_class, method_str, jni::jni_sig!("()Z"), &[])?.z()
-        }) {
-            Ok(val) => Ok(val),
-            Err(e) => {
-                let msg = format!("{method_name} JNI call failed: {e}");
-                crate::notifications::android_log(6, "MaxPlusMedia", &msg);
-                Err(msg)
-            }
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[cfg(target_os = "android")]
-async fn call_main_string(method: &'static std::ffi::CStr, fallback: &'static str) -> Result<String, String> {
-    let Some(method_str) = jni::strings::JNIStr::from_cstr(method) else {
-        return Err("Invalid JNI method name".to_string());
-    };
-    let method_name = method.to_string_lossy().into_owned();
-    tokio::task::spawn_blocking(move || {
-        let (Some(vm), Some(main_class)) = (
-            crate::notifications::GLOBAL_JVM.get(),
-            crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-        ) else {
-            let msg = format!("{method_name}: GLOBAL_JVM or GLOBAL_MAIN_ACTIVITY_CLASS not initialized");
-            crate::notifications::android_log(5, "MaxPlusMedia", &msg);
-            return Err(msg);
-        };
-        match vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
-            let obj = env
-                .call_static_method(
-                    main_class,
-                    method_str,
-                    jni::jni_sig!("()Ljava/lang/String;"),
-                    &[],
-                )?
-                .l()?;
-            if obj.is_null() {
-                return Ok(None);
-            }
-            let jstr = env.cast_local::<jni::objects::JString>(obj)?;
-            Ok(jstr.try_to_string(env).ok())
-        }) {
-            Ok(Some(val)) => Ok(val),
-            Ok(None) => Ok(fallback.to_string()),
-            Err(e) => {
-                let msg = format!("{method_name} JNI call failed: {e}");
-                crate::notifications::android_log(6, "MaxPlusMedia", &msg);
-                Err(msg)
-            }
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+#[tauri::command]
+pub async fn check_media_permission(app: tauri::AppHandle) -> Result<bool, String> {
+    let state = app
+        .gallery()
+        .check_permission_state()
+        .map_err(|e| e.to_string())?;
+    Ok(state == "full" || state == "limited")
 }
 
 #[tauri::command]
-pub async fn check_media_permission() -> Result<bool, String> {
-    #[cfg(target_os = "android")]
-    {
-        return call_main_bool(c"hasMediaPermissionStatic").await;
-    }
-    #[cfg(not(target_os = "android"))]
-    Ok(true)
+pub async fn check_media_permission_state(app: tauri::AppHandle) -> Result<String, String> {
+    app.gallery()
+        .check_permission_state()
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn check_media_permission_state() -> Result<String, String> {
-    #[cfg(target_os = "android")]
-    {
-        return call_main_string(c"getMediaPermissionStateStatic", "denied").await;
-    }
-    #[cfg(not(target_os = "android"))]
-    Ok("full".to_string())
+pub async fn request_media_permission(app: tauri::AppHandle) -> Result<bool, String> {
+    let state = app
+        .gallery()
+        .request_permission_state()
+        .map_err(|e| e.to_string())?;
+    Ok(state == "full" || state == "limited")
 }
 
 #[tauri::command]
-pub async fn request_media_permission() -> Result<bool, String> {
-    #[cfg(target_os = "android")]
-    {
-        return call_main_bool(c"requestMediaPermissionStatic").await;
-    }
-    #[cfg(not(target_os = "android"))]
-    Ok(true)
+pub async fn request_media_permission_state(app: tauri::AppHandle) -> Result<String, String> {
+    app.gallery()
+        .request_permission_state()
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn request_media_permission_state() -> Result<String, String> {
-    #[cfg(target_os = "android")]
-    {
-        return call_main_string(c"requestMediaPermissionStateStatic", "denied").await;
-    }
-    #[cfg(not(target_os = "android"))]
-    Ok("full".to_string())
+pub async fn open_media_settings(app: tauri::AppHandle) -> Result<bool, String> {
+    app.gallery().open_settings().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn open_media_settings() -> Result<bool, String> {
-    #[cfg(target_os = "android")]
-    {
-        return call_main_bool(c"openMediaSettingsStatic").await;
-    }
-    #[cfg(not(target_os = "android"))]
-    Ok(false)
-}
-
-#[tauri::command]
-pub async fn get_media_albums() -> Result<Vec<MediaAlbum>, String> {
-    #[cfg(target_os = "android")]
-    {
-        let json_str = call_main_string(c"getMediaAlbumsJsonStatic", "[]").await?;
-        return serde_json::from_str::<Vec<MediaAlbum>>(&json_str).map_err(|e| {
-            let msg = format!("get_media_albums JSON parse failed: {e}");
-            crate::notifications::android_log(6, "MaxPlusMedia", &msg);
-            msg
-        });
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        tokio::task::spawn_blocking(|| Ok(collect_desktop_albums()))
-            .await
-            .map_err(|e| e.to_string())?
-    }
+pub async fn get_media_albums(app: tauri::AppHandle) -> Result<Vec<MediaAlbum>, String> {
+    tokio::task::spawn_blocking(move || app.gallery().get_albums().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn get_recent_media(
+    app: tauri::AppHandle,
     limit: Option<usize>,
     offset: Option<usize>,
     album_id: Option<String>,
     media_type: Option<String>,
 ) -> Result<Vec<RecentMediaItem>, String> {
     tokio::task::spawn_blocking(move || {
-        let max_items = limit.unwrap_or(36).clamp(1, 200);
-        let offset_val = offset.unwrap_or(0);
-        #[cfg(target_os = "android")]
-        {
-            let (Some(vm), Some(main_class)) = (
-                crate::notifications::GLOBAL_JVM.get(),
-                crate::notifications::GLOBAL_MAIN_ACTIVITY_CLASS.get(),
-            ) else {
-                let msg = "getRecentMediaJsonStatic: GLOBAL_JVM or GLOBAL_MAIN_ACTIVITY_CLASS not initialized".to_string();
-                crate::notifications::android_log(5, "MaxPlusMedia", &msg);
-                return Err(msg);
-            };
-            let album_arg = album_id.unwrap_or_default();
-            let type_arg = media_type.unwrap_or_default();
-            let json_opt = match vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
-                let j_album = env.new_string(&album_arg)?;
-                let j_type = env.new_string(&type_arg)?;
-                let obj = env
-                    .call_static_method(
-                        main_class,
-                        jni::jni_str!("getRecentMediaJsonStatic"),
-                        jni::jni_sig!("(IILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
-                        &[
-                            jni::objects::JValue::Int(max_items as i32),
-                            jni::objects::JValue::Int(offset_val as i32),
-                            jni::objects::JValue::Object(&j_album),
-                            jni::objects::JValue::Object(&j_type),
-                        ],
-                    )?
-                    .l()?;
-                if obj.is_null() {
-                    return Ok(None);
-                }
-                let jstr = env.cast_local::<jni::objects::JString>(obj)?;
-                Ok(jstr.try_to_string(env).ok())
-            }) {
-                Ok(v) => v,
-                Err(e) => {
-                    let msg = format!("getRecentMediaJsonStatic JNI call failed: {e}");
-                    crate::notifications::android_log(6, "MaxPlusMedia", &msg);
-                    return Err(msg);
-                }
-            };
-            let Some(json_str) = json_opt else {
-                return Ok(Vec::new());
-            };
-            return serde_json::from_str::<Vec<RecentMediaItem>>(&json_str).map_err(|e| {
-                let msg = format!("get_recent_media JSON parse failed: {e}");
-                crate::notifications::android_log(6, "MaxPlusMedia", &msg);
-                msg
-            });
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let mut results = collect_desktop_media(album_id.as_deref(), media_type.as_deref());
-            results.sort_by(|a, b| b.modified.cmp(&a.modified));
-            if offset_val >= results.len() {
-                return Ok(Vec::new());
-            }
-            let end = (offset_val + max_items).min(results.len());
-            Ok(results[offset_val..end].to_vec())
-        }
+        app.gallery()
+            .get_media(GetMediaRequest {
+                limit,
+                offset,
+                album_id,
+                media_type,
+            })
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-#[cfg(not(target_os = "android"))]
-fn collect_desktop_media_dirs() -> Vec<std::path::PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Some(p) = dirs::picture_dir() {
-        candidates.push(p.clone());
-        candidates.push(p.join("Screenshots"));
-        candidates.push(p.join("Снимки экрана"));
-        candidates.push(p.join("Telegram Desktop"));
-    }
-    if let Some(d) = dirs::download_dir() {
-        candidates.push(d.clone());
-        candidates.push(d.join("Telegram Desktop"));
-    }
-    if let Some(v) = dirs::video_dir() {
-        candidates.push(v);
-    }
-
-    if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join("Pictures"));
-        candidates.push(home.join("Изображения"));
-        candidates.push(home.join("Изображения/Снимки экрана"));
-        candidates.push(home.join("Downloads"));
-        candidates.push(home.join("Загрузки"));
-        candidates.push(home.join("Videos"));
-        candidates.push(home.join("Видео"));
-    }
-
-    let mut all_dirs = Vec::new();
-    let mut seen_dirs = std::collections::HashSet::new();
-    for dir in candidates {
-        if !dir.is_dir() {
-            continue;
-        }
-        if seen_dirs.insert(dir.clone()) {
-            all_dirs.push(dir.clone());
-        }
-        if let Ok(sub_entries) = std::fs::read_dir(&dir) {
-            for sub in sub_entries.flatten() {
-                let p = sub.path();
-                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if p.is_dir() && !name.starts_with('.') && name != "node_modules" && name != "target" {
-                    if seen_dirs.insert(p.clone()) {
-                        all_dirs.push(p);
-                    }
-                }
-            }
-        }
-    }
-    all_dirs
-}
-
-#[cfg(not(target_os = "android"))]
-fn collect_desktop_media_from_dir(
-    dir: &std::path::Path,
-    media_type: Option<&str>,
-    seen_paths: &mut std::collections::HashSet<String>,
-) -> Vec<RecentMediaItem> {
-    let image_exts = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
-    let video_exts = ["mp4", "mov", "webm", "mkv", "avi"];
-    let filter = media_type.unwrap_or("all");
-
-    let mut results = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return results;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-
-        let Some(ext) = path.extension().and_then(|s| s.to_str()).map(|e| e.to_lowercase()) else {
-            continue;
-        };
-
-        let is_image = image_exts.contains(&ext.as_str());
-        let is_video = video_exts.contains(&ext.as_str());
-
-        if !is_image && !is_video {
-            continue;
-        }
-        if (filter == "photo" && !is_image) || (filter == "video" && !is_video) {
-            continue;
-        }
-
-        let path_str = path.to_string_lossy().to_string();
-        if !seen_paths.insert(path_str.clone()) {
-            continue;
-        }
-
-        let Ok(metadata) = entry.metadata() else {
-            continue;
-        };
-
-        let modified_time = metadata
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        let file_name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".to_string());
-
-        let mime_type = mime_guess::from_path(&path)
-            .first_or_octet_stream()
-            .to_string();
-
-        results.push(RecentMediaItem {
-            path: path_str,
-            thumb_path: None,
-            name: file_name,
-            size: metadata.len(),
-            modified: modified_time,
-            is_video,
-            mime_type,
-        });
-    }
-    results
-}
-
-#[cfg(not(target_os = "android"))]
-fn collect_desktop_media(album_id: Option<&str>, media_type: Option<&str>) -> Vec<RecentMediaItem> {
-    let mut seen_paths = std::collections::HashSet::new();
-    let mut results = Vec::new();
-
-    let dirs: Vec<std::path::PathBuf> = match album_id {
-        Some(id) if !id.is_empty() && id != "all" && id != "photos" && id != "videos" => {
-            let p = std::path::PathBuf::from(id);
-            if p.is_dir() { vec![p] } else { Vec::new() }
-        }
-        _ => collect_desktop_media_dirs(),
-    };
-
-    for dir in dirs {
-        results.extend(collect_desktop_media_from_dir(&dir, media_type, &mut seen_paths));
-    }
-    results
-}
-
-#[cfg(not(target_os = "android"))]
-fn collect_desktop_albums() -> Vec<MediaAlbum> {
-    let dirs = collect_desktop_media_dirs();
-    let mut seen_paths = std::collections::HashSet::new();
-    let mut all_items = Vec::new();
-    let mut folder_albums = Vec::new();
-
-    for dir in dirs {
-        let mut items = collect_desktop_media_from_dir(&dir, None, &mut seen_paths);
-        if items.is_empty() {
-            continue;
-        }
-        items.sort_by(|a, b| b.modified.cmp(&a.modified));
-        let cover = items.first().filter(|i| !i.is_video).map(|i| i.path.clone());
-        let name = dir
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| dir.to_string_lossy().to_string());
-        folder_albums.push(MediaAlbum {
-            id: dir.to_string_lossy().to_string(),
-            name,
-            count: items.len(),
-            media_type: "all".to_string(),
-            cover_path: cover,
-        });
-        all_items.extend(items);
-    }
-
-    all_items.sort_by(|a, b| b.modified.cmp(&a.modified));
-    let mut albums = Vec::new();
-    if !all_items.is_empty() {
-        let all_cover = all_items.first().filter(|i| !i.is_video).map(|i| i.path.clone());
-        albums.push(MediaAlbum {
-            id: "all".to_string(),
-            name: "Все медиа".to_string(),
-            count: all_items.len(),
-            media_type: "all".to_string(),
-            cover_path: all_cover,
-        });
-        let photos: Vec<&RecentMediaItem> = all_items.iter().filter(|i| !i.is_video).collect();
-        if !photos.is_empty() {
-            albums.push(MediaAlbum {
-                id: "photos".to_string(),
-                name: "Фото".to_string(),
-                count: photos.len(),
-                media_type: "photo".to_string(),
-                cover_path: photos.first().map(|i| i.path.clone()),
-            });
-        }
-        let videos_count = all_items.iter().filter(|i| i.is_video).count();
-        if videos_count > 0 {
-            albums.push(MediaAlbum {
-                id: "videos".to_string(),
-                name: "Видео".to_string(),
-                count: videos_count,
-                media_type: "video".to_string(),
-                cover_path: None,
-            });
-        }
-    }
-    folder_albums.sort_by(|a, b| b.count.cmp(&a.count));
-    albums.extend(folder_albums);
-    albums
+#[tauri::command]
+pub async fn resolve_media_file(
+    app: tauri::AppHandle,
+    id: Option<String>,
+    path: String,
+    preserve_original: Option<bool>,
+) -> Result<ResolveMediaResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        app.gallery()
+            .resolve_media_file(ResolveMediaRequest {
+                id,
+                path,
+                preserve_original,
+            })
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
