@@ -266,8 +266,19 @@ class MainActivity : TauriActivity() {
 
     @JvmStatic
     fun getRecentMediaJsonStatic(limit: Int): String {
+      return getRecentMediaJsonStatic(limit, 0, null, null)
+    }
+
+    @JvmStatic
+    fun getRecentMediaJsonStatic(limit: Int, offset: Int, albumId: String?, mediaType: String?): String {
       val ctx = getApplicationContextStatic() ?: return "[]"
-      return MediaGalleryBridge.queryRecentMediaJson(ctx, limit)
+      return MediaGalleryBridge.queryRecentMediaJson(ctx, limit, offset, albumId, mediaType)
+    }
+
+    @JvmStatic
+    fun getMediaAlbumsJsonStatic(): String {
+      val ctx = getApplicationContextStatic() ?: return "[]"
+      return MediaGalleryBridge.queryAlbumsJson(ctx)
     }
 
     @JvmStatic

@@ -310,6 +310,7 @@ export function initBrowserShim() {
       case "batch_decrypt_messages":
         return {};
       case "get_recent_media":
+      case "get_media_albums":
         return [];
       case "check_media_permission_state":
       case "request_media_permission_state":

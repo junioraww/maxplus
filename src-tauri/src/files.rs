@@ -1611,6 +1611,16 @@ pub struct RecentMediaItem {
     pub mime_type: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct MediaAlbum {
+    pub id: String,
+    pub name: String,
+    pub count: usize,
+    pub media_type: String,
+    #[serde(default)]
+    pub cover_path: Option<String>,
+}
+
 #[cfg(target_os = "android")]
 async fn call_main_bool(method: &'static std::ffi::CStr) -> Result<bool, String> {
     let Some(method_str) = jni::strings::JNIStr::from_cstr(method) else {
@@ -1735,11 +1745,34 @@ pub async fn open_media_settings() -> Result<bool, String> {
 }
 
 #[tauri::command]
+pub async fn get_media_albums() -> Result<Vec<MediaAlbum>, String> {
+    #[cfg(target_os = "android")]
+    {
+        let json_str = call_main_string(c"getMediaAlbumsJsonStatic", "[]").await?;
+        return serde_json::from_str::<Vec<MediaAlbum>>(&json_str).map_err(|e| {
+            let msg = format!("get_media_albums JSON parse failed: {e}");
+            crate::notifications::android_log(6, "MaxPlusMedia", &msg);
+            msg
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        tokio::task::spawn_blocking(|| Ok(collect_desktop_albums()))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+}
+
+#[tauri::command]
 pub async fn get_recent_media(
     limit: Option<usize>,
+    offset: Option<usize>,
+    album_id: Option<String>,
+    media_type: Option<String>,
 ) -> Result<Vec<RecentMediaItem>, String> {
     tokio::task::spawn_blocking(move || {
-        let max_items = limit.unwrap_or(36);
+        let max_items = limit.unwrap_or(36).clamp(1, 200);
+        let offset_val = offset.unwrap_or(0);
         #[cfg(target_os = "android")]
         {
             let (Some(vm), Some(main_class)) = (
@@ -1750,13 +1783,22 @@ pub async fn get_recent_media(
                 crate::notifications::android_log(5, "MaxPlusMedia", &msg);
                 return Err(msg);
             };
+            let album_arg = album_id.unwrap_or_default();
+            let type_arg = media_type.unwrap_or_default();
             let json_opt = match vm.attach_current_thread(|env| -> Result<Option<String>, jni::errors::Error> {
+                let j_album = env.new_string(&album_arg)?;
+                let j_type = env.new_string(&type_arg)?;
                 let obj = env
                     .call_static_method(
                         main_class,
                         jni::jni_str!("getRecentMediaJsonStatic"),
-                        jni::jni_sig!("(I)Ljava/lang/String;"),
-                        &[jni::objects::JValue::Int(max_items as i32)],
+                        jni::jni_sig!("(IILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                        &[
+                            jni::objects::JValue::Int(max_items as i32),
+                            jni::objects::JValue::Int(offset_val as i32),
+                            jni::objects::JValue::Object(&j_album),
+                            jni::objects::JValue::Object(&j_type),
+                        ],
                     )?
                     .l()?;
                 if obj.is_null() {
@@ -1783,124 +1825,224 @@ pub async fn get_recent_media(
         }
         #[cfg(not(target_os = "android"))]
         {
-        let mut candidates = Vec::new();
-
-        if let Some(p) = dirs::picture_dir() {
-            candidates.push(p.clone());
-            candidates.push(p.join("Screenshots"));
-            candidates.push(p.join("Снимки экрана"));
-            candidates.push(p.join("Telegram Desktop"));
-        }
-        if let Some(d) = dirs::download_dir() {
-            candidates.push(d.clone());
-            candidates.push(d.join("Telegram Desktop"));
-        }
-        if let Some(v) = dirs::video_dir() {
-            candidates.push(v);
-        }
-
-        if let Some(home) = dirs::home_dir() {
-            candidates.push(home.join("Pictures"));
-            candidates.push(home.join("Изображения"));
-            candidates.push(home.join("Изображения/Снимки экрана"));
-            candidates.push(home.join("Downloads"));
-            candidates.push(home.join("Загрузки"));
-            candidates.push(home.join("Videos"));
-            candidates.push(home.join("Видео"));
-        }
-
-        let mut all_dirs = Vec::new();
-        for dir in candidates {
-            if !dir.is_dir() {
-                continue;
+            let mut results = collect_desktop_media(album_id.as_deref(), media_type.as_deref());
+            results.sort_by(|a, b| b.modified.cmp(&a.modified));
+            if offset_val >= results.len() {
+                return Ok(Vec::new());
             }
+            let end = (offset_val + max_items).min(results.len());
+            Ok(results[offset_val..end].to_vec())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(target_os = "android"))]
+fn collect_desktop_media_dirs() -> Vec<std::path::PathBuf> {
+    let mut candidates = Vec::new();
+
+    if let Some(p) = dirs::picture_dir() {
+        candidates.push(p.clone());
+        candidates.push(p.join("Screenshots"));
+        candidates.push(p.join("Снимки экрана"));
+        candidates.push(p.join("Telegram Desktop"));
+    }
+    if let Some(d) = dirs::download_dir() {
+        candidates.push(d.clone());
+        candidates.push(d.join("Telegram Desktop"));
+    }
+    if let Some(v) = dirs::video_dir() {
+        candidates.push(v);
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("Pictures"));
+        candidates.push(home.join("Изображения"));
+        candidates.push(home.join("Изображения/Снимки экрана"));
+        candidates.push(home.join("Downloads"));
+        candidates.push(home.join("Загрузки"));
+        candidates.push(home.join("Videos"));
+        candidates.push(home.join("Видео"));
+    }
+
+    let mut all_dirs = Vec::new();
+    let mut seen_dirs = std::collections::HashSet::new();
+    for dir in candidates {
+        if !dir.is_dir() {
+            continue;
+        }
+        if seen_dirs.insert(dir.clone()) {
             all_dirs.push(dir.clone());
-            if let Ok(sub_entries) = std::fs::read_dir(&dir) {
-                for sub in sub_entries.flatten() {
-                    let p = sub.path();
-                    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                    if p.is_dir() && !name.starts_with('.') && name != "node_modules" && name != "target" {
+        }
+        if let Ok(sub_entries) = std::fs::read_dir(&dir) {
+            for sub in sub_entries.flatten() {
+                let p = sub.path();
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if p.is_dir() && !name.starts_with('.') && name != "node_modules" && name != "target" {
+                    if seen_dirs.insert(p.clone()) {
                         all_dirs.push(p);
                     }
                 }
             }
         }
+    }
+    all_dirs
+}
 
-        let mut seen_paths = std::collections::HashSet::new();
-        let mut results = Vec::new();
+#[cfg(not(target_os = "android"))]
+fn collect_desktop_media_from_dir(
+    dir: &std::path::Path,
+    media_type: Option<&str>,
+    seen_paths: &mut std::collections::HashSet<String>,
+) -> Vec<RecentMediaItem> {
+    let image_exts = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
+    let video_exts = ["mp4", "mov", "webm", "mkv", "avi"];
+    let filter = media_type.unwrap_or("all");
 
-        let image_exts = ["jpg", "jpeg", "png", "webp", "gif", "bmp"];
-        let video_exts = ["mp4", "mov", "webm", "mkv", "avi"];
+    let mut results = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return results;
+    };
 
-        for dir in all_dirs {
-            let entries = match std::fs::read_dir(&dir) {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-
-                let ext = match path.extension().and_then(|s| s.to_str()) {
-                    Some(e) => e.to_lowercase(),
-                    None => continue,
-                };
-
-                let is_image = image_exts.contains(&ext.as_str());
-                let is_video = video_exts.contains(&ext.as_str());
-
-                if !is_image && !is_video {
-                    continue;
-                }
-
-                let path_str = path.to_string_lossy().to_string();
-                if seen_paths.contains(&path_str) {
-                    continue;
-                }
-                seen_paths.insert(path_str.clone());
-
-                let metadata = match entry.metadata() {
-                    Ok(m) => m,
-                    Err(_) => continue,
-                };
-
-                let modified_time = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-
-                let file_name = path
-                    .file_name()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "file".to_string());
-
-                let mime_type = mime_guess::from_path(&path)
-                    .first_or_octet_stream()
-                    .to_string();
-
-                results.push(RecentMediaItem {
-                    path: path_str,
-                    thumb_path: None,
-                    name: file_name,
-                    size: metadata.len(),
-                    modified: modified_time,
-                    is_video,
-                    mime_type,
-                });
-            }
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
         }
 
-        results.sort_by(|a, b| b.modified.cmp(&a.modified));
-        results.truncate(max_items);
+        let Some(ext) = path.extension().and_then(|s| s.to_str()).map(|e| e.to_lowercase()) else {
+            continue;
+        };
 
-        Ok(results)
+        let is_image = image_exts.contains(&ext.as_str());
+        let is_video = video_exts.contains(&ext.as_str());
+
+        if !is_image && !is_video {
+            continue;
         }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        if (filter == "photo" && !is_image) || (filter == "video" && !is_video) {
+            continue;
+        }
+
+        let path_str = path.to_string_lossy().to_string();
+        if !seen_paths.insert(path_str.clone()) {
+            continue;
+        }
+
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+
+        let modified_time = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let file_name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+
+        let mime_type = mime_guess::from_path(&path)
+            .first_or_octet_stream()
+            .to_string();
+
+        results.push(RecentMediaItem {
+            path: path_str,
+            thumb_path: None,
+            name: file_name,
+            size: metadata.len(),
+            modified: modified_time,
+            is_video,
+            mime_type,
+        });
+    }
+    results
+}
+
+#[cfg(not(target_os = "android"))]
+fn collect_desktop_media(album_id: Option<&str>, media_type: Option<&str>) -> Vec<RecentMediaItem> {
+    let mut seen_paths = std::collections::HashSet::new();
+    let mut results = Vec::new();
+
+    let dirs: Vec<std::path::PathBuf> = match album_id {
+        Some(id) if !id.is_empty() && id != "all" && id != "photos" && id != "videos" => {
+            let p = std::path::PathBuf::from(id);
+            if p.is_dir() { vec![p] } else { Vec::new() }
+        }
+        _ => collect_desktop_media_dirs(),
+    };
+
+    for dir in dirs {
+        results.extend(collect_desktop_media_from_dir(&dir, media_type, &mut seen_paths));
+    }
+    results
+}
+
+#[cfg(not(target_os = "android"))]
+fn collect_desktop_albums() -> Vec<MediaAlbum> {
+    let dirs = collect_desktop_media_dirs();
+    let mut seen_paths = std::collections::HashSet::new();
+    let mut all_items = Vec::new();
+    let mut folder_albums = Vec::new();
+
+    for dir in dirs {
+        let mut items = collect_desktop_media_from_dir(&dir, None, &mut seen_paths);
+        if items.is_empty() {
+            continue;
+        }
+        items.sort_by(|a, b| b.modified.cmp(&a.modified));
+        let cover = items.first().filter(|i| !i.is_video).map(|i| i.path.clone());
+        let name = dir
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| dir.to_string_lossy().to_string());
+        folder_albums.push(MediaAlbum {
+            id: dir.to_string_lossy().to_string(),
+            name,
+            count: items.len(),
+            media_type: "all".to_string(),
+            cover_path: cover,
+        });
+        all_items.extend(items);
+    }
+
+    all_items.sort_by(|a, b| b.modified.cmp(&a.modified));
+    let mut albums = Vec::new();
+    if !all_items.is_empty() {
+        let all_cover = all_items.first().filter(|i| !i.is_video).map(|i| i.path.clone());
+        albums.push(MediaAlbum {
+            id: "all".to_string(),
+            name: "Все медиа".to_string(),
+            count: all_items.len(),
+            media_type: "all".to_string(),
+            cover_path: all_cover,
+        });
+        let photos: Vec<&RecentMediaItem> = all_items.iter().filter(|i| !i.is_video).collect();
+        if !photos.is_empty() {
+            albums.push(MediaAlbum {
+                id: "photos".to_string(),
+                name: "Фото".to_string(),
+                count: photos.len(),
+                media_type: "photo".to_string(),
+                cover_path: photos.first().map(|i| i.path.clone()),
+            });
+        }
+        let videos_count = all_items.iter().filter(|i| i.is_video).count();
+        if videos_count > 0 {
+            albums.push(MediaAlbum {
+                id: "videos".to_string(),
+                name: "Видео".to_string(),
+                count: videos_count,
+                media_type: "video".to_string(),
+                cover_path: None,
+            });
+        }
+    }
+    folder_albums.sort_by(|a, b| b.count.cmp(&a.count));
+    albums.extend(folder_albums);
+    albums
 }

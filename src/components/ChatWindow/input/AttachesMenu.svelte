@@ -4,7 +4,7 @@
   import { invoke } from "$lib/utils/invoke";
   import { listen } from "@tauri-apps/api/event";
   import { getMountStore } from "$lib/plugins/mount-registry";
-  import { openSheet, openScreen } from "$lib/services/layerManager";
+  import { openSheet, openScreen, openDropout } from "$lib/services/layerManager";
   import { showAlert } from "$lib/utils/alert";
   import {
     getLocalMediaUrl,
@@ -15,6 +15,11 @@
   import { getProxiedVideoThumbUrl, extractVideoFrameThumb } from "$lib/utils/images";
   import FileSendChoiceSheet from "$components/ChatWindow/input/FileSendChoiceSheet.svelte";
   import CameraCaptureModal from "$components/ChatWindow/input/CameraCaptureModal.svelte";
+  import GalleryAlbumDropdown from "$components/ChatWindow/input/GalleryAlbumDropdown.svelte";
+  import {
+    getGalleryGridMetrics,
+    computeVirtualGridWindow,
+  } from "$components/ChatWindow/input/galleryVirtualGrid.js";
 
   const pluginAttachActions = getMountStore("attach:action");
 
@@ -26,17 +31,25 @@
 
   const dispatch = createEventDispatcher();
 
-  let activeTab = "gallery";
-  let sendAsFiles = false;
-  let recentMedia = [];
-  let loadingRecent = false;
-  let permissionState = "full";
-  $: hasMediaPermission = permissionState === "full" || permissionState === "limited";
-
   // Check if we are in a mobile environment (Android / iOS)
   const isMobile =
     typeof navigator !== "undefined" &&
     /android|iphone|ipad|ipod/i.test(navigator.userAgent || "");
+
+  const PAGE_SIZE = 36;
+
+  let activeTab = "gallery";
+  let sendAsFiles = false;
+  let recentMedia = [];
+  let loadingRecent = false;
+  let loadingMore = false;
+  let hasMore = true;
+  let offset = 0;
+  let albums = [];
+  let activeAlbum = { id: "all", name: "Все медиа", media_type: "all" };
+  let permissionState = isMobile ? "checking" : "full";
+  $: hasMediaPermission = permissionState === "full" || permissionState === "limited";
+  $: needsPermissionPrompt = isMobile && (permissionState === "denied" || permissionState === "blocked");
 
   function handleClose() {
     if (typeof close === "function") close();
@@ -53,9 +66,57 @@
 
   let unlistenResumed = null;
   let handleVisibilityRefresh = null;
+  let gridEl = null;
+  let gridResizeObserver = null;
+  let gridScrollTop = 0;
+  let gridWidth = typeof window !== "undefined" ? Math.min(window.innerWidth, 540) : 360;
+  let gridViewportHeight = 220;
+  let viewportWidth = typeof window !== "undefined" ? window.innerWidth : 360;
+
+  function syncGridMetrics() {
+    if (typeof window !== "undefined") {
+      viewportWidth = window.innerWidth;
+    }
+    if (gridEl) {
+      if (gridEl.clientWidth > 0) gridWidth = gridEl.clientWidth;
+      if (gridEl.clientHeight > 0) gridViewportHeight = gridEl.clientHeight;
+    }
+  }
+
+  $: if (gridEl && typeof ResizeObserver !== "undefined") {
+    if (gridResizeObserver) gridResizeObserver.disconnect();
+    gridResizeObserver = new ResizeObserver(() => syncGridMetrics());
+    gridResizeObserver.observe(gridEl);
+    syncGridMetrics();
+  }
+
+  $: galleryGridItems = [
+    { kind: "camera", key: "__camera__" },
+    ...recentMedia.map((item) => ({ kind: "media", key: item.path, item })),
+    ...(loadingMore
+      ? Array.from({ length: 3 }, (_, idx) => ({
+          kind: "skeleton",
+          key: `__skel_${offset}_${idx}`,
+        }))
+      : []),
+  ];
+
+  $: gridMetrics = getGalleryGridMetrics(gridWidth, viewportWidth);
+  $: virtualWindow = computeVirtualGridWindow({
+    totalItems: galleryGridItems.length,
+    columns: gridMetrics.columns,
+    cellSize: gridMetrics.cellSize,
+    gap: gridMetrics.gap,
+    padding: gridMetrics.padding,
+    scrollTop: gridScrollTop,
+    viewportHeight: gridViewportHeight,
+    overscanRows: 1,
+  });
+  $: visibleGalleryItems = galleryGridItems.slice(virtualWindow.startIndex, virtualWindow.endIndex);
 
   onDestroy(() => {
     if (unlistenResumed) unlistenResumed();
+    if (gridResizeObserver) gridResizeObserver.disconnect();
     if (handleVisibilityRefresh && typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", handleVisibilityRefresh);
       window.removeEventListener("focus", handleVisibilityRefresh);
@@ -70,7 +131,6 @@
   let isClosing = false;
   let isExpanded = false;
   let hasEntered = false;
-  let visibleCount = 20;
   let gridTouchStartY = 0;
   let gridPullingDown = false;
 
@@ -119,14 +179,18 @@
 
   function onGalleryScroll(e) {
     const el = e.currentTarget;
+    gridScrollTop = el.scrollTop;
+    if (el.clientHeight > 0) gridViewportHeight = el.clientHeight;
     if (!isExpanded && el.scrollTop > 16) {
       isExpanded = true;
     }
     if (
-      visibleCount < recentMedia.length &&
-      el.scrollTop + el.clientHeight >= el.scrollHeight - 160
+      hasMore &&
+      !loadingMore &&
+      !loadingRecent &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 240
     ) {
-      visibleCount = Math.min(recentMedia.length, visibleCount + 20);
+      loadMoreMedia();
     }
   }
 
@@ -239,70 +303,170 @@
       : window?.__TAURI_INTERNALS__?.invoke || (async () => null);
   }
 
-  async function loadRecentMedia() {
-    loadingRecent = true;
-    try {
-      const invokeFn = getTauriInvoke();
-      if (isMobile) {
-        const state = await invokeFn("check_media_permission_state").catch((err) => {
-          console.error("[AttachesMenu] check_media_permission_state failed:", err);
-          return null;
-        });
-        if (state === "full" || state === "limited") {
-          permissionState = state;
-        } else if (state === "denied") {
-          if (permissionState !== "blocked") {
-            permissionState = "denied";
-          }
-        } else {
-          const ok = await invokeFn("check_media_permission").catch((err) => {
-            console.error("[AttachesMenu] check_media_permission failed:", err);
-            return false;
-          });
-          if (ok === true) {
-            permissionState = "full";
-          } else if (permissionState !== "blocked") {
-            permissionState = "denied";
-          }
-        }
-        if (permissionState === "denied" || permissionState === "blocked") {
-          recentMedia = [];
-          return;
-        }
-      } else {
-        permissionState = "full";
+  async function resolveMediaPermissionState() {
+    if (!isMobile) {
+      permissionState = "full";
+      return "full";
+    }
+    const invokeFn = getTauriInvoke();
+    const state = await invokeFn("check_media_permission_state").catch((err) => {
+      console.error("[AttachesMenu] check_media_permission_state failed:", err);
+      return null;
+    });
+    if (state === "full" || state === "limited") {
+      permissionState = state;
+      return state;
+    }
+    if (state === "denied") {
+      if (permissionState !== "blocked") {
+        permissionState = "denied";
       }
-      const res = await invokeFn("get_recent_media", { limit: 40 }).catch((err) => {
-        console.error("[AttachesMenu] get_recent_media failed:", err);
+      return permissionState;
+    }
+    const ok = await invokeFn("check_media_permission").catch((err) => {
+      console.error("[AttachesMenu] check_media_permission failed:", err);
+      return false;
+    });
+    if (ok === true) {
+      permissionState = "full";
+    } else if (permissionState !== "blocked") {
+      permissionState = "denied";
+    }
+    return permissionState;
+  }
+
+  async function fetchMediaPage(nextOffset) {
+    const res = await getTauriInvoke()("get_recent_media", {
+      limit: PAGE_SIZE,
+      offset: nextOffset,
+      albumId: activeAlbum?.id || "all",
+      mediaType: activeAlbum?.media_type || "all",
+    }).catch((err) => {
+      console.error("[AttachesMenu] get_recent_media failed:", err);
+      return [];
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  async function loadAlbums() {
+    try {
+      const res = await getTauriInvoke()("get_media_albums").catch((err) => {
+        console.error("[AttachesMenu] get_media_albums failed:", err);
         return [];
       });
-      recentMedia = Array.isArray(res) ? res : [];
+      albums = Array.isArray(res) ? res : [];
+    } catch {
+      albums = [];
+    }
+  }
+
+  async function loadRecentMedia({ skipPermissionCheck = false } = {}) {
+    try {
+      if (!skipPermissionCheck) {
+        const perm = await resolveMediaPermissionState();
+        if (perm !== "full" && perm !== "limited") {
+          recentMedia = [];
+          albums = [];
+          loadingRecent = false;
+          return;
+        }
+      }
+      loadingRecent = true;
+      offset = 0;
+      hasMore = true;
+      gridScrollTop = 0;
+      if (gridEl) gridEl.scrollTop = 0;
+      const [page] = await Promise.all([
+        fetchMediaPage(0),
+        albums.length === 0 ? loadAlbums() : Promise.resolve(),
+      ]);
+      recentMedia = page;
+      offset = page.length;
+      hasMore = page.length >= PAGE_SIZE;
     } catch (err) {
       console.error("[AttachesMenu] loadRecentMedia failed:", err);
       recentMedia = [];
+      hasMore = false;
     } finally {
       loadingRecent = false;
     }
   }
 
+  async function loadMoreMedia() {
+    if (loadingMore || !hasMore || loadingRecent) return;
+    loadingMore = true;
+    try {
+      const page = await fetchMediaPage(offset);
+      if (page.length === 0) {
+        hasMore = false;
+        return;
+      }
+      const existing = new Set(recentMedia.map((m) => m.path));
+      const unique = page.filter((m) => m?.path && !existing.has(m.path));
+      if (unique.length > 0) {
+        recentMedia = [...recentMedia, ...unique];
+      }
+      offset += page.length;
+      hasMore = page.length >= PAGE_SIZE;
+    } catch (err) {
+      console.error("[AttachesMenu] loadMoreMedia failed:", err);
+      hasMore = false;
+    } finally {
+      loadingMore = false;
+    }
+  }
+
+  function openAlbumSelector(e) {
+    if (!albums || albums.length === 0) return;
+    const rect = e?.currentTarget?.getBoundingClientRect?.();
+    const x = rect ? Math.max(12, Math.min(rect.left, (window.innerWidth || 360) - 272)) : 16;
+    const y = rect ? rect.bottom + 6 : 120;
+    openDropout(
+      GalleryAlbumDropdown,
+      {
+        albums,
+        activeAlbumId: activeAlbum?.id || "all",
+        onSelect: async (album) => {
+          if (!album || album.id === activeAlbum?.id) return;
+          activeAlbum = album;
+          await loadRecentMedia({ skipPermissionCheck: true });
+        },
+      },
+      { coords: { x, y } },
+    );
+  }
+
   async function handleRequestMediaPermission() {
     try {
       const invokeFn = getTauriInvoke();
-      let nextState = await invokeFn("request_media_permission_state").catch(() => null);
+      let nextState = null;
+      let permError = false;
+      try {
+        nextState = await invokeFn("request_media_permission_state");
+      } catch (err) {
+        console.error("[AttachesMenu] request_media_permission_state failed:", err);
+        permError = true;
+      }
       if (nextState !== "full" && nextState !== "limited" && nextState !== "denied" && nextState !== "blocked") {
         console.warn("[AttachesMenu] request_media_permission_state fallback:", nextState);
-        const ok = await invokeFn("request_media_permission").catch((err2) => {
+        try {
+          const ok = await invokeFn("request_media_permission");
+          nextState = ok === true ? "full" : "denied";
+        } catch (err2) {
           console.error("[AttachesMenu] request_media_permission failed:", err2);
-          return false;
-        });
-        nextState = ok === true ? "full" : "denied";
+          permError = true;
+          nextState = "blocked";
+        }
       }
       permissionState = nextState;
       if (permissionState === "full" || permissionState === "limited") {
-        await loadRecentMedia();
+        await loadRecentMedia({ skipPermissionCheck: true });
+      } else if (permissionState === "blocked" || permError) {
+        await handleOpenMediaSettings();
       }
     } catch (err) {
       console.error("[AttachesMenu] handleRequestMediaPermission failed:", err);
+      await handleOpenMediaSettings();
     }
   }
 
@@ -479,7 +643,7 @@
     ></div>
   </div>
 
-  {#if activeTab === "gallery" && isMobile && !hasMediaPermission}
+  {#if activeTab === "gallery" && needsPermissionPrompt}
     <button type="button" class="camera-banner" on:click={openCameraCapture}>
       <div class="camera-banner-inner">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -489,47 +653,26 @@
         <span>Снять фото или видео</span>
       </div>
     </button>
-  {/if}
 
-  {#if isMobile && !hasMediaPermission}
     <div class="media-permission-section">
-      {#if permissionState === "blocked"}
-        <div class="permission-title">Доступ к галерее отключён</div>
-        <div class="permission-subtitle">
-          Разрешите доступ к фото и видео в настройках приложения, либо выберите файлы через системную галерею
-        </div>
-        <div class="permission-actions-row">
-          <button type="button" class="permission-action-btn" on:click={handleOpenMediaSettings}>
-            Открыть настройки
-          </button>
-          <button
-            type="button"
-            class="permission-secondary-btn"
-            on:click={() => handleSelect(sendAsFiles ? "FILE" : "MEDIA")}
-          >
-            Выбрать из галереи
-          </button>
-        </div>
-      {:else}
-        <div class="permission-title">Нет доступа к файлам и медиа</div>
-        <div class="permission-subtitle">
-          Разрешите доступ, чтобы видеть недавние фото и видео, либо откройте системный выбор галереи
-        </div>
-        <div class="permission-actions-row">
-          <button type="button" class="permission-action-btn" on:click={handleRequestMediaPermission}>
-            Разрешить доступ
-          </button>
-          <button
-            type="button"
-            class="permission-secondary-btn"
-            on:click={() => handleSelect(sendAsFiles ? "FILE" : "MEDIA")}
-          >
-            Выбрать из галереи
-          </button>
-        </div>
-      {/if}
+      <div class="permission-title">Нет доступа к файлам и медиа</div>
+      <div class="permission-subtitle">
+        Разрешите доступ, чтобы отправлять фотографии и видео с этого устройства
+      </div>
+      <div class="permission-actions-row">
+        <button type="button" class="permission-action-btn" on:click={handleRequestMediaPermission}>
+          Разрешить доступ
+        </button>
+        <button
+          type="button"
+          class="permission-secondary-btn"
+          on:click={() => handleSelect(sendAsFiles ? "FILE" : "MEDIA")}
+        >
+          Выбрать из галереи
+        </button>
+      </div>
     </div>
-  {:else if activeTab === "gallery"}
+  {:else if activeTab === "gallery" && hasMediaPermission}
     <div class="desktop-gallery-wrap" transition:fade={{ duration: 120 }}>
       {#if isMobile && permissionState === "limited"}
         <div class="limited-permission-bar">
@@ -541,7 +684,17 @@
       {/if}
       <div class="gallery-top-bar">
         <div class="gallery-top-info">
-          <span class="gallery-top-title">{sendAsFiles ? "Отправка как файл" : "Все медиа"}</span>
+          {#if albums.length > 0 && !sendAsFiles}
+            <button type="button" class="gallery-album-btn" on:click={openAlbumSelector}>
+              <span class="gallery-top-title">{activeAlbum?.name || "Все медиа"}</span>
+              <span
+                class="mask-icon gallery-album-chevron"
+                style="-webkit-mask-image: url('/icons/chevron-down.svg'); mask-image: url('/icons/chevron-down.svg');"
+              ></span>
+            </button>
+          {:else}
+            <span class="gallery-top-title">{sendAsFiles ? "Отправка как файл" : (activeAlbum?.name || "Все медиа")}</span>
+          {/if}
         </div>
 
         <div class="gallery-top-actions">
@@ -572,106 +725,118 @@
       </div>
 
           {#if loadingRecent}
-            <div class="recent-skeleton-grid">
-              {#each Array(10) as _}
+            <div class="recent-media-grid recent-skeleton-grid" class:expanded={isExpanded}>
+              {#each Array(9) as _}
                 <div class="recent-skeleton-cell"></div>
               {/each}
             </div>
           {:else if recentMedia.length > 0}
             <div
-              class="recent-media-grid"
+              class="recent-media-scroll"
               class:expanded={isExpanded}
+              bind:this={gridEl}
               on:scroll={onGalleryScroll}
               on:touchstart={onGridTouchStart}
               on:touchmove={onGridTouchMove}
               on:touchend={onGridTouchEnd}
             >
-              <button
-                type="button"
-                class="recent-media-cell camera-grid-tile"
-                on:click={openCameraCapture}
-                title="Снять фото или видео"
-                aria-label="Снять фото или видео"
+              <div
+                class="recent-media-grid"
+                style="padding-top: {gridMetrics.padding + virtualWindow.topSpacer}px; padding-bottom: {gridMetrics.padding + virtualWindow.bottomSpacer}px;"
               >
-                <div class="camera-grid-tile-inner">
-                  <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-                    <circle cx="12" cy="13" r="4"/>
-                  </svg>
-                </div>
-              </button>
-              {#each recentMedia.slice(0, visibleCount) as item (item.path)}
-                {@const selNum = getSelectionIndex(item, selectedItems)}
-                <div
-                  class="recent-media-cell"
-                  class:is-selected={selNum > 0}
-                  role="button"
-                  tabindex="0"
-                  on:click={() => openEditorForItem(item)}
-                  on:keydown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      openEditorForItem(item);
-                    }
-                  }}
-                  title="{item.name} ({formatBytes(item.size)})"
-                >
-                  <button
-                    type="button"
-                    class="media-select-badge"
-                    class:is-selected={selNum > 0}
-                    on:click|stopPropagation={() => toggleSelectItem(item)}
-                    aria-label={selNum > 0 ? `Снять выбор (${selNum})` : "Выбрать"}
-                  >
-                    {#if selNum > 0}
-                      <span>{selNum}</span>
-                    {/if}
-                  </button>
-                  {#if item.is_video}
-                    {@const vThumbSrc = getVideoTileThumbSrc(item)}
-                    <div class="video-thumb-container">
-                      {#if vThumbSrc}
+                {#each visibleGalleryItems as entry (entry.key)}
+                  {#if entry.kind === "camera"}
+                    <button
+                      type="button"
+                      class="recent-media-cell camera-grid-tile"
+                      on:click={openCameraCapture}
+                      title="Снять фото или видео"
+                      aria-label="Снять фото или видео"
+                    >
+                      <div class="camera-grid-tile-inner">
+                        <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                          <circle cx="12" cy="13" r="4"/>
+                        </svg>
+                      </div>
+                    </button>
+                  {:else if entry.kind === "skeleton"}
+                    <div class="recent-skeleton-cell"></div>
+                  {:else}
+                    {@const item = entry.item}
+                    {@const selNum = getSelectionIndex(item, selectedItems)}
+                    <div
+                      class="recent-media-cell"
+                      class:is-selected={selNum > 0}
+                      role="button"
+                      tabindex="0"
+                      on:click={() => openEditorForItem(item)}
+                      on:keydown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openEditorForItem(item);
+                        }
+                      }}
+                      title="{item.name} ({formatBytes(item.size)})"
+                    >
+                      <button
+                        type="button"
+                        class="media-select-badge"
+                        class:is-selected={selNum > 0}
+                        on:click|stopPropagation={() => toggleSelectItem(item)}
+                        aria-label={selNum > 0 ? `Снять выбор (${selNum})` : "Выбрать"}
+                      >
+                        {#if selNum > 0}
+                          <span>{selNum}</span>
+                        {/if}
+                      </button>
+                      {#if item.is_video}
+                        {@const vThumbSrc = getVideoTileThumbSrc(item)}
+                        <div class="video-thumb-container">
+                          {#if vThumbSrc}
+                            <img
+                              src={vThumbSrc}
+                              alt={item.name}
+                              class="recent-thumb-img"
+                              loading="lazy"
+                              decoding="async"
+                              on:error={(e) => handleVideoThumbError(e, item)}
+                            />
+                          {:else}
+                            <img
+                              src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                              alt={item.name}
+                              class="recent-thumb-img"
+                              on:load={() => handleVideoThumbError(null, item)}
+                            />
+                          {/if}
+                          <div class="video-indicator">
+                            <svg viewBox="0 0 24 24" class="video-indicator-svg">
+                              <path fill="currentColor" d="M8 5v14l11-7z"/>
+                            </svg>
+                          </div>
+                        </div>
+                      {:else}
                         <img
-                          src={vThumbSrc}
+                          src={getMediaUrl(item.thumb_path || item.path)}
                           alt={item.name}
                           class="recent-thumb-img"
                           loading="lazy"
                           decoding="async"
-                          on:error={(e) => handleVideoThumbError(e, item)}
-                        />
-                      {:else}
-                        <img
-                          src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
-                          alt={item.name}
-                          class="recent-thumb-img"
-                          on:load={() => handleVideoThumbError(null, item)}
+                          on:error={(e) => handleImageError(e, item)}
                         />
                       {/if}
-                      <div class="video-indicator">
-                        <svg viewBox="0 0 24 24" class="video-indicator-svg">
-                          <path fill="currentColor" d="M8 5v14l11-7z"/>
-                        </svg>
+
+                      <div class="media-hover-overlay">
+                        <span class="media-cell-name">{item.name}</span>
+                        {#if item.size}
+                          <span class="media-cell-size">{formatBytes(item.size)}</span>
+                        {/if}
                       </div>
                     </div>
-                  {:else}
-                    <img
-                      src={getMediaUrl(item.thumb_path || item.path)}
-                      alt={item.name}
-                      class="recent-thumb-img"
-                      loading="lazy"
-                      decoding="async"
-                      on:error={(e) => handleImageError(e, item)}
-                    />
                   {/if}
-
-                  <div class="media-hover-overlay">
-                    <span class="media-cell-name">{item.name}</span>
-                    {#if item.size}
-                      <span class="media-cell-size">{formatBytes(item.size)}</span>
-                    {/if}
-                  </div>
-                </div>
-              {/each}
+                {/each}
+              </div>
             </div>
           {:else}
             <!-- Empty state if no media in Pictures / Downloads -->
@@ -1030,6 +1195,33 @@
     text-overflow: ellipsis;
   }
 
+  .gallery-album-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 4px 8px;
+    margin-left: -8px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+
+  .gallery-album-btn:hover,
+  .gallery-album-btn:active {
+    background: var(--bg-hover);
+  }
+
+  .gallery-album-chevron {
+    width: 14px;
+    height: 14px;
+    background-color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
   .gallery-top-actions {
     display: inline-flex;
     align-items: center;
@@ -1132,25 +1324,29 @@
     font-weight: 700;
   }
 
+  .recent-media-scroll {
+    max-height: 220px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    width: 100%;
+    overscroll-behavior: contain;
+  }
+
+  .recent-media-scroll.expanded {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+
   .recent-media-grid {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     grid-auto-rows: max-content;
     align-content: start;
     gap: 6px;
-    max-height: 220px;
-    overflow-y: auto;
-    overflow-x: hidden;
     padding: 2px;
     box-sizing: border-box;
     width: 100%;
-    overscroll-behavior: contain;
-  }
-
-  .recent-media-grid.expanded {
-    flex: 1;
-    min-height: 0;
-    max-height: none;
   }
 
   @media (max-width: 520px) {
@@ -1172,7 +1368,8 @@
       padding: 0;
     }
 
-    .recent-media-cell {
+    .recent-media-cell,
+    .recent-skeleton-cell {
       border-radius: 2px;
     }
   }
@@ -1192,19 +1389,23 @@
     color: var(--text-primary);
   }
 
-  .recent-media-cell {
+  .recent-media-cell,
+  .recent-skeleton-cell {
     position: relative;
     width: 100%;
-    height: 0;
-    padding-top: 100%;
+    aspect-ratio: 1 / 1;
     min-width: 0;
     border-radius: 10px;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.04);
+    background: var(--bg-surface-secondary);
+    border: 1px solid var(--border-subtle);
+    padding: 0;
     margin: 0;
     box-sizing: border-box;
     display: block;
+  }
+
+  .recent-media-cell {
     cursor: pointer;
     transition: transform 0.15s ease, border-color 0.15s ease;
   }
@@ -1238,7 +1439,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #000;
+    background: var(--bg-surface-secondary);
   }
 
   .video-indicator {
@@ -1296,21 +1497,10 @@
   }
 
   .recent-skeleton-grid {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 6px;
-    height: 120px;
-    width: 100%;
-    box-sizing: border-box;
+    overflow: hidden;
   }
 
   .recent-skeleton-cell {
-    width: 100%;
-    aspect-ratio: 1 / 1;
-    min-width: 0;
-    min-height: 0;
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: 10px;
     animation: skeleton-pulse 1.4s ease-in-out infinite;
   }
 

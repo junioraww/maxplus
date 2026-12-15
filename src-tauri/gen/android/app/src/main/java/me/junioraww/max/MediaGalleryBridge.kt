@@ -32,13 +32,24 @@ object MediaGalleryBridge {
   private const val APP_OPS_MODE_ASK = 4 // MIUI / HyperOS custom "Ask" mode
 
   private data class MediaEntry(
-    val uri: String,
-    val thumbPath: String?,
+    val id: Long,
+    val contentUri: Uri,
     val name: String,
     val size: Long,
     val modified: Long,
     val isVideo: Boolean,
     val mimeType: String,
+  )
+
+  private data class AlbumAccumulator(
+    val id: String,
+    val name: String,
+    val mediaType: String,
+    var count: Int = 0,
+    var latestModified: Long = -1L,
+    var coverId: Long = -1L,
+    var coverUri: Uri? = null,
+    var coverIsVideo: Boolean = false,
   )
 
   private fun isPermissionAllowed(ctx: Context, permission: String): Boolean {
@@ -171,14 +182,58 @@ object MediaGalleryBridge {
     }
   }
 
+  private fun mediaCollectionUri(isVideo: Boolean): Uri {
+    return if (isVideo) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+      } else {
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+      }
+    } else {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+      } else {
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+      }
+    }
+  }
+
+  private fun queryCursor(
+    ctx: Context,
+    collectionUri: Uri,
+    projection: Array<String>,
+    selection: String,
+    selectionArgs: Array<String>?,
+    limit: Int?,
+  ) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    val args = Bundle().apply {
+      putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+      if (selectionArgs != null) {
+        putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
+      }
+      putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.MediaColumns.DATE_MODIFIED))
+      putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+      if (limit != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+      }
+    }
+    ctx.contentResolver.query(collectionUri, projection, args, null)
+  } else {
+    ctx.contentResolver.query(
+      collectionUri,
+      projection,
+      selection,
+      selectionArgs,
+      "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+    )
+  }
+
   @JvmStatic
-  fun queryRecentMediaJson(ctx: Context, limit: Int): String {
+  fun queryAlbumsJson(ctx: Context): String {
     val permState = getPermissionState(ctx)
     if (permState == "denied") return "[]"
 
     val thumbDir = File(ctx.cacheDir, "media_thumbs").apply { if (!exists()) mkdirs() }
-    val entries = ArrayList<MediaEntry>(limit * 2)
-
     val allowImages = permState == "limited" ||
       Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
       isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_IMAGES)
@@ -186,32 +241,141 @@ object MediaGalleryBridge {
       Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
       isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_VIDEO)
 
-    if (allowImages) {
-      val imagesUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-      } else {
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    val allAcc = AlbumAccumulator("all", "Все медиа", "all")
+    val photosAcc = AlbumAccumulator("photos", "Фото", "photo")
+    val videosAcc = AlbumAccumulator("videos", "Видео", "video")
+    val buckets = LinkedHashMap<String, AlbumAccumulator>()
+
+    val projection = arrayOf(
+      MediaStore.MediaColumns._ID,
+      MediaStore.MediaColumns.BUCKET_ID,
+      MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+      MediaStore.MediaColumns.DATE_MODIFIED,
+    )
+    val selection = "${MediaStore.MediaColumns.SIZE} > 0"
+
+    fun scanCollection(isVideo: Boolean) {
+      val collectionUri = mediaCollectionUri(isVideo)
+      try {
+        queryCursor(ctx, collectionUri, projection, selection, null, null)?.use { c ->
+          val idCol = c.getColumnIndex(MediaStore.MediaColumns._ID)
+          val bucketIdCol = c.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+          val bucketNameCol = c.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+          val modCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+
+          while (c.moveToNext()) {
+            val id = if (idCol >= 0) c.getLong(idCol) else -1L
+            if (id < 0L) continue
+            val mod = if (modCol >= 0) c.getLong(modCol) else 0L
+            val contentUri = ContentUris.withAppendedId(collectionUri, id)
+
+            fun record(acc: AlbumAccumulator) {
+              acc.count++
+              if (mod > acc.latestModified) {
+                acc.latestModified = mod
+                acc.coverId = id
+                acc.coverUri = contentUri
+                acc.coverIsVideo = isVideo
+              }
+            }
+
+            record(allAcc)
+            record(if (isVideo) videosAcc else photosAcc)
+
+            val bucketId = if (bucketIdCol >= 0) c.getString(bucketIdCol) else null
+            if (!bucketId.isNullOrBlank()) {
+              val bucketName = (if (bucketNameCol >= 0) c.getString(bucketNameCol) else null)
+                ?.takeIf { it.isNotBlank() } ?: "Папка"
+              val acc = buckets.getOrPut(bucketId) {
+                AlbumAccumulator(bucketId, bucketName, "all")
+              }
+              record(acc)
+            }
+          }
+        }
+      } catch (e: Throwable) {
+        Log.e(TAG, "queryAlbumsJson scan error for $collectionUri", e)
       }
-      queryCollection(ctx, imagesUri, isVideo = false, limit = limit, thumbDir = thumbDir, out = entries)
+    }
+
+    if (allowImages) scanCollection(isVideo = false)
+    if (allowVideos) scanCollection(isVideo = true)
+
+    val ordered = ArrayList<AlbumAccumulator>()
+    if (allAcc.count > 0) ordered.add(allAcc)
+    if (photosAcc.count > 0) ordered.add(photosAcc)
+    if (videosAcc.count > 0) ordered.add(videosAcc)
+    ordered.addAll(buckets.values.sortedByDescending { it.count })
+
+    val result = JSONArray()
+    for (acc in ordered) {
+      val coverPath = acc.coverUri?.let { uri ->
+        ensureThumbnail(ctx, uri, acc.coverId, acc.latestModified, acc.coverIsVideo, thumbDir)
+      }
+      val obj = JSONObject()
+      obj.put("id", acc.id)
+      obj.put("name", acc.name)
+      obj.put("count", acc.count)
+      obj.put("media_type", acc.mediaType)
+      if (coverPath != null) obj.put("cover_path", coverPath)
+      result.put(obj)
+    }
+    return result.toString()
+  }
+
+  @JvmStatic
+  fun queryRecentMediaJson(
+    ctx: Context,
+    limit: Int,
+    offset: Int = 0,
+    albumId: String? = null,
+    mediaType: String? = null,
+  ): String {
+    val permState = getPermissionState(ctx)
+    if (permState == "denied") return "[]"
+
+    val safeLimit = limit.coerceIn(1, 200)
+    val safeOffset = offset.coerceAtLeast(0)
+    val fetchCap = safeOffset + safeLimit
+
+    val thumbDir = File(ctx.cacheDir, "media_thumbs").apply { if (!exists()) mkdirs() }
+    val entries = ArrayList<MediaEntry>(fetchCap * 2)
+
+    val normalizedType = mediaType?.lowercase()?.takeIf { it.isNotBlank() } ?: "all"
+    val normalizedAlbum = albumId?.takeIf {
+      it.isNotBlank() && it != "all" && it != "photos" && it != "videos"
+    }
+
+    val allowImages = (normalizedType == "all" || normalizedType == "photo") && (
+      permState == "limited" ||
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_IMAGES)
+    )
+    val allowVideos = (normalizedType == "all" || normalizedType == "video") && (
+      permState == "limited" ||
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      isPermissionAllowed(ctx, Manifest.permission.READ_MEDIA_VIDEO)
+    )
+
+    if (allowImages) {
+      queryCollection(ctx, mediaCollectionUri(false), isVideo = false, limit = fetchCap, albumId = normalizedAlbum, out = entries)
     }
 
     if (allowVideos) {
-      val videosUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-      } else {
-        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-      }
-      queryCollection(ctx, videosUri, isVideo = true, limit = limit, thumbDir = thumbDir, out = entries)
+      queryCollection(ctx, mediaCollectionUri(true), isVideo = true, limit = fetchCap, albumId = normalizedAlbum, out = entries)
     }
 
-    entries.sortByDescending { it.modified }
-    val capped = if (entries.size > limit) entries.subList(0, limit) else entries
+    entries.sortWith(compareByDescending<MediaEntry> { it.modified }.thenByDescending { it.id })
+    if (safeOffset >= entries.size) return "[]"
+    val endIdx = (safeOffset + safeLimit).coerceAtMost(entries.size)
+    val page = entries.subList(safeOffset, endIdx)
 
     val result = JSONArray()
-    for (item in capped) {
+    for (item in page) {
+      val thumbPath = ensureThumbnail(ctx, item.contentUri, item.id, item.modified, item.isVideo, thumbDir)
       val obj = JSONObject()
-      obj.put("path", item.uri)
-      if (item.thumbPath != null) obj.put("thumb_path", item.thumbPath)
+      obj.put("path", item.contentUri.toString())
+      if (thumbPath != null) obj.put("thumb_path", thumbPath)
       obj.put("name", item.name)
       obj.put("size", item.size)
       obj.put("modified", item.modified)
@@ -227,7 +391,7 @@ object MediaGalleryBridge {
     collectionUri: Uri,
     isVideo: Boolean,
     limit: Int,
-    thumbDir: File,
+    albumId: String?,
     out: MutableList<MediaEntry>,
   ) {
     val projection = arrayOf(
@@ -237,30 +401,18 @@ object MediaGalleryBridge {
       MediaStore.MediaColumns.DATE_MODIFIED,
       MediaStore.MediaColumns.MIME_TYPE,
     )
-    val selection = "${MediaStore.MediaColumns.SIZE} > 0"
+    val selection: String
+    val selectionArgs: Array<String>?
+    if (albumId != null) {
+      selection = "${MediaStore.MediaColumns.SIZE} > 0 AND ${MediaStore.MediaColumns.BUCKET_ID} = ?"
+      selectionArgs = arrayOf(albumId)
+    } else {
+      selection = "${MediaStore.MediaColumns.SIZE} > 0"
+      selectionArgs = null
+    }
 
     try {
-      val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val args = Bundle().apply {
-          putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-          putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.MediaColumns.DATE_MODIFIED))
-          putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
-          }
-        }
-        ctx.contentResolver.query(collectionUri, projection, args, null)
-      } else {
-        ctx.contentResolver.query(
-          collectionUri,
-          projection,
-          selection,
-          null,
-          "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
-        )
-      }
-
-      cursor?.use { c ->
+      queryCursor(ctx, collectionUri, projection, selection, selectionArgs, limit)?.use { c ->
         val idCol = c.getColumnIndex(MediaStore.MediaColumns._ID)
         val nameCol = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
         val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
@@ -281,11 +433,10 @@ object MediaGalleryBridge {
           val name = (if (nameCol >= 0) c.getString(nameCol) else null)
             ?.takeIf { it.isNotBlank() } ?: "media_$id.$defaultExt"
 
-          val thumbPath = ensureThumbnail(ctx, contentUri, id, mod, isVideo, thumbDir)
           out.add(
             MediaEntry(
-              uri = contentUri.toString(),
-              thumbPath = thumbPath,
+              id = id,
+              contentUri = contentUri,
               name = name,
               size = size,
               modified = mod,
