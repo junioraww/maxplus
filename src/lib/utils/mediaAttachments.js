@@ -501,6 +501,77 @@ export async function bakePhotoAttachmentEdits(attach, onProgress = null) {
   return attach;
 }
 
+function mergeResolvedFileName(originalName, resolvedName) {
+  const orig = typeof originalName === "string" ? originalName.trim() : "";
+  const resolved = typeof resolvedName === "string" ? resolvedName.trim() : "";
+  if (!orig) return resolved || originalName;
+  if (!resolved) return orig;
+
+  const resolvedDot = resolved.lastIndexOf(".");
+  if (resolvedDot <= 0 || resolvedDot === resolved.length - 1) {
+    return orig;
+  }
+  const resolvedExt = resolved.slice(resolvedDot);
+  const origDot = orig.lastIndexOf(".");
+  if (origDot > 0 && origDot < orig.length - 1) {
+    const origExt = orig.slice(origDot);
+    if (origExt.toLowerCase() === resolvedExt.toLowerCase()) {
+      return orig;
+    }
+    return `${orig.slice(0, origDot)}${resolvedExt}`;
+  }
+  return `${orig}${resolvedExt}`;
+}
+
+const inflightMediaResolves = new Map();
+
+export async function resolveMediaFileDeduped({ id = null, path, preserveOriginal = false }) {
+  const key = String(path || "");
+  const prev = inflightMediaResolves.get(key);
+  const run = async () => {
+    if (prev) {
+      try {
+        await prev;
+      } catch {}
+    }
+    return invoke("resolve_media_file", {
+      id: id || null,
+      path,
+      preserveOriginal: Boolean(preserveOriginal),
+    });
+  };
+  const promise = run();
+  inflightMediaResolves.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    if (inflightMediaResolves.get(key) === promise) {
+      inflightMediaResolves.delete(key);
+    }
+  }
+}
+
+export async function resolveMediaAttachmentPath(attach) {
+  if (!attach?.path || !String(attach.path).startsWith("phasset://")) {
+    return attach;
+  }
+  const preserveOriginal = attach.type === "FILE" || attach._type === "FILE";
+  const resolved = await resolveMediaFileDeduped({
+    id: attach.id || null,
+    path: attach.path,
+    preserveOriginal,
+  });
+  if (!resolved?.path || String(resolved.path).startsWith("phasset://")) {
+    throw new Error("Не удалось получить доступ к выбранному файлу из галереи");
+  }
+  attach.path = resolved.path;
+  attach.localPath = resolved.path;
+  attach.name = mergeResolvedFileName(attach.name, resolved.name);
+  if (resolved.mime_type) attach.mime = resolved.mime_type;
+  if (resolved.size) attach.size = resolved.size;
+  return attach;
+}
+
 export async function prepareAndUploadAttachForChat({
   chatId,
   chatSettings,
@@ -508,6 +579,7 @@ export async function prepareAndUploadAttachForChat({
   attach,
   onProgress = null,
 }) {
+  await resolveMediaAttachmentPath(attach);
   if (attach?.editMeta) {
     if (attach.type === "VIDEO" || attach._type === "VIDEO" || attach.is_video) {
       await bakeVideoAttachmentEdits(attach, onProgress);
@@ -528,9 +600,10 @@ export async function prepareAndUploadAttachForChat({
   const settings = chatSettings ? (get(chatSettings) || {}) : {};
   const hasSession = Boolean(settings?.keys?.current || settings?.session);
   const password = settings?.password;
-  const obf = settings?.obfs || (hasSession || password ? "ru" : null);
+  const obf = settings?.obfs ?? settings?.obfuscation ?? (hasSession || password ? "ru" : "none");
+  const hasObf = Boolean(obf && obf !== "none");
 
-  if (hasSession || password || obf) {
+  if (hasSession || password || hasObf) {
     const account = await getCurrentAccount();
     const { uploadAttach, mediaDescriptor } = await encryptMediaAttachment({
       account: Number(account?.id || 0),

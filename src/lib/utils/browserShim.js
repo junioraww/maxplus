@@ -312,6 +312,8 @@ export function initBrowserShim() {
       case "get_recent_media":
       case "get_media_albums":
         return [];
+      case "resolve_media_file":
+        return { path: args?.path || "" };
       case "check_media_permission_state":
       case "request_media_permission_state":
         return "full";

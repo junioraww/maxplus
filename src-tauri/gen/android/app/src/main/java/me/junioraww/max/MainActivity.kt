@@ -235,53 +235,6 @@ class MainActivity : TauriActivity() {
     }
 
     @JvmStatic
-    fun hasMediaPermissionStatic(): Boolean {
-      val ctx = getApplicationContextStatic() ?: return false
-      return MediaGalleryBridge.hasAnyMediaPermission(ctx)
-    }
-
-    @JvmStatic
-    fun getMediaPermissionStateStatic(): String {
-      val ctx = getApplicationContextStatic() ?: return "denied"
-      return MediaGalleryBridge.getPermissionState(ctx)
-    }
-
-    @JvmStatic
-    fun requestMediaPermissionStatic(): Boolean {
-      val state = requestMediaPermissionStateStatic()
-      return state == "full" || state == "limited"
-    }
-
-    @JvmStatic
-    fun requestMediaPermissionStateStatic(): String {
-      val inst = instance ?: return "denied"
-      return MediaGalleryBridge.requestPermission(inst)
-    }
-
-    @JvmStatic
-    fun openMediaSettingsStatic(): Boolean {
-      val ctx = getApplicationContextStatic() ?: return false
-      return MediaGalleryBridge.openAppSettings(ctx)
-    }
-
-    @JvmStatic
-    fun getRecentMediaJsonStatic(limit: Int): String {
-      return getRecentMediaJsonStatic(limit, 0, null, null)
-    }
-
-    @JvmStatic
-    fun getRecentMediaJsonStatic(limit: Int, offset: Int, albumId: String?, mediaType: String?): String {
-      val ctx = getApplicationContextStatic() ?: return "[]"
-      return MediaGalleryBridge.queryRecentMediaJson(ctx, limit, offset, albumId, mediaType)
-    }
-
-    @JvmStatic
-    fun getMediaAlbumsJsonStatic(): String {
-      val ctx = getApplicationContextStatic() ?: return "[]"
-      return MediaGalleryBridge.queryAlbumsJson(ctx)
-    }
-
-    @JvmStatic
     fun extractVideoThumbnailStatic(source: String): String? {
       val ctx = getApplicationContextStatic() ?: return null
       return MediaGalleryBridge.extractVideoThumbnail(ctx, source)
@@ -416,14 +369,6 @@ class MainActivity : TauriActivity() {
   external fun notifyScreenCaptureResultNative(success: Boolean, port: Int, width: Int, height: Int)
   external fun notifyScreenCaptureStoppedNative()
 
-  private val pendingMediaPermLatch = java.util.concurrent.atomic.AtomicReference<CountDownLatch?>(null)
-
-  private val mediaPermissionLauncher = registerForActivityResult(
-    ActivityResultContracts.RequestMultiplePermissions()
-  ) {
-    pendingMediaPermLatch.getAndSet(null)?.countDown()
-  }
-
   private var pendingGeoOrigin: String? = null
   private var pendingGeoCallback: GeolocationPermissions.Callback? = null
 
@@ -437,20 +382,6 @@ class MainActivity : TauriActivity() {
     if (cb != null && origin != null) {
       val granted = result.values.any { it }
       cb.invoke(origin, granted, false)
-    }
-  }
-
-  fun launchMediaPermissions(perms: Array<String>, latch: CountDownLatch) {
-    // Release any previous waiter before installing the new latch to avoid a 60s hang on rapid taps.
-    pendingMediaPermLatch.getAndSet(latch)?.countDown()
-    runOnUiThread {
-      try {
-        mediaPermissionLauncher.launch(perms)
-      } catch (t: Throwable) {
-        android.util.Log.e("MaxPlusMedia", "launchMediaPermissions failed", t)
-        pendingMediaPermLatch.compareAndSet(latch, null)
-        latch.countDown()
-      }
     }
   }
 
