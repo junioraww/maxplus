@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, LazyLock, Mutex, RwLock,
+        Arc, Condvar, LazyLock, Mutex, RwLock,
     },
     time::Duration,
 };
@@ -31,13 +31,54 @@ static PENDING_WRITES: LazyLock<Mutex<HashMap<PathBuf, (Value, Option<[u8; 32]>)
 static SCHEDULED_PATHS: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
+static INFLIGHT_WRITES: LazyLock<(Mutex<usize>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+
+struct InflightWriteGuard;
+
+impl InflightWriteGuard {
+    fn enter() -> Self {
+        let (lock, _) = &*INFLIGHT_WRITES;
+        let mut count = lock.lock().unwrap();
+        *count += 1;
+        Self
+    }
+}
+
+impl Drop for InflightWriteGuard {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*INFLIGHT_WRITES;
+        let mut count = lock.lock().unwrap();
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            cvar.notify_all();
+        }
+    }
+}
+
 pub fn flush_pending_writes() {
-    let items: Vec<(PathBuf, (Value, Option<[u8; 32]>))> = {
-        let mut pending = PENDING_WRITES.lock().unwrap();
-        pending.drain().collect()
-    };
-    for (path, (val, key)) in items {
-        let _ = Storage::new(key).save_direct(&path, &val);
+    loop {
+        let (lock, cvar) = &*INFLIGHT_WRITES;
+        let guard = lock.lock().unwrap();
+        let (guard, _) = cvar
+            .wait_timeout_while(guard, Duration::from_secs(5), |count| *count > 0)
+            .unwrap();
+        let remaining_inflight = *guard;
+        drop(guard);
+
+        let items: Vec<(PathBuf, (Value, Option<[u8; 32]>))> = {
+            let mut pending = PENDING_WRITES.lock().unwrap();
+            pending.drain().collect()
+        };
+        for (path, (val, key)) in items {
+            let _ = Storage::new(key).save_direct(&path, &val);
+        }
+
+        let has_more_pending = !PENDING_WRITES.lock().unwrap().is_empty();
+        let has_inflight = *INFLIGHT_WRITES.0.lock().unwrap() > 0;
+        if (!has_more_pending && !has_inflight) || remaining_inflight > 0 {
+            break;
+        }
     }
 }
 
@@ -57,14 +98,18 @@ pub fn save_coalesced(path: PathBuf, value: Value, key: Option<[u8; 32]>, delay:
             loop {
                 tokio::time::sleep(delay).await;
 
-                let item = {
+                let (item, guard) = {
                     let mut pending = PENDING_WRITES.lock().unwrap();
-                    pending.remove(&path)
+                    match pending.remove(&path) {
+                        Some(entry) => (Some(entry), Some(InflightWriteGuard::enter())),
+                        None => (None, None),
+                    }
                 };
 
                 if let Some((val, k)) = item {
                     let path_clone = path.clone();
                     let _ = tokio::task::spawn_blocking(move || {
+                        let _guard = guard;
                         Storage::new(k).save_direct(&path_clone, &val)
                     })
                     .await;

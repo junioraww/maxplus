@@ -1,7 +1,7 @@
 <script>
-  import { createEventDispatcher, onMount, onDestroy } from "svelte";
+  import { createEventDispatcher, onMount, onDestroy, tick } from "svelte";
   import { fade } from "svelte/transition";
-  import { invoke } from "$lib/utils/invoke";
+  import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import { openSheet, openScreen, openDropout } from "$lib/services/layerManager";
@@ -73,6 +73,9 @@
   let gridViewportHeight = 220;
   let viewportWidth = typeof window !== "undefined" ? window.innerWidth : 360;
 
+  let mediaLoadGeneration = 0;
+  let loadMoreError = false;
+
   function syncGridMetrics() {
     if (typeof window !== "undefined") {
       viewportWidth = window.innerWidth;
@@ -80,6 +83,7 @@
     if (gridEl) {
       if (gridEl.clientWidth > 0) gridWidth = gridEl.clientWidth;
       if (gridEl.clientHeight > 0) gridViewportHeight = gridEl.clientHeight;
+      maybeLoadMoreIfUnderfilled();
     }
   }
 
@@ -177,6 +181,13 @@
     }
   }
 
+  function maybeLoadMoreIfUnderfilled() {
+    if (!gridEl || loadingMore || loadingRecent || !hasMore || loadMoreError) return;
+    if (gridEl.scrollTop + gridEl.clientHeight >= gridEl.scrollHeight - 240) {
+      loadMoreMedia();
+    }
+  }
+
   function onGalleryScroll(e) {
     const el = e.currentTarget;
     gridScrollTop = el.scrollTop;
@@ -184,6 +195,7 @@
     if (!isExpanded && el.scrollTop > 16) {
       isExpanded = true;
     }
+    loadMoreError = false;
     if (
       hasMore &&
       !loadingMore &&
@@ -249,9 +261,18 @@
   const getMediaUrl = getLocalMediaUrl;
   const formatBytes = formatMediaBytes;
 
+  let fallbackImagePaths = new Set();
   let failedImagePaths = new Set();
   let generatedVideoThumbs = {};
   const pendingVideoThumbs = new Set();
+
+  function getImageTileSrc(item) {
+    if (!item || failedImagePaths.has(item.path)) return "";
+    if (fallbackImagePaths.has(item.path)) {
+      return getMediaUrl(item.path);
+    }
+    return getMediaUrl(item.thumb_path || item.path);
+  }
 
   function getVideoTileThumbSrc(item) {
     if (!item) return "";
@@ -286,11 +307,14 @@
   }
 
   function handleImageError(e, item) {
-    if (!failedImagePaths.has(item.path) && item.thumb_path && item.path && item.path !== item.thumb_path) {
-      failedImagePaths.add(item.path);
+    if (!fallbackImagePaths.has(item.path) && item.thumb_path && item.path && item.path !== item.thumb_path) {
+      fallbackImagePaths.add(item.path);
+      fallbackImagePaths = fallbackImagePaths;
       e.currentTarget.src = getLocalMediaUrl(item.path);
       return;
     }
+    failedImagePaths.add(item.path);
+    failedImagePaths = failedImagePaths;
     e.currentTarget.style.display = "none";
     if (e.currentTarget.parentElement) {
       e.currentTarget.parentElement.classList.add("has-load-error");
@@ -341,62 +365,93 @@
       offset: nextOffset,
       albumId: activeAlbum?.id || "all",
       mediaType: activeAlbum?.media_type || "all",
-    }).catch((err) => {
-      console.error("[AttachesMenu] get_recent_media failed:", err);
-      return [];
     });
-    return Array.isArray(res) ? res : [];
+    if (!Array.isArray(res)) {
+      throw new Error("Unexpected get_recent_media response");
+    }
+    return res;
   }
 
-  async function loadAlbums() {
+  async function loadAlbums(gen = mediaLoadGeneration) {
     try {
-      const res = await getTauriInvoke()("get_media_albums").catch((err) => {
-        console.error("[AttachesMenu] get_media_albums failed:", err);
-        return [];
-      });
-      albums = Array.isArray(res) ? res : [];
-    } catch {
-      albums = [];
+      const res = await getTauriInvoke()("get_media_albums");
+      if (gen !== mediaLoadGeneration) return false;
+      if (!Array.isArray(res)) {
+        return false;
+      }
+      albums = res;
+      return true;
+    } catch (err) {
+      console.error("[AttachesMenu] get_media_albums failed:", err);
+      return false;
     }
   }
 
-  async function loadRecentMedia({ skipPermissionCheck = false } = {}) {
+  async function loadRecentMedia({ skipPermissionCheck = false, refreshAlbums = false } = {}) {
+    const gen = ++mediaLoadGeneration;
+    let shouldCheckUnderfill = false;
+    loadingRecent = true;
+    loadingMore = false;
+    loadMoreError = false;
     try {
       if (!skipPermissionCheck) {
         const perm = await resolveMediaPermissionState();
+        if (gen !== mediaLoadGeneration) return;
         if (perm !== "full" && perm !== "limited") {
           recentMedia = [];
           albums = [];
-          loadingRecent = false;
           return;
         }
       }
-      loadingRecent = true;
       offset = 0;
       hasMore = true;
       gridScrollTop = 0;
       if (gridEl) gridEl.scrollTop = 0;
-      const [page] = await Promise.all([
-        fetchMediaPage(0),
-        albums.length === 0 ? loadAlbums() : Promise.resolve(),
-      ]);
+
+      if (refreshAlbums || albums.length === 0) {
+        const albumsLoaded = await loadAlbums(gen);
+        if (gen !== mediaLoadGeneration) return;
+        if (
+          albumsLoaded &&
+          activeAlbum?.id &&
+          activeAlbum.id !== "all" &&
+          !albums.some((a) => a.id === activeAlbum.id)
+        ) {
+          activeAlbum = { id: "all", name: "Все медиа", media_type: "all" };
+        }
+      }
+
+      const page = await fetchMediaPage(0);
+      if (gen !== mediaLoadGeneration) return;
       recentMedia = page;
       offset = page.length;
       hasMore = page.length >= PAGE_SIZE;
+      shouldCheckUnderfill = true;
     } catch (err) {
+      if (gen !== mediaLoadGeneration) return;
       console.error("[AttachesMenu] loadRecentMedia failed:", err);
       recentMedia = [];
       hasMore = false;
     } finally {
-      loadingRecent = false;
+      if (gen === mediaLoadGeneration) {
+        loadingRecent = false;
+      }
+    }
+    if (shouldCheckUnderfill && gen === mediaLoadGeneration) {
+      await tick();
+      maybeLoadMoreIfUnderfilled();
     }
   }
 
   async function loadMoreMedia() {
     if (loadingMore || !hasMore || loadingRecent) return;
+    const gen = mediaLoadGeneration;
     loadingMore = true;
+    loadMoreError = false;
+    let shouldCheckUnderfill = false;
     try {
       const page = await fetchMediaPage(offset);
+      if (gen !== mediaLoadGeneration) return;
       if (page.length === 0) {
         hasMore = false;
         return;
@@ -408,11 +463,19 @@
       }
       offset += page.length;
       hasMore = page.length >= PAGE_SIZE;
+      shouldCheckUnderfill = true;
     } catch (err) {
+      if (gen !== mediaLoadGeneration) return;
       console.error("[AttachesMenu] loadMoreMedia failed:", err);
-      hasMore = false;
+      loadMoreError = true;
     } finally {
-      loadingMore = false;
+      if (gen === mediaLoadGeneration) {
+        loadingMore = false;
+      }
+    }
+    if (shouldCheckUnderfill && gen === mediaLoadGeneration) {
+      await tick();
+      maybeLoadMoreIfUnderfilled();
     }
   }
 
@@ -426,6 +489,7 @@
       {
         albums,
         activeAlbumId: activeAlbum?.id || "all",
+        returnFocusEl: e?.currentTarget || null,
         onSelect: async (album) => {
           if (!album || album.id === activeAlbum?.id) return;
           activeAlbum = album;
@@ -460,7 +524,7 @@
       }
       permissionState = nextState;
       if (permissionState === "full" || permissionState === "limited") {
-        await loadRecentMedia({ skipPermissionCheck: true });
+        await loadRecentMedia({ skipPermissionCheck: true, refreshAlbums: true });
       } else if (permissionState === "blocked" || permError) {
         await handleOpenMediaSettings();
       }
@@ -486,12 +550,12 @@
     if (!isMobile) return;
 
     unlistenResumed = await listen("app-resumed", () => {
-      loadRecentMedia();
+      loadRecentMedia({ refreshAlbums: true });
     }).catch(() => null);
 
     handleVisibilityRefresh = () => {
       if (typeof document === "undefined" || !document.hidden) {
-        loadRecentMedia();
+        loadRecentMedia({ refreshAlbums: true });
       }
     };
     if (typeof document !== "undefined") {
@@ -768,6 +832,7 @@
                     <div
                       class="recent-media-cell"
                       class:is-selected={selNum > 0}
+                      class:has-load-error={failedImagePaths.has(item.path)}
                       role="button"
                       tabindex="0"
                       on:click={() => openEditorForItem(item)}
@@ -817,14 +882,17 @@
                           </div>
                         </div>
                       {:else}
-                        <img
-                          src={getMediaUrl(item.thumb_path || item.path)}
-                          alt={item.name}
-                          class="recent-thumb-img"
-                          loading="lazy"
-                          decoding="async"
-                          on:error={(e) => handleImageError(e, item)}
-                        />
+                        {@const imgSrc = getImageTileSrc(item)}
+                        {#if imgSrc}
+                          <img
+                            src={imgSrc}
+                            alt={item.name}
+                            class="recent-thumb-img"
+                            loading="lazy"
+                            decoding="async"
+                            on:error={(e) => handleImageError(e, item)}
+                          />
+                        {/if}
                       {/if}
 
                       <div class="media-hover-overlay">
@@ -837,6 +905,20 @@
                   {/if}
                 {/each}
               </div>
+              {#if loadMoreError && hasMore && !loadingMore}
+                <div class="gallery-load-more-retry">
+                  <button
+                    type="button"
+                    class="gallery-retry-btn"
+                    on:click={() => {
+                      loadMoreError = false;
+                      loadMoreMedia();
+                    }}
+                  >
+                    Повторить загрузку
+                  </button>
+                </div>
+              {/if}
             </div>
           {:else}
             <!-- Empty state if no media in Pictures / Downloads -->
@@ -1655,5 +1737,25 @@
   .sheet-tab-btn.active .tab-label {
     color: var(--accent-primary);
     font-weight: 500;
+  }
+
+  .gallery-load-more-retry {
+    display: flex;
+    justify-content: center;
+    padding: 12px 0 8px;
+  }
+
+  .gallery-retry-btn {
+    padding: 7px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-size-caption-dynamic, 13px);
+    cursor: pointer;
+  }
+
+  .gallery-retry-btn:hover {
+    background: var(--bg-hover);
   }
 </style>
