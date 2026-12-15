@@ -48,6 +48,7 @@ jobs:
       - name: Verify Version Match
         run: |
           TAURI_VERSION=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "Target tag: $TAG (tauri.conf.json: $TAURI_VERSION)"
           if [ "${TAG#v}" != "${TAURI_VERSION#v}" ]; then
             echo "::warning::Release tag ($TAG) does not exactly match tauri.conf.json ($TAURI_VERSION). Continuing."
           fi
@@ -58,12 +59,14 @@ jobs:
           TARGET_VERSION="${TAG#v}"
 
           if [ -n "${{ inputs.download_run_id }}" ]; then
-            echo "Downloading explicitly specified Run IDs..."
+            echo "::group::Downloading explicitly specified Run IDs"
             for run_id in $(echo "${{ inputs.download_run_id }}" | tr ',' ' '); do
+              echo "-> Run $run_id"
               gh run download "$run_id" --dir raw_artifacts || true
             done
+            echo "::endgroup::"
           else
-            echo "Auto-discovering latest successful workflow artifacts matching ${TAG}..."
+            echo "::group::Auto-discovering workflow artifacts for ${TAG}"
             WORKFLOWS=(
               "Build Pipeline"
               "Build Max+ Android"
@@ -79,19 +82,20 @@ jobs:
               HEAD_SHA=$(echo "$RUN_INFO" | jq -r '.headSha // empty' 2>/dev/null || echo "")
 
               if [ -z "$RUN_ID" ]; then
-                echo "No successful run found for $wf"
+                echo "  - $wf: no successful run found"
                 continue
               fi
 
               RUN_VER=$(gh api "repos/$GITHUB_REPOSITORY/contents/src-tauri/tauri.conf.json?ref=$HEAD_SHA" -q '.content | @base64d | fromjson | .version' 2>/dev/null || echo "")
               if [ -n "$RUN_VER" ] && [ "${RUN_VER#v}" != "$TARGET_VERSION" ]; then
-                echo "Skipping $wf: build version ($RUN_VER) does not match target ($TARGET_VERSION)"
+                echo "  - $wf: skipped (version $RUN_VER != $TARGET_VERSION)"
                 continue
               fi
 
-              echo "Downloading $wf (run $RUN_ID, version $RUN_VER)..."
+              echo "  + $wf: downloading run $RUN_ID (v${RUN_VER})..."
               gh run download "$RUN_ID" --dir raw_artifacts || true
             done
+            echo "::endgroup::"
           fi
 
           shopt -s globstar nullglob
@@ -143,33 +147,81 @@ jobs:
             exit 1
           fi
 
-          echo "Prepared assets for release:"
-          ls -lh release_assets
+          echo ""
+          echo "Prepared release assets:"
+          for f in release_assets/*; do
+            [ -f "$f" ] && printf "  - %-45s %s\n" "$(basename "$f")" "$(du -h "$f" | cut -f1)"
+          done
 
       - name: Publish Release to Web
         env:
           CI_SECRET: ${{ secrets.SITE_CI_SECRET }}
           PRERELEASE_MODE: ${{ inputs.prerelease || 'auto' }}
         run: |
-          echo "Initializing release tag: $TAG ($TITLE, prerelease=$PRERELEASE_MODE)"
+          RESP_FILE=$(mktemp)
+          trap 'rm -f "$RESP_FILE"' EXIT
+
+          run_ci_post() {
+            local label="$1"
+            shift
+            local metrics
+            local rc=0
+            metrics=$(curl -sS --show-error --fail-with-body \
+              --retry 3 --retry-delay 5 --retry-all-errors \
+              -H "Expect:" \
+              -o "$RESP_FILE" \
+              -w "status=%{http_code} time=%{time_total}s uploaded=%{size_upload}B speed=%{speed_upload}B/s ip=%{remote_ip}" \
+              -X POST "$CI_ENDPOINT" \
+              -H "X-CI-Secret: $CI_SECRET" \
+              "$@") || rc=$?
+
+            if [ $rc -ne 0 ]; then
+              echo "::error::$label failed (curl exit $rc: $metrics)"
+              if [ -s "$RESP_FILE" ]; then
+                echo "Response body:"
+                cat "$RESP_FILE"
+                echo ""
+              fi
+              return $rc
+            fi
+
+            if jq -e . "$RESP_FILE" >/dev/null 2>&1; then
+              local summary
+              summary=$(jq -r '"id=\(.id) tag=\(.tag_name) assets=\(.assets_count)"' "$RESP_FILE")
+              echo "  OK ($summary) | $metrics"
+            else
+              echo "  OK | $metrics"
+              cat "$RESP_FILE"
+              echo ""
+            fi
+          }
+
+          echo "Initializing release: $TAG ($TITLE, prerelease=$PRERELEASE_MODE)"
+          echo "Target host: $(echo "$CI_ENDPOINT" | sed -E 's#^(https?://[^/]+).*#\1#')"
           EXTRA_ARGS=()
           if [ "$PRERELEASE_MODE" = "true" ] || [ "$PRERELEASE_MODE" = "false" ]; then
             EXTRA_ARGS+=(-F "is_prerelease=$PRERELEASE_MODE")
           fi
-          curl -sS --fail-with-body -X POST "$CI_ENDPOINT" \
-            -H "X-CI-Secret: $CI_SECRET" \
+          run_ci_post "Init $TAG" \
             -F "tag_name=$TAG" \
             -F "name=$TITLE" \
             -F "body=$NOTES" \
             "${EXTRA_ARGS[@]}"
 
+          echo ""
+          echo "Uploading assets:"
           for file in release_assets/*; do
             if [ -f "$file" ]; then
-              echo "Uploading $(basename "$file") ($(du -h "$file" | cut -f1))..."
-              curl -sS --fail-with-body -X POST "$CI_ENDPOINT" \
-                -H "X-CI-Secret: $CI_SECRET" \
+              name=$(basename "$file")
+              size=$(du -h "$file" | cut -f1)
+              echo "-> $name ($size)"
+              run_ci_post "Upload $name" \
+                --connect-timeout 30 --max-time 300 \
                 -F "tag_name=$TAG" \
                 -F "name=$TITLE" \
                 -F "files=@$file"
             fi
           done
+
+          echo ""
+          echo "Release $TAG published successfully."
