@@ -466,6 +466,7 @@ pub fn run() {
             files::request_media_permission_state,
             files::open_media_settings,
             files::get_recent_media,
+            files::get_media_albums,
             share::consume_pending_share,
             share::clear_shared_intake_cache,
             media_validator::validate_media_batch,
