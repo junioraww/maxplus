@@ -258,7 +258,7 @@
   .qr-sheet-pattern {
     position: absolute;
     inset: 0;
-    background-image: var(--bg-chat-pattern, url("/icons/chat-pattern.png"));
+    background-image: var(--bg-chat-pattern, url("/patterns/space.svg"));
     background-size: 360px auto;
     background-repeat: repeat;
     opacity: 0.14;
