@@ -21,6 +21,7 @@ import { getCurrentAccount, getDevice } from '$lib/stores/accounts';
 import { initHandshake, acceptHandshake, processAccept } from '$lib/crypto/asymmetric';
 import { dismissRequest } from '$components/ChatWindow/e2e';
 import { startIncomingRingtone, startOutgoingRingback, stopCallAudio, playRejectionTone } from '$lib/services/callAudio';
+import { pauseCurrentMedia } from '$lib/stores/mediaPlayback';
 import { showDesktopCallNotification, cancelDesktopCallNotification, isChatMuted } from '$lib/utils/notifications';
 import { getContactDirect } from '$lib/stores/contacts';
 import { NativeRustPeerConnection } from '$lib/services/NativeRustPeerConnection';
@@ -3388,6 +3389,7 @@ export const CallService = {
       log('begin_call response:', resp);
       const endpoint = this._extractEndpoint(resp);
       if (!endpoint) throw new Error('No ws2 endpoint in response');
+      pauseCurrentMedia();
       startOutgoingRingback();
       const convParams = this._extractConvParams(resp);
       const session = new MaxCallSession();
@@ -3445,6 +3447,7 @@ export const CallService = {
       log('begin_call response:', resp);
       const endpoint = this._extractEndpoint(resp);
       if (!endpoint) throw new Error('No ws2 endpoint in response');
+      pauseCurrentMedia();
       startOutgoingRingback();
       const convParams = this._extractConvParams(resp);
       const session = new MaxCallSession();
@@ -3535,6 +3538,7 @@ export const CallService = {
       this._pendingIncoming = { endpoint, conversationId, callerId, isVideo, convParams };
       const isMuted = (callerId && isChatMuted(callerId)) || (conversationId && isChatMuted(conversationId));
       if (!isMuted) {
+        pauseCurrentMedia();
         startIncomingRingtone();
         showDesktopCallNotification({
           callerName: peerName,
@@ -3632,6 +3636,7 @@ export const CallService = {
       }
       const endpoint = this._extractEndpoint(resp);
       if (!endpoint) throw new Error('No ws2 endpoint in response');
+      pauseCurrentMedia();
       startOutgoingRingback();
       const convParams = this._extractConvParams(resp);
       const session = new MaxCallSession();

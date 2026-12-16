@@ -717,7 +717,9 @@
       (await tryGetStream({ ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 } }, false)) ||
       (await tryGetStream(videoConstraint, false)) ||
       (await tryGetStream({ facingMode: { ideal: targetFacing }, width: { ideal: 1280 }, height: { ideal: 720 } }, true)) ||
-      (await tryGetStream({ facingMode: { ideal: targetFacing } }, false));
+      (await tryGetStream({ facingMode: { ideal: targetFacing } }, false)) ||
+      (await tryGetStream(true, true)) ||
+      (await tryGetStream(true, false));
 
     if (currentSeq !== cameraSeq || !stream) {
       if (stream) stream.getTracks().forEach((track) => track.stop());

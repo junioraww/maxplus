@@ -24,6 +24,8 @@
   import SharePreviewCard from "$components/ChatWindow/SharePreviewCard.svelte";
   import { downloadRemoteFile, downloadAndDecryptFile } from "$lib/utils/fileTransfer";
   import { classifyFile } from "$lib/utils/fileTypeUtils";
+  import { AUDIO_EXTENSIONS } from "$lib/utils/mediaUtils";
+  import { playMedia, getMediaIdentifier } from "$lib/stores/mediaPlayback";
   import { getElementCheckResult } from "$lib/utils/linkHandler";
 
   export let getFile;
@@ -449,10 +451,54 @@
     attaches = attaches;
   }
 
+  function isAudioFileAttach(attach) {
+    const ext = (attach?.name || "").split(".").pop()?.toLowerCase() || "";
+    return AUDIO_EXTENSIONS.includes(ext);
+  }
+
+  async function playAudioAttach(attach, urlOverride = null) {
+    const rawUrl = urlOverride || attach.filePath || attach.localPath || attach.url || attach.fileUrl;
+    const playableUrl = rawUrl ? getProxiedMediaUrl(rawUrl) : null;
+    const cleanTitle = (attach.name || "Аудиозапись").replace(/\.[^/.]+$/, "");
+    await playMedia({
+      id: getMediaIdentifier(messageId, attach, "audio_file"),
+      chatId,
+      messageId,
+      type: "audio_file",
+      url: playableUrl,
+      fileName: attach.name || "Аудиозапись",
+      title: cleanTitle,
+      artist: isMe ? "Вы" : (attach.senderName || "Собеседник"),
+      senderName: isMe ? "Вы" : (attach.senderName || "Собеседник"),
+      duration: attach.duration || 0,
+      attach,
+    }, { chatId, currentMessageId: messageId });
+  }
+
   async function handleFileClick(attach) {
-    if (isDownloaded(attach)) { openFile(attach); return; }
+    const isAudio = isAudioFileAttach(attach);
+    if (isDownloaded(attach)) {
+      if (isAudio) {
+        await playAudioAttach(attach);
+      } else {
+        openFile(attach);
+      }
+      return;
+    }
     const fileId = attach.fileId || attach.encryptedAttach?.fileId;
     if (!fileId || isDownloading(attach)) return;
+
+    if (isAudio && !attach.isEncryptedMedia) {
+      try {
+        const response = await getFile(fileId);
+        if (response?.url) {
+          await playAudioAttach(attach, response.url);
+          return;
+        }
+      } catch (e) {
+        console.error("Failed to stream audio file:", e);
+      }
+    }
     downloadingMap = { ...downloadingMap, [fileId]: true };
     downloadProgressMap = { ...downloadProgressMap, [fileId]: null };
 

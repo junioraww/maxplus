@@ -147,6 +147,7 @@ pub fn run() {
         .plugin(tauri_plugin_biometry::init())
         .plugin(tauri_plugin_addressbook::init())
         .plugin(tauri_plugin_gallery::init())
+        .plugin(tauri_plugin_media_player::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(CamouflageBootPlugin::default());
 

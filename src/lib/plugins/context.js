@@ -651,6 +651,12 @@ export function buildPluginContext(manifest, pluginId) {
         hasActiveVideoEffects() {
           return mediaPipeline.hasActiveVideoEffects();
         },
+        setActiveAudioEffects(active) {
+          return mediaPipeline.setActiveAudioEffects(active);
+        },
+        hasActiveAudioEffects() {
+          return mediaPipeline.hasActiveAudioEffects();
+        },
       };
     },
 

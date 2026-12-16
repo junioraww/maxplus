@@ -5,6 +5,7 @@
   "permissions": [
     "deep-link:default",
     "addressbook:default",
+    "media-player:default",
     "biometry:default",
     {
       "identifier": "biometry:allow-get-data",
