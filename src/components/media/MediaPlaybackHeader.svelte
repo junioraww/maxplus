@@ -14,6 +14,8 @@
     toggleMediaMute,
     setMediaVolume,
     buildChatPlaylist,
+    playPrevMedia,
+    playNextMedia,
   } from '$lib/stores/mediaPlayback';
 
   export let isChatHeader = false;
@@ -275,17 +277,19 @@
 
 {#if currentTrack}
   <div class="media-playback-header" class:chat-header={isChatHeader}>
-    <div
-      class="timeline-track-container"
-      bind:this={trackEl}
-      on:pointerdown|preventDefault|stopPropagation={handleTrackPointerDown}
-    >
-      <div class="timeline-bar-bg"></div>
-      <div class="timeline-bar-played" style="width: {progressPercent}%;"></div>
-      <div class="timeline-thumb-point" style="left: {progressPercent}%;"></div>
-    </div>
-
     <div class="playback-content">
+      {#if playlistCount > 1}
+        <button
+          type="button"
+          class="hdr-btn nav-btn"
+          disabled={playlistIndex <= 0}
+          on:click|stopPropagation={playPrevMedia}
+          title="Предыдущий"
+        >
+          <span class="mask-icon nav-prev" style="-webkit-mask-image: url('/icons/arrow.svg'); mask-image: url('/icons/arrow.svg');"></span>
+        </button>
+      {/if}
+
       <button
         type="button"
         class="hdr-btn play-btn"
@@ -303,21 +307,31 @@
         {/if}
       </button>
 
+      {#if playlistCount > 1}
+        <button
+          type="button"
+          class="hdr-btn nav-btn"
+          disabled={playlistIndex >= playlistCount - 1}
+          on:click|stopPropagation={playNextMedia}
+          title="Следующий"
+        >
+          <span class="mask-icon" style="-webkit-mask-image: url('/icons/arrow.svg'); mask-image: url('/icons/arrow.svg'); width: 14px; height: 14px;"></span>
+        </button>
+      {/if}
+
       <div class="media-info" on:click|stopPropagation={openPlaylist} role="button" tabindex="0">
         <div class="media-title-row">
           <span class="media-type-icon">
             {#if currentTrack.type === 'video_note'}
-              <svg viewBox="0 0 24 24" width="13" height="13">
-                <path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/>
-              </svg>
+              <span class="mask-icon" style="-webkit-mask-image: url('/icons/video.svg'); mask-image: url('/icons/video.svg'); width: 13px; height: 13px;"></span>
+            {:else if currentTrack.type === 'audio_file'}
+              <span class="mask-icon" style="-webkit-mask-image: url('/icons/file.svg'); mask-image: url('/icons/file.svg'); width: 13px; height: 13px;"></span>
             {:else}
-              <svg viewBox="0 0 24 24" width="13" height="13">
-                <path fill="currentColor" d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-              </svg>
+              <span class="mask-icon" style="-webkit-mask-image: url('/icons/voice.svg'); mask-image: url('/icons/voice.svg'); width: 13px; height: 13px;"></span>
             {/if}
           </span>
           <span class="media-title">
-            {currentTrack.title || (currentTrack.type === 'video_note' ? 'Видеосообщение' : 'Голосовое сообщение')}
+            {currentTrack.title || (currentTrack.type === 'video_note' ? 'Видеосообщение' : currentTrack.type === 'audio_file' ? (currentTrack.fileName || 'Аудиозапись') : 'Голосовое сообщение')}
           </span>
           {#if playlistCount > 1}
             <span class="playlist-badge">{playlistIndex + 1}/{playlistCount}</span>
@@ -361,9 +375,7 @@
             title={currentMuted ? 'Включить звук' : `Громкость: ${Math.round(currentVolume * 100)}%`}
           >
             {#if currentMuted}
-              <svg viewBox="0 0 24 24" width="16" height="16" style="pointer-events: none;">
-                <path fill="currentColor" d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>
-              </svg>
+              <span class="mask-icon" style="-webkit-mask-image: url('/icons/mute.svg'); mask-image: url('/icons/mute.svg'); width: 16px; height: 16px;"></span>
             {:else if currentVolume <= 0.5}
               <svg viewBox="0 0 24 24" width="16" height="16" style="pointer-events: none;">
                 <path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/>
@@ -385,9 +397,7 @@
           on:click|stopPropagation={openPlaylist}
           title="Очередь воспроизведения"
         >
-          <svg viewBox="0 0 24 24" width="16" height="16">
-            <path fill="currentColor" d="M4 10h12v2H4zm0-4h12v2H4zm0 8h8v2H4zm10 0v6l5-3-5-3z"/>
-          </svg>
+          <span class="mask-icon" style="-webkit-mask-image: url('/icons/reorder.svg'); mask-image: url('/icons/reorder.svg'); width: 16px; height: 16px;"></span>
         </button>
 
         <button
@@ -396,9 +406,19 @@
           on:click|stopPropagation={stopCurrentMedia}
           title="Закрыть"
         >
-          ✕
+          <span class="mask-icon" style="-webkit-mask-image: url('/icons/close.svg'); mask-image: url('/icons/close.svg'); width: 15px; height: 15px;"></span>
         </button>
       </div>
+    </div>
+
+    <div
+      class="timeline-track-container"
+      bind:this={trackEl}
+      on:pointerdown|preventDefault|stopPropagation={handleTrackPointerDown}
+    >
+      <div class="timeline-bar-bg"></div>
+      <div class="timeline-bar-played" style="width: {progressPercent}%;"></div>
+      <div class="timeline-thumb-point" style="left: {progressPercent}%;"></div>
     </div>
   </div>
 {/if}
@@ -406,8 +426,8 @@
 <style>
   .media-playback-header {
     width: 100%;
-    background: #1e2024;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
     position: relative;
@@ -416,53 +436,66 @@
     flex-shrink: 0;
   }
   .media-playback-header.chat-header {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mask-icon {
+    display: inline-block;
+    background-color: currentColor;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+  }
+  .nav-prev {
+    width: 14px;
+    height: 14px;
+    transform: rotate(180deg);
   }
   .timeline-track-container {
     width: 100%;
-    height: 10px;
+    height: 6px;
     position: relative;
     cursor: pointer;
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     touch-action: none;
   }
   .timeline-bar-bg {
     position: absolute;
-    top: 3px;
+    bottom: 0;
     left: 0;
     width: 100%;
-    height: 3px;
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 3px;
+    height: 2px;
+    background: var(--border-subtle);
   }
   .timeline-bar-played {
     position: absolute;
-    top: 3px;
+    bottom: 0;
     left: 0;
-    height: 3px;
-    background: #2b82d9;
-    border-radius: 3px;
+    height: 2px;
+    background: var(--accent-primary);
     pointer-events: none;
   }
   .timeline-thumb-point {
     position: absolute;
-    top: 50%;
-    width: 11px;
-    height: 11px;
+    bottom: 1px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
-    background: #2b82d9;
-    transform: translate(-50%, -50%);
+    background: var(--accent-primary);
+    transform: translate(-50%, 50%) scale(0);
     pointer-events: none;
-    transition: transform 0.1s ease;
+    transition: transform 0.12s ease;
   }
   .timeline-track-container:hover .timeline-thumb-point {
-    transform: translate(-50%, -50%) scale(1.25);
+    transform: translate(-50%, 50%) scale(1);
   }
   .playback-content {
     display: flex;
     align-items: center;
-    padding: 2px 10px 6px 10px;
+    padding: 6px 10px 2px 10px;
     gap: 8px;
     min-height: 38px;
   }
@@ -472,7 +505,7 @@
     justify-content: center;
     background: transparent;
     border: none;
-    color: #8e9aa8;
+    color: var(--text-muted);
     cursor: pointer;
     border-radius: 6px;
     padding: 4px;
@@ -489,17 +522,22 @@
     pointer-events: none;
   }
   .hdr-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+  .nav-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+    pointer-events: none;
   }
   .play-btn {
-    color: #2b82d9;
+    color: var(--accent-primary);
     padding: 6px;
     border-radius: 50%;
   }
   .play-btn:hover {
-    background: rgba(43, 130, 217, 0.15);
-    color: #2b82d9;
+    background: var(--accent-subtle);
+    color: var(--accent-primary);
   }
   .media-info {
     flex: 1;
@@ -512,7 +550,7 @@
     transition: background 0.15s;
   }
   .media-info:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg-hover);
   }
   .media-title-row {
     display: flex;
@@ -520,14 +558,14 @@
     gap: 5px;
     font-size: var(--font-size-subtitle-dynamic, 13px);
     font-weight: 500;
-    color: #ffffff;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .media-type-icon {
     display: inline-flex;
-    color: #2b82d9;
+    color: var(--accent-primary);
   }
   .media-title {
     overflow: hidden;
@@ -538,15 +576,15 @@
     font-weight: 600;
     padding: 1px 5px;
     border-radius: 10px;
-    background: rgba(43, 130, 217, 0.2);
-    color: #2b82d9;
+    background: var(--accent-subtle);
+    color: var(--accent-primary);
   }
   .media-sub-row {
     display: flex;
     align-items: center;
     gap: 4px;
     font-size: var(--font-size-caption-dynamic, 11px);
-    color: #8e9aa8;
+    color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -572,27 +610,25 @@
     letter-spacing: -0.2px;
     padding: 3px 6px;
     border-radius: 12px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #ffffff;
+    background: var(--bg-active);
+    color: var(--text-primary);
   }
   .speed-tooltip, .vol-tooltip {
     position: absolute;
     bottom: -26px;
     left: 50%;
     transform: translateX(-50%);
-    background: #111316;
-    color: #fff;
+    background: var(--bg-sheet);
+    color: var(--text-primary);
     padding: 2px 7px;
     border-radius: 4px;
     font-size: var(--font-size-caption-dynamic, 11px);
     white-space: nowrap;
     pointer-events: none;
     z-index: var(--z-floating, 5);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border-subtle);
   }
   .close-btn {
-    font-size: var(--font-size-subtitle-dynamic, 13px);
-    font-weight: 700;
     padding: 5px 7px;
   }
 </style>

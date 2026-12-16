@@ -2,6 +2,7 @@
   import { createEventDispatcher, onDestroy } from "svelte";
   import { fade } from "svelte/transition";
   import { generateWaveformFromAmplitudes } from "$lib/utils/waveform";
+  import { pauseCurrentMedia } from "$lib/stores/mediaPlayback";
 
   export let reviewAudioUrl = null;
   export let reviewAudioDuration = 0;
@@ -53,6 +54,7 @@
       if (reviewAudioEl.currentTime < reviewAudioTrimStart || reviewAudioEl.currentTime >= reviewAudioTrimEnd - 0.1) {
         reviewAudioEl.currentTime = reviewAudioTrimStart;
       }
+      pauseCurrentMedia();
       reviewAudioEl.play().catch(() => {});
       reviewAudioPlaying = true;
     }

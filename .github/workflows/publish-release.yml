@@ -167,6 +167,7 @@ jobs:
             local metrics
             local rc=0
             metrics=$(curl -sS --show-error --fail-with-body \
+              --http1.1 \
               --retry 3 --retry-delay 5 --retry-all-errors \
               -H "Expect:" \
               -o "$RESP_FILE" \
