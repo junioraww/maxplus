@@ -1,7 +1,86 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "linux")]
+const LINUX_GST_FIX_SO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libmaxplus_gst_fix.so"));
+
+#[cfg(target_os = "linux")]
+fn setup_linux_gst_preload() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if LINUX_GST_FIX_SO.is_empty() {
+        return;
+    }
+
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in LINUX_GST_FIX_SO {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let filename = format!("libmaxplus_gst_fix-{hash:016x}.so");
+
+    let mut dirs = Vec::new();
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
+        dirs.push(std::path::PathBuf::from(runtime_dir).join("maxplus"));
+    }
+    if let Some(cache_home) = std::env::var_os("XDG_CACHE_HOME").filter(|s| !s.is_empty()) {
+        dirs.push(std::path::PathBuf::from(cache_home).join("maxplus"));
+    } else if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
+        dirs.push(std::path::PathBuf::from(home).join(".cache").join("maxplus"));
+    }
+    dirs.push(std::env::temp_dir().join("maxplus-gst-fix"));
+
+    let mut installed_path = None;
+    for dir in dirs {
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        let target = dir.join(&filename);
+        let up_to_date = std::fs::metadata(&target)
+            .map(|m| m.len() == LINUX_GST_FIX_SO.len() as u64)
+            .unwrap_or(false);
+
+        if !up_to_date {
+            let tmp = dir.join(format!(".{filename}.{}.tmp", std::process::id()));
+            if std::fs::write(&tmp, LINUX_GST_FIX_SO).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                continue;
+            }
+            if std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                continue;
+            }
+            if std::fs::rename(&tmp, &target).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                continue;
+            }
+        } else {
+            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
+        }
+
+        installed_path = Some(target);
+        break;
+    }
+
+    if let Some(so_path) = installed_path.and_then(|p| p.into_os_string().into_string().ok()) {
+        let existing = std::env::var("LD_PRELOAD").unwrap_or_default();
+        let already_present = existing
+            .split(|c| c == ':' || c == ' ')
+            .any(|entry| entry == so_path);
+        if !already_present {
+            let next = if existing.is_empty() {
+                so_path
+            } else {
+                format!("{so_path}:{existing}")
+            };
+            std::env::set_var("LD_PRELOAD", next);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn setup_linux_environment() {
+    setup_linux_gst_preload();
+
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }

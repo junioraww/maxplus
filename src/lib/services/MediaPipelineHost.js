@@ -175,8 +175,17 @@ class MediaPipelineHost {
 
     let w = srcW;
     let h = srcH;
-    const maxW = profile.maxWidth || srcW;
-    const maxH = profile.maxHeight || srcH;
+    let maxW = profile.maxWidth || srcW;
+    let maxH = profile.maxHeight || srcH;
+    if (profile.maxLongEdge && profile.maxShortEdge) {
+      if (srcW >= srcH) {
+        maxW = Math.min(maxW, profile.maxLongEdge);
+        maxH = Math.min(maxH, profile.maxShortEdge);
+      } else {
+        maxW = Math.min(maxW, profile.maxShortEdge);
+        maxH = Math.min(maxH, profile.maxLongEdge);
+      }
+    }
     if (w > maxW || h > maxH) {
       const scale = Math.min(maxW / w, maxH / h);
       w = Math.max(2, Math.round((w * scale) / 2) * 2);
@@ -330,18 +339,30 @@ class MediaPipelineHost {
           this.#canvas.width = dims.width;
           this.#canvas.height = dims.height;
         }
-        if (this.#snapshotCanvas.width !== dims.width || this.#snapshotCanvas.height !== dims.height) {
-          this.#snapshotCanvas.width = dims.width;
-          this.#snapshotCanvas.height = dims.height;
-        }
-        // Freeze the exact video frame once before running ML/effects so face and mask stay 100% in sync
-        this.#snapshotCtx.drawImage(
-          liveVideo,
-          dims.sx, dims.sy, dims.sw, dims.sh,
-          0, 0, dims.width, dims.height
-        );
 
-        let source = this.#snapshotCanvas;
+        const directVideo = this.#videoPlugins.length === 1
+          && this.#videoPlugins[0]?.supportsDirectVideoInput
+          && dims.sx === 0
+          && dims.sy === 0
+          && dims.sw === liveVideo.videoWidth
+          && dims.sh === liveVideo.videoHeight;
+
+        let source;
+        if (directVideo) {
+          source = liveVideo;
+        } else {
+          if (this.#snapshotCanvas.width !== dims.width || this.#snapshotCanvas.height !== dims.height) {
+            this.#snapshotCanvas.width = dims.width;
+            this.#snapshotCanvas.height = dims.height;
+          }
+          // Freeze the exact video frame once before running synchronous ML/effects so face and mask stay 100% in sync
+          this.#snapshotCtx.drawImage(
+            liveVideo,
+            dims.sx, dims.sy, dims.sw, dims.sh,
+            0, 0, dims.width, dims.height
+          );
+          source = this.#snapshotCanvas;
+        }
         let frameHandled = false;
         for (const plugin of this.#videoPlugins) {
           if (plugin.processVideoFrame) {

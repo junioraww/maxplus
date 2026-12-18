@@ -480,8 +480,10 @@
 
   $: if (effectsCanvasEl && isEffectsActive) {
     mediaPipeline.setOutputCanvas?.(effectsCanvasEl);
+    mediaPipeline.setOutputProfile?.({ maxLongEdge: 1280, maxShortEdge: 720, fps: 30 });
   } else {
     mediaPipeline.setOutputCanvas?.(null);
+    mediaPipeline.clearOutputProfile?.();
   }
 
   onMount(async () => {
@@ -712,11 +714,14 @@
     };
 
     let stream =
-      (await tryGetStream({ ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 } }, true)) ||
+      (await tryGetStream({ ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, true)) ||
+      (await tryGetStream({ ...videoConstraint, frameRate: { ideal: 30 } }, true)) ||
       (await tryGetStream(videoConstraint, true)) ||
-      (await tryGetStream({ ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 } }, false)) ||
+      (await tryGetStream({ ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, false)) ||
+      (await tryGetStream({ ...videoConstraint, frameRate: { ideal: 30 } }, false)) ||
       (await tryGetStream(videoConstraint, false)) ||
-      (await tryGetStream({ facingMode: { ideal: targetFacing }, width: { ideal: 1280 }, height: { ideal: 720 } }, true)) ||
+      (await tryGetStream({ facingMode: { ideal: targetFacing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, true)) ||
+      (await tryGetStream({ facingMode: { ideal: targetFacing }, frameRate: { ideal: 30 } }, false)) ||
       (await tryGetStream({ facingMode: { ideal: targetFacing } }, false)) ||
       (await tryGetStream(true, true)) ||
       (await tryGetStream(true, false));
@@ -754,6 +759,7 @@
     cameraSeq++;
     mediaPipeline.setActiveVideoElement?.(null);
     mediaPipeline.setOutputCanvas?.(null);
+    mediaPipeline.clearOutputProfile?.();
     mediaPipeline.clearSourceTracks();
     if (cameraStream) {
       cameraStream.getTracks().forEach((track) => {
