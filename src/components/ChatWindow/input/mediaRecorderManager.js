@@ -175,7 +175,7 @@ export class MediaRecorderSession {
         if (!navigator?.mediaDevices?.getUserMedia) throw new Error("No mediaDevices");
         try {
           this.mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 } },
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
             audio: true,
           });
         } catch {
@@ -589,7 +589,7 @@ export class MediaRecorderSession {
     if (!this.mediaStream) return;
     try {
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: this.videoFacingMode, width: { ideal: 480 }, height: { ideal: 480 } },
+        video: { facingMode: this.videoFacingMode, width: { ideal: 480 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
         audio: false,
       });
       const newTrack = newStream.getVideoTracks()[0];

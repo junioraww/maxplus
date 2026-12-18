@@ -2723,7 +2723,7 @@ class MaxCallSession {
             const facingConstraint = { ideal: this.#cameraFacing || 'user' };
             try {
               this.#cameraStream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: facingConstraint, width: { ideal: 1280 }, height: { ideal: 720 } },
+                video: { facingMode: facingConstraint, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
                 audio: false,
               });
             } catch {
@@ -2877,7 +2877,7 @@ class MaxCallSession {
 
         try {
           newStream = await navigator.mediaDevices.getUserMedia({
-            video: { ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 } },
+            video: { ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
             audio: false,
           });
         } catch {
