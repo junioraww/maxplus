@@ -2013,7 +2013,9 @@ class MaxCallSession {
     const conn = pc.connectionState;
     if (conn === 'connected' || ice === 'connected' || ice === 'completed') {
       const cur = get(activeCall);
-      if (cur.phase !== CALL_PHASE.ACTIVE) {
+      // Do not mark an outgoing ringing call as ACTIVE on p2pRelay ICE connect;
+      // wait for accepted-call (#onAcceptedCall) from the remote peer.
+      if (cur.phase === CALL_PHASE.CONNECTING) {
         log('Call marked ACTIVE through transport connection state');
         this.#onCallActivated();
       }
@@ -2378,8 +2380,11 @@ class MaxCallSession {
           stopCallAudio();
           this.#onCallActivated();
         } else if (type === 'answer') {
-          stopCallAudio();
-          this.#onCallActivated();
+          const isRelayPreAnswer = Boolean(signal.sdp?.p2pRelay) || msg.peerId?.type === 'WEB_TRANSPORT';
+          if (!isRelayPreAnswer && get(activeCall).phase !== CALL_PHASE.OUTGOING) {
+            stopCallAudio();
+            this.#onCallActivated();
+          }
         }
       }
 

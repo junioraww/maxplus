@@ -156,7 +156,7 @@
   function isInteractiveElement(target) {
     return Boolean(
       target.closest(
-        "input, textarea, select, button, a, [role='button'], .chips-scroll, .tg-seg-btn, .clickable, .tab-btn, .avatar-camera-badge, .btn"
+        "input, textarea, select, button, a, [role='button'], .chips-scroll, .tg-seg-btn, .clickable, .tab-btn, .avatar-camera-badge, .btn, .pip-container, .no-drag, [data-no-drag]"
       )
     );
   }
@@ -274,13 +274,14 @@
   let isFinishingSheet = false;
 
   function onSheetPointerDown(e, layer) {
-    if (layer.type !== "sheet" || layer.isClosing || layer.options?.canSwipe === false) return;
+    const canVerticalSwipe = layer.type === "sheet" ? layer.options?.canSwipe !== false : (layer.type === "viewer" && layer.options?.canSwipe === true);
+    if (!canVerticalSwipe || layer.isClosing || isFinishingSheet) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (isInteractiveElement(e.target)) return;
 
     const target = e.target;
     const isHandle = target.closest(".bottom-sheet-handle, .drag-pill, .sheet-header, .bottom-sheet-header, .sheet-drag-handle, .modal-header, .sheet-handle");
-    const scrollParent = target.closest(".bottom-sheet-content, .scrollable, .sheet-content, .modal-content");
+    const scrollParent = target.closest(".bottom-sheet-content, .scrollable, .sheet-content, .modal-content, .grid--many");
     const isAtTop = !scrollParent || scrollParent.scrollTop <= 0;
 
     if (!isHandle && !isAtTop) return;
@@ -291,6 +292,16 @@
     isDraggingSheet = false;
     isFinishingSheet = false;
     activeSheetLayerId = layer.id;
+  }
+
+  function onSheetTouchMove(e, layer) {
+    if (activeSheetLayerId !== layer.id || isFinishingSheet) return;
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const dy = touch.clientY - sheetStartY;
+    if ((isDraggingSheet || dy > 0) && e.cancelable) {
+      e.preventDefault();
+    }
   }
 
   function onSheetPointerMove(e, layer) {
@@ -331,7 +342,7 @@
 
     const dt = Math.max(1, Date.now() - sheetStartTime);
     const velocity = sheetCurrentDy / dt;
-    const threshold = 82;
+    const threshold = layer.type === "viewer" ? Math.min((typeof window !== "undefined" ? window.innerHeight : 700) * 0.22, 150) : 82;
     const shouldClose = sheetCurrentDy >= threshold || (velocity > 0.42 && sheetCurrentDy >= 25);
     const targetDy = shouldClose ? (typeof window !== "undefined" ? window.innerHeight : 600) : 0;
 
@@ -346,7 +357,7 @@
         isDraggingSheet = false;
         isFinishingSheet = false;
         sheetCurrentDy = 0;
-      }, 210);
+      }, layer.type === "viewer" && !shouldClose ? 245 : 210);
     });
   }
 
@@ -473,6 +484,7 @@
             class:dragging={activeSheetLayerId === layer.id && isDraggingSheet}
             style={activeSheetLayerId === layer.id && isDraggingSheet ? `transform: translate3d(0, ${sheetCurrentDy}px, 0); opacity: ${isFinishingSheet && sheetCurrentDy > 0 ? 0 : 1}; ${isFinishingSheet ? 'transition: transform 210ms cubic-bezier(0.15, 0.9, 0.25, 1), opacity 210ms ease;' : 'transition: none;'}` : ''}
             on:pointerdown={(e) => onSheetPointerDown(e, layer)}
+            on:touchmove={(e) => onSheetTouchMove(e, layer)}
             on:pointermove={(e) => onSheetPointerMove(e, layer)}
             on:pointerup={(e) => onSheetPointerUp(e, layer)}
             on:pointercancel={(e) => onSheetPointerUp(e, layer)}
@@ -591,10 +603,20 @@
         </div>
 
       {:else if layer.type === "viewer"}
+        {@const viewerDragging = activeSheetLayerId === layer.id && isDraggingSheet}
         <div
           class="portal-layer-viewer-container"
           class:layer-closing={layer.isClosing}
-          style="z-index: {getLayerZIndex(layer, idx)};"
+          class:viewer-can-swipe={layer.options?.canSwipe === true}
+          class:viewer-swiping={viewerDragging}
+          class:viewer-finishing={viewerDragging && isFinishingSheet}
+          class:viewer-dismissing={viewerDragging && isFinishingSheet && sheetCurrentDy > 0}
+          style="z-index: {getLayerZIndex(layer, idx)}; --viewer-dy: {viewerDragging ? sheetCurrentDy : 0}px;"
+          on:pointerdown={(e) => onSheetPointerDown(e, layer)}
+          on:touchmove={(e) => onSheetTouchMove(e, layer)}
+          on:pointermove={(e) => onSheetPointerMove(e, layer)}
+          on:pointerup={(e) => onSheetPointerUp(e, layer)}
+          on:pointercancel={(e) => onSheetPointerUp(e, layer)}
           on:transitionend={(e) => onTransitionEnd(e, layer)}
           on:animationend={(e) => onTransitionEnd(e, layer)}
         >
@@ -733,6 +755,13 @@
 
   .portal-sheet-wrapper.dragging {
     animation: none !important;
+    touch-action: none;
+  }
+
+  .portal-sheet-wrapper :global(.bottom-sheet-handle),
+  .portal-sheet-wrapper :global(.drag-pill),
+  .portal-sheet-wrapper :global(.sheet-drag-handle) {
+    touch-action: none;
   }
 
   .portal-layer-sheet-container.layer-closing .portal-sheet-wrapper {
@@ -902,5 +931,41 @@
     position: fixed;
     inset: 0;
     pointer-events: auto;
+    overflow: hidden;
+    will-change: transform, opacity;
+    transform-origin: center top;
+  }
+
+  .portal-layer-viewer-container.viewer-can-swipe {
+    touch-action: none;
+  }
+
+  .portal-layer-viewer-container.viewer-swiping {
+    transform: translate3d(0, var(--viewer-dy, 0px), 0);
+    transition: none;
+  }
+
+  .portal-layer-viewer-container.viewer-finishing {
+    transition: transform 240ms cubic-bezier(0.18, 0.89, 0.32, 1.12), opacity 200ms ease;
+  }
+
+  .portal-layer-viewer-container.viewer-dismissing {
+    opacity: 0;
+    transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  }
+
+  .portal-layer-viewer-container.layer-closing:not(.viewer-swiping) {
+    animation: viewerExit 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  @keyframes viewerExit {
+    from {
+      opacity: 1;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.96);
+    }
   }
 </style>

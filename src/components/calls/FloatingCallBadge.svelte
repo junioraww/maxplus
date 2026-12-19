@@ -2,20 +2,17 @@
   import { activeCall, patchCallState, CALL_PHASE } from '$lib/stores/calls';
   import { CallService } from '$lib/services/CallService';
   import { onDestroy } from 'svelte';
-  import { scale, fade } from 'svelte/transition';
+  import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import Avatar from '$components/main/Avatar.svelte';
+  import CallTopWave from '$components/calls/CallTopWave.svelte';
 
   let elapsed = 0;
   let elapsedTimer;
-  let x = null;
-  let y = null;
-  let isDragging = false;
-  let didMove = false;
-  let dragStartX, dragStartY, startX, startY;
+  let waveMaskUrl = '';
 
-  $: ({ phase, peerName, peerAvatar, muted, videoOn, remoteStream, startedAt } = $activeCall);
-  $: visible = phase === CALL_PHASE.ACTIVE || phase === CALL_PHASE.CONNECTING;
+  $: ({ phase, peerName, muted, isGroup, roomName, startedAt, minimized } = $activeCall);
+  $: visible = Boolean(minimized) && (phase === CALL_PHASE.ACTIVE || phase === CALL_PHASE.CONNECTING || phase === CALL_PHASE.OUTGOING);
+  $: isCallActive = phase === CALL_PHASE.ACTIVE;
 
   $: if (phase === CALL_PHASE.ACTIVE && !elapsedTimer) {
     const start = startedAt || Date.now();
@@ -38,46 +35,14 @@
   });
 
   function formatDuration(s) {
-    const m = Math.floor(s / 60);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
     const sec = s % 60;
-    return `${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+    if (h) return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+    return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
   }
 
-  function onPointerDown(e) {
-    if (e.target.closest('button')) return;
-    isDragging = true;
-    didMove = false;
-    dragStartX = e.clientX;
-    dragStartY = e.clientY;
-    startX = x ?? 16;
-    startY = y ?? (window.innerHeight - 88);
-    e.currentTarget.setPointerCapture(e.pointerId);
-  }
-
-  function onPointerMove(e) {
-    if (!isDragging) return;
-    const dx = e.clientX - dragStartX;
-    const dy = e.clientY - dragStartY;
-    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-      didMove = true;
-    }
-    x = Math.max(8, Math.min(window.innerWidth - 180, startX + dx));
-    y = Math.max(8, Math.min(window.innerHeight - 80, startY + dy));
-  }
-
-  function onPointerUp(e) {
-    if (!isDragging) return;
-    isDragging = false;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {}
-  }
-
-  function handleBadgeClick(e) {
-    if (didMove) {
-      didMove = false;
-      return;
-    }
+  function handleExpand() {
     patchCallState({ minimized: false });
   }
 
@@ -95,35 +60,38 @@
 </script>
 
 {#if visible}
+  <CallTopWave bind:maskUrl={waveMaskUrl} />
   <div
-    class="floating-badge"
-    style="left: {x ?? 16}px; top: {y ?? (typeof window !== 'undefined' ? window.innerHeight - 88 : 600)}px"
-    on:pointerdown={onPointerDown}
-    on:pointermove={onPointerMove}
-    on:pointerup={onPointerUp}
-    on:click={handleBadgeClick}
+    class="call-indicator-bar"
+    class:call-indicator-bar--active={isCallActive}
+    style={waveMaskUrl ? `-webkit-mask-image: url(${waveMaskUrl}); mask-image: url(${waveMaskUrl});` : ''}
+    in:fly={{ y: -96, duration: 250, easing: cubicOut }}
+    out:fly={{ y: -96, duration: 180, easing: cubicOut }}
+    on:click={handleExpand}
+    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleExpand(); }}
     role="button"
     tabindex="0"
-    in:scale={{ start: 0.8, duration: 240, easing: cubicOut }}
-    out:scale={{ start: 0.8, duration: 180, easing: cubicOut }}
     aria-label="Вернуться к звонку"
   >
-    <div class="badge-avatar">
-      <Avatar
-        contactId={$activeCall.peerId}
-        src={peerAvatar}
-        title={peerName}
-        size={36}
-        showOnline={false}
-      />
-      <div class="pulsing-ring" class:active={phase === CALL_PHASE.ACTIVE}></div>
-    </div>
+    <div class="indicator-shine" aria-hidden="true"></div>
 
-    <div class="badge-info">
-      <span class="badge-name">{peerName || 'Звонок'}</span>
-      <span class="badge-time">
-        {#if phase === CALL_PHASE.ACTIVE}
+    <button
+      type="button"
+      class="indicator-btn indicator-btn--mic"
+      class:indicator-btn--selected={muted}
+      on:click={quickMute}
+      aria-label={muted ? 'Включить микрофон' : 'Выключить микрофон'}
+    >
+      <img src={muted ? '/icons/mic-off.svg' : '/icons/mic.svg'} alt="" width="20" height="20" />
+    </button>
+
+    <div class="indicator-center">
+      <span class="indicator-title">{isGroup ? (roomName || peerName || 'Групповой звонок') : (peerName || 'Звонок')}</span>
+      <span class="indicator-time">
+        {#if isCallActive}
           {formatDuration(elapsed)}
+        {:else if phase === CALL_PHASE.OUTGOING}
+          Вызов...
         {:else}
           Подключение...
         {/if}
@@ -133,108 +101,133 @@
       </span>
     </div>
 
-    <div class="badge-actions">
-      <button
-        type="button"
-        class="badge-btn"
-        class:badge-btn--muted={muted}
-        on:pointerdown|stopPropagation
-        on:pointerup|stopPropagation
-        on:click|stopPropagation={quickMute}
-        aria-label={muted ? 'Unmute' : 'Mute'}
-      >
-        {#if muted}
-          <img src="/icons/mic-off.svg" alt="" width="16" height="16" />
-        {:else}
-          <img src="/icons/mic.svg" alt="" width="16" height="16" />
-        {/if}
-      </button>
-      <button
-        type="button"
-        class="badge-btn badge-btn--hangup"
-        on:pointerdown|stopPropagation
-        on:pointerup|stopPropagation
-        on:click|stopPropagation={quickHangup}
-        aria-label="Hang up"
-      >
-        <img src="/icons/call-end.svg" alt="" width="16" height="16" />
-      </button>
-    </div>
+    <button
+      type="button"
+      class="indicator-btn indicator-btn--hangup"
+      on:click={quickHangup}
+      aria-label="Завершить звонок"
+    >
+      <img src="/icons/call-end.svg" alt="" width="20" height="20" />
+    </button>
   </div>
 {/if}
 
 <style>
-  .floating-badge {
+  .call-indicator-bar {
     position: fixed;
-    z-index: var(--z-dock, 6);
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: var(--z-call-banner, 115);
+    min-height: calc(68px + var(--safe-top, 0px));
+    padding: calc(6px + var(--safe-top, 0px)) 12px 16px;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
-    min-height: 56px;
-    background: #1c1d24;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 28px;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--call-shine-dial);
+    background-size: 160% 160%;
+    animation: callGradientShift 12s ease-in-out infinite, waveMaskSlide 4.5s linear infinite;
+    -webkit-mask-repeat: repeat-x;
+    mask-repeat: repeat-x;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
     cursor: pointer;
-    touch-action: none;
-    min-width: 180px;
+    overflow: hidden;
     user-select: none;
-    box-sizing: border-box;
+    -webkit-user-select: none;
+    touch-action: manipulation;
   }
 
-  .badge-avatar {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: #2a2a3e;
-    background-size: cover;
-    background-position: center;
+  @keyframes waveMaskSlide {
+    0% { -webkit-mask-position: 0 0; mask-position: 0 0; }
+    100% { -webkit-mask-position: 100vw 0; mask-position: 100vw 0; }
+  }
+
+  .call-indicator-bar--active {
+    background: var(--call-shine-active);
+    background-size: 160% 160%;
+  }
+
+  .indicator-shine {
+    position: absolute;
+    inset: 0;
+    background: var(--call-shine-highlight);
+    background-size: 200% 100%;
+    animation: callShineSweep 4.5s linear infinite;
+    pointer-events: none;
+  }
+
+  .indicator-btn {
     position: relative;
-    flex-shrink: 0;
+    z-index: var(--z-base, 1);
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: visible;
+    cursor: pointer;
+    flex-shrink: 0;
+    padding: 0;
+    touch-action: manipulation;
+    transition: transform 0.12s ease, background 0.15s ease;
   }
 
-  .pulsing-ring {
-    position: absolute;
-    inset: -4px;
-    border-radius: 50%;
-    border: 2px solid transparent;
-    transition: border-color 0.3s;
+  .indicator-btn:active {
+    transform: scale(0.9);
   }
 
-  .pulsing-ring.active {
-    border-color: #22c55e;
-    animation: badgePulse 2s ease-in-out infinite;
+  .indicator-btn img {
+    filter: brightness(0) invert(1);
+    pointer-events: none;
   }
 
-  @keyframes badgePulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
+  .indicator-btn--mic {
+    background: var(--call-indicator-btn-bg, rgba(0, 0, 0, 0.26));
   }
 
-  .badge-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  .indicator-btn--selected {
+    background: var(--call-btn-selected, #ffffff);
+  }
+
+  .indicator-btn--selected img {
+    filter: brightness(0);
+  }
+
+  .indicator-btn--hangup {
+    background: var(--call-btn-negative, #ce4257);
+  }
+
+  .indicator-center {
+    position: relative;
+    z-index: var(--z-base, 1);
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 1px;
   }
 
-  .badge-name {
-    font-size: var(--font-size-subtitle-dynamic, 13px);
-    font-weight: 600;
-    color: #fff;
+  .indicator-title {
+    font-size: var(--font-size-subtitle, 13px);
+    font-weight: var(--font-weight-title, 600);
+    color: var(--call-text-primary, #ffffff);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    max-width: 100%;
   }
 
-  .badge-time {
-    font-size: var(--font-size-caption-dynamic, 11px);
-    color: rgba(255,255,255,0.5);
+  .indicator-time {
+    font-size: var(--font-size-subtitle, 13px);
+    font-weight: var(--font-weight-medium, 500);
+    color: var(--text-secondary, rgba(255, 255, 255, 0.85));
     font-variant-numeric: tabular-nums;
     display: inline-flex;
     align-items: center;
@@ -245,7 +238,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: #ff4444;
+    background: var(--call-btn-negative, #ce4257);
     margin-left: 5px;
     animation: recPulseFloating 1.2s infinite;
   }
@@ -254,29 +247,4 @@
     0%, 100% { opacity: 0.8; transform: scale(0.9); }
     50% { opacity: 1; transform: scale(1.2); }
   }
-
-  .badge-actions {
-    display: flex;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .badge-btn {
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    border: none;
-    background: rgba(255,255,255,0.10);
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: background 0.15s, transform 0.12s;
-  }
-
-  .badge-btn:active { transform: scale(0.88); }
-  .badge-btn--muted { background: rgba(239, 68, 68, 0.20); color: #ef4444; }
-  .badge-btn--hangup { background: rgba(239,68,68,0.85); }
-  .badge-btn--hangup:hover { background: #ef4444; }
 </style>
