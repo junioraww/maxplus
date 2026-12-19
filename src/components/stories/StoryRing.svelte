@@ -9,6 +9,7 @@
 
   const dispatch = createEventDispatcher();
 
+  $: ownerType = Number(preview?.owner?.type ?? 0);
   $: total = preview?.totalCount || 0;
   $: hasStory = Boolean(total > 0);
   $: read = Math.min(total, preview?.readCount || 0);
@@ -44,9 +45,8 @@
     >
       <defs>
         <linearGradient id="storyRingGrad_{size}" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#3b82f6" />
-          <stop offset="50%" stop-color="#8b5cf6" />
-          <stop offset="100%" stop-color="#ec4899" />
+          <stop offset="0%" stop-color="var(--accent-primary)" />
+          <stop offset="100%" stop-color="var(--accent-primary-hover)" />
         </linearGradient>
       </defs>
 
@@ -58,7 +58,7 @@
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke={isSegUnread ? `url(#storyRingGrad_${size})` : "rgba(142, 142, 147, 0.4)"}
+          stroke={isSegUnread ? `url(#storyRingGrad_${size})` : "var(--text-subtle)"}
           stroke-width={strokeWidth}
           stroke-linecap="round"
           stroke-dasharray="{segmentLength} {circumference - segmentLength}"
@@ -82,8 +82,9 @@
     {:else if preview?.owner}
       <Avatar
         size={hasStory ? size - (strokeWidth + 2) * 2 : size}
-        contactId={preview.owner.ownerId}
-        userId={preview.owner.ownerId}
+        chatId={ownerType !== 0 ? preview.owner.ownerId : undefined}
+        contactId={ownerType === 0 ? preview.owner.ownerId : undefined}
+        userId={ownerType === 0 ? preview.owner.ownerId : undefined}
         enableStoryRing={false}
       />
     {/if}
@@ -128,6 +129,6 @@
   }
 
   .unread-seg {
-    filter: drop-shadow(0 0 4px rgba(59, 130, 246, 0.45));
+    filter: drop-shadow(0 0 4px var(--accent-subtle-hover));
   }
 </style>

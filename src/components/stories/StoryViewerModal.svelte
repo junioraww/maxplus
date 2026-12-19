@@ -8,10 +8,13 @@
     fetchStoriesForOwner,
     markStoryAsRead,
     removeStoryLocally,
-    sortedStoriesFeed
+    sortedStoriesFeed,
+    getStoryPreviewForUser,
+    lastViewedStories
   } from "$lib/stores/stories";
   import API, { currentUser } from "$lib/stores/api";
   import { getContact, getContactDisplayName } from "$lib/stores/contacts";
+  import { getChat } from "$lib/stores/messages";
   import { getProxiedMediaUrl } from "$lib/utils/images";
   import Avatar from "$components/main/Avatar.svelte";
   import { registerBackHandler } from "$lib/utils/backButton";
@@ -55,20 +58,25 @@
 
   $: active = $activeStoryViewer;
   $: ownerId = active?.ownerId;
-  $: isMe = Number(ownerId) === Number($currentUser);
+  $: ownerType = Number(active?.ownerType ?? 0);
+  $: isMe = ownerType === 0 && Number(ownerId) === Number($currentUser);
   $: currentStory = stories[currentIndex] || null;
-  $: contactStore = ownerId ? getContact(ownerId) : null;
-  $: contact = $contactStore;
+  $: contactStore = ownerId && ownerType === 0 ? getContact(ownerId) : null;
+  $: contact = contactStore ? $contactStore : null;
+  $: chatStore = ownerId && ownerType !== 0 ? getChat(ownerId)?.chatInfo : null;
+  $: chatInfo = chatStore ? $chatStore : null;
   $: ownerTitle = isMe
     ? "Ваша история"
-    : (getContactDisplayName(contact) || contact?.name || `ID ${ownerId}`);
+    : ownerType !== 0
+      ? (chatInfo?.title || `ID ${ownerId}`)
+      : (getContactDisplayName(contact) || contact?.name || `ID ${ownerId}`);
   function describeStoryMedia(story, cache) {
     const m = story?.media;
     if (!m) return null;
 
     const isVideo = m._type === "VIDEO" || m.mediaType === "VIDEO";
     if (isVideo) {
-      const directVideoUrl = m.mp4Url || m.videoUrl || m.MP4_1080 || m.url || (m._type === "VIDEO" ? m.baseUrl : null);
+      const directVideoUrl = m.mp4Url || m.videoUrl || m.MP4_1080 || m.baseUrl || m.url;
       const posterUrl = m.thumbnailUrl || m.previewUrl || m.thumbnail || "";
       const src = m.path
         ? getProxiedMediaUrl(m.path)
@@ -151,14 +159,14 @@
   }
 
   $: if (ownerId) {
-    loadOwnerStories(ownerId);
+    loadOwnerStories(ownerId, ownerType);
   }
 
-  async function loadOwnerStories(oid) {
+  async function loadOwnerStories(oid, oType = 0) {
     stopPlayback();
     requestedVideoIds.clear();
     failedVideoIds.clear();
-    stories = await fetchStoriesForOwner($API, oid);
+    stories = await fetchStoriesForOwner($API, oid, oType);
     if (!stories || stories.length === 0) {
       handleClose();
       return;
@@ -168,7 +176,15 @@
       const idx = stories.findIndex((s) => Number(s.id) === Number(initialStoryId));
       currentIndex = idx !== -1 ? idx : 0;
     } else {
-      currentIndex = 0;
+      const preview = getStoryPreviewForUser(oid, oType);
+      const readCount = Number(preview?.readCount || 0);
+      if (readCount > 0 && readCount < stories.length) {
+        currentIndex = readCount;
+      } else {
+        const lastId = get(lastViewedStories)?.[Number(oid)];
+        const lastIdx = lastId ? stories.findIndex((s) => Number(s.id) === Number(lastId)) : -1;
+        currentIndex = lastIdx >= 0 && lastIdx + 1 < stories.length ? lastIdx + 1 : 0;
+      }
     }
   }
 
@@ -181,7 +197,7 @@
     }
     if (!currentStory) return;
 
-    markStoryAsRead($API, ownerId, currentStory.id);
+    markStoryAsRead($API, ownerId, currentStory.id, ownerType);
 
     progressRatio = 0;
     elapsedBeforePause = 0;
@@ -306,7 +322,9 @@
 
   function moveToNeighborUser(dir) {
     const feed = $sortedStoriesFeed;
-    const currentPos = feed.findIndex((p) => Number(p.owner?.ownerId) === Number(ownerId));
+    const currentPos = feed.findIndex(
+      (p) => Number(p.owner?.ownerId) === Number(ownerId) && Number(p.owner?.type ?? 0) === ownerType
+    );
     if (currentPos === -1) {
       handleClose();
       return;
@@ -314,8 +332,9 @@
     const nextPos = currentPos + dir;
     if (nextPos >= 0 && nextPos < feed.length) {
       const nextOwner = feed[nextPos].owner?.ownerId;
+      const nextType = Number(feed[nextPos].owner?.type ?? 0);
       if (nextOwner) {
-        activeStoryViewer.set({ ownerId: nextOwner, storyId: null });
+        activeStoryViewer.set({ ownerId: nextOwner, ownerType: nextType, storyId: null });
         return;
       }
     }
@@ -448,7 +467,7 @@
   async function handleSendReaction(emoji) {
     if (!currentStory?.id) return;
     try {
-      await $API.reactStory({ ownerId, type: 0 }, currentStory.id, emoji);
+      await $API.reactStory({ ownerId, type: ownerType }, currentStory.id, emoji);
     } catch (_) {}
   }
 
@@ -563,7 +582,13 @@
           role="presentation"
         >
           <div class="owner-pill">
-            <Avatar size={34} contactId={ownerId} userId={ownerId} isSelf={isMe} />
+            <Avatar
+              size={34}
+              chatId={ownerType !== 0 ? ownerId : undefined}
+              contactId={ownerType === 0 ? ownerId : undefined}
+              userId={ownerType === 0 ? ownerId : undefined}
+              isSelf={isMe}
+            />
             <span class="owner-title">{ownerTitle}</span>
           </div>
 
