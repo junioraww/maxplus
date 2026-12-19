@@ -1,76 +1,203 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { getProxiedMediaUrl } from "$lib/utils/images";
 import { CryptoPluginRegistry } from "./plugins";
+import { ensureBuiltinCryptoPlugins } from "./builtinPlugins";
 
-import { dict } from "./text-codec";
+ensureBuiltinCryptoPlugins();
 
-function ruCharIdx(cp) {
-  if (cp >= 0x0430 && cp <= 0x044F) return cp - 0x0430;
-  if (cp >= 0x0410 && cp <= 0x042F) return cp - 0x0410 + 32;
-  return -1;
+const PROTOCOL_VERSION_V2 = 1;
+const CUSTOM_CIPHER_MAGIC = 0xc0;
+
+function toUint8Array(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (Array.isArray(value)) return new Uint8Array(value);
+  return null;
 }
 
-function isRussianMarker(text) {
-  if (!text || typeof text !== "string") return false;
-  let count = 0;
-  for (let i = 0; i < text.length; i++) {
-    const cp = text.charCodeAt(i);
-    if (cp === 32) continue;
-    const idx = ruCharIdx(cp);
-    if (idx < 0) return false;
-    if (count < 4 && (idx & 1) !== 0) return false;
-    count++;
+function isV2PacketBytes(bytes) {
+  return Boolean(bytes && bytes.length > 0 && ((bytes[0] >> 6) & 0x03) === PROTOCOL_VERSION_V2);
+}
+
+export function packCustomCipherEnvelope(cipherId, payloadBytes) {
+  const idBytes = new TextEncoder().encode(String(cipherId));
+  if (idBytes.length === 0 || idBytes.length > 0xffff) {
+    throw new Error(`Invalid cipher id length for "${cipherId}"`);
   }
-  return count >= 6;
+  const body = toUint8Array(payloadBytes) || new TextEncoder().encode(String(payloadBytes ?? ""));
+  const out = new Uint8Array(3 + idBytes.length + body.length);
+  out[0] = CUSTOM_CIPHER_MAGIC;
+  out[1] = (idBytes.length >> 8) & 0xff;
+  out[2] = idBytes.length & 0xff;
+  out.set(idBytes, 3);
+  out.set(body, 3 + idBytes.length);
+  return out;
+}
+
+export function unpackCustomCipherEnvelope(bytes) {
+  if (!bytes || bytes.length < 4 || bytes[0] !== CUSTOM_CIPHER_MAGIC) return null;
+  const idLen = (bytes[1] << 8) | bytes[2];
+  if (idLen === 0 || 3 + idLen > bytes.length) return null;
+  const cipherId = new TextDecoder().decode(bytes.subarray(3, 3 + idLen));
+  const payloadBytes = bytes.subarray(3 + idLen);
+  return { cipherId, payloadBytes };
+}
+
+export function resolveChatCryptoConfig(settings = null) {
+  ensureBuiltinCryptoPlugins();
+  const s = settings || {};
+  const hasSession = Boolean(s?.session?.shared_secret || s?.session?.fingerprint || s?.keys?.current);
+  const password = s?.password || null;
+  const hasPassword = Boolean(password);
+  const isE2eActive = Boolean(hasSession || hasPassword);
+
+  const rawCipher = s?.cipher || "v1";
+  const cipherId = rawCipher === "v2" ? "v1" : rawCipher;
+  const cipherMeta = CryptoPluginRegistry.getCipherMeta(cipherId);
+  const cipherMissing = Boolean(cipherId && cipherId !== "v1" && !cipherMeta);
+
+  const explicitObf = s?.obfs ?? s?.obfuscation;
+  let defaultE2eObf = "none";
+  if (isE2eActive) {
+    if (CryptoPluginRegistry.hasObfuscator("ru")) {
+      defaultE2eObf = "ru";
+    } else {
+      const firstActive = CryptoPluginRegistry.listObfuscators({ includeNone: false })[0];
+      defaultE2eObf = firstActive?.id || "none";
+    }
+  }
+  const rawObf = explicitObf ?? defaultE2eObf;
+  const obf = rawObf || "none";
+  const obfMeta = CryptoPluginRegistry.getObfuscatorMeta(obf);
+  const obfMissing = Boolean(obf && obf !== "none" && !obfMeta);
+  const hasObf = Boolean(obf && obf !== "none");
+
+  return {
+    hasSession,
+    password,
+    hasPassword,
+    isE2eActive,
+    cipherId,
+    cipherMeta,
+    cipherMissing,
+    obf,
+    obfMeta,
+    obfMissing,
+    hasObf,
+    isActive: Boolean(isE2eActive || hasObf || (cipherId && cipherId !== "v1")),
+  };
+}
+
+async function prepareMatchingObfuscators(texts, { onlyNonNative = false } = {}) {
+  const entries = CryptoPluginRegistry.listObfuscators({ includeHidden: true, includeNone: false });
+  const tasks = [];
+  for (const entry of entries) {
+    if (onlyNonNative && entry.native) continue;
+    if (typeof entry.prepare !== "function") continue;
+    const anyCandidate = entry.quickCheck
+      ? texts.some((t) => typeof t === "string" && entry.quickCheck(t))
+      : texts.length > 0;
+    if (anyCandidate) {
+      tasks.push(entry.prepare().catch(() => {}));
+    }
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
 }
 
 export async function detectObfuscation(text) {
   if (!text || typeof text !== "string") return null;
+  ensureBuiltinCryptoPlugins();
+  await prepareMatchingObfuscators([text]);
 
   const pluginMatch = CryptoPluginRegistry.findObfuscator(text);
   if (pluginMatch) {
-    return { name: pluginMatch.name, plugin: true };
-  }
-
-  if (isRussianMarker(text)) {
-    return { name: "ru", plugin: false };
-  }
-
-  try {
-    const detected = await invoke("detect_obfuscation", { text });
-    return detected ? { name: detected, plugin: false } : null;
-  } catch {
-    // Non-Tauri fallback (e.g. unit tests with synthetic dictionary)
-  }
-
-  const model = dict.getCachedDictionary();
-  if (model?.vocab && Array.isArray(model.vocab) && text.includes(" ")) {
-    const words = text
-      .trim()
-      .split(/\s+/)
-      .map((w) => w.replace(/[^а-яА-ЯёЁa-zA-Z]/g, "").toLowerCase().replace(/ё/g, "е"))
-      .filter(Boolean);
-    if (words.length >= 3) {
-      const vocabSet = model._vocabSet || (model._vocabSet = new Set(model.vocab));
-      if (words.every((w) => vocabSet.has(w))) {
-        return { name: "words", plugin: false };
-      }
-    }
+    const isBuiltin = Boolean(pluginMatch.meta?.native || pluginMatch.meta?.builtin);
+    return { name: pluginMatch.name, plugin: !isBuiltin };
   }
 
   return null;
 }
 
 export async function obfuscate(bytesOrText, obfuscatorName) {
+  ensureBuiltinCryptoPlugins();
   if (CryptoPluginRegistry.hasObfuscator(obfuscatorName)) {
-    const handler = CryptoPluginRegistry.getObfuscator(obfuscatorName);
-    return handler.obfuscate(bytesOrText);
+    const meta = CryptoPluginRegistry.getObfuscatorMeta(obfuscatorName);
+    return meta.handler.obfuscate(bytesOrText);
   }
   return bytesOrText;
 }
 
+function makeDecryptedErrorDto(rawText, obfName, err) {
+  const errMsg = String(err?.message || err || "Decryption error");
+  return {
+    text: `<b style="color:#f66">Ошибка!</b> ${errMsg}`,
+    obf: obfName || null,
+    is_encrypted: true,
+    media: null,
+    media_list: [],
+    is_handshake_request: false,
+    is_handshake_accept: false,
+    handshake_data: null,
+    error: errMsg,
+    raw_text: rawText,
+  };
+}
+
+async function decryptCustomCipherItem(envelope, obfName, msg, account, chatId, password) {
+  const cipherHandler = CryptoPluginRegistry.getCipher(envelope.cipherId);
+  if (!cipherHandler || typeof cipherHandler.decrypt !== "function") {
+    return makeDecryptedErrorDto(
+      msg.text,
+      obfName,
+      `Алгоритм шифрования "${envelope.cipherId}" не найден (плагин не установлен или отключен)`
+    );
+  }
+  try {
+    const dec = await cipherHandler.decrypt(envelope.payloadBytes, {
+      account: Number(account),
+      chatId: Number(chatId),
+      msg,
+      password: password || null,
+    });
+    if (typeof dec === "string") {
+      return {
+        text: dec,
+        obf: obfName || null,
+        cipher: envelope.cipherId,
+        is_encrypted: true,
+        media: null,
+        media_list: [],
+        is_handshake_request: false,
+        is_handshake_accept: false,
+        handshake_data: null,
+        error: null,
+      };
+    }
+    return {
+      text: String(dec?.text ?? ""),
+      obf: obfName || null,
+      cipher: envelope.cipherId,
+      is_encrypted: dec?.is_encrypted ?? true,
+      media: dec?.media || null,
+      media_list: Array.isArray(dec?.media_list) ? dec.media_list : [],
+      is_handshake_request: Boolean(dec?.is_handshake_request),
+      is_handshake_accept: Boolean(dec?.is_handshake_accept),
+      handshake_data: dec?.handshake_data || null,
+      error: dec?.error || null,
+    };
+  } catch (e) {
+    return makeDecryptedErrorDto(msg.text, obfName, e);
+  }
+}
+
 export async function batchDecrypt(account, chatId, messages, password = null) {
   if (!messages || !messages.length) return {};
+  ensureBuiltinCryptoPlugins();
 
   const payloadMessages = messages.map((m) => ({
     id: m.id,
@@ -99,53 +226,124 @@ export async function batchDecrypt(account, chatId, messages, password = null) {
     }
   }
 
-  const pluginPromises = [];
-  for (const msg of messages) {
-    const msgId = String(msg.id);
-    if (rustDecrypted[msgId]) continue;
+  const remaining = messages.filter((m) => !rustDecrypted[String(m.id)]);
+  if (remaining.length === 0) return rustDecrypted;
 
-    const pluginMatch = CryptoPluginRegistry.findObfuscator(msg.text);
-    if (pluginMatch) {
-      pluginPromises.push(
-        (async () => {
-          try {
-            const text = await pluginMatch.handler.deobfuscate(msg.text);
-            return [
-              msgId,
-              {
-                text,
-                obf: pluginMatch.name,
-                is_encrypted: true,
-                media: null,
-                is_handshake_request: false,
-                is_handshake_accept: false,
-                handshake_data: null,
-                error: null,
-              },
-            ];
-          } catch (e) {
-            return [
-              msgId,
-              {
-                text: String(msg.text),
-                obf: pluginMatch.name,
-                is_encrypted: true,
-                media: null,
-                is_handshake_request: false,
-                is_handshake_accept: false,
-                handshake_data: null,
-                error: String(e),
-              },
-            ];
+  await prepareMatchingObfuscators(
+    remaining.map((m) => m.text),
+    { onlyNonNative: true }
+  );
+
+  const v2RawItems = [];
+  const customCipherTasks = [];
+  const msgById = new Map(remaining.map((m) => [String(m.id), m]));
+
+  // 1) JS/WASM obfuscator plugins
+  const unresolvedAfterJsObf = [];
+  for (const msg of remaining) {
+    const msgId = String(msg.id);
+    const pluginMatch = CryptoPluginRegistry.findObfuscator(msg.text, { onlyNonNative: true });
+    if (!pluginMatch) {
+      unresolvedAfterJsObf.push(msg);
+      continue;
+    }
+
+    try {
+      const recovered = await pluginMatch.handler.deobfuscate(msg.text);
+      const bytes = toUint8Array(recovered);
+      if (bytes) {
+        if (isV2PacketBytes(bytes)) {
+          v2RawItems.push({
+            id: msg.id,
+            bytes: Array.from(bytes),
+            obf: pluginMatch.name,
+            time: msg.time || msg.created_at || null,
+          });
+        } else {
+          const envelope = unpackCustomCipherEnvelope(bytes);
+          if (envelope) {
+            customCipherTasks.push({ msgId, msg, obfName: pluginMatch.name, envelope });
+          } else {
+            rustDecrypted[msgId] = {
+              text: new TextDecoder().decode(bytes),
+              obf: pluginMatch.name,
+              is_encrypted: true,
+              media: null,
+              media_list: [],
+              is_handshake_request: false,
+              is_handshake_accept: false,
+              handshake_data: null,
+              error: null,
+            };
           }
-        })()
-      );
+        }
+      } else {
+        rustDecrypted[msgId] = {
+          text: String(recovered ?? ""),
+          obf: pluginMatch.name,
+          is_encrypted: true,
+          media: null,
+          media_list: [],
+          is_handshake_request: false,
+          is_handshake_accept: false,
+          handshake_data: null,
+          error: null,
+        };
+      }
+    } catch (e) {
+      rustDecrypted[msgId] = {
+        text: String(msg.text),
+        obf: pluginMatch.name,
+        is_encrypted: true,
+        media: null,
+        media_list: [],
+        is_handshake_request: false,
+        is_handshake_accept: false,
+        handshake_data: null,
+        error: String(e),
+      };
     }
   }
 
-  if (pluginPromises.length > 0) {
-    const pluginResults = await Promise.all(pluginPromises);
-    for (const [id, dto] of pluginResults) {
+  // 2) If custom ciphers are installed, check if any remaining messages are raw-b64 custom-cipher envelopes
+  const hasCustomCiphers = CryptoPluginRegistry.listCiphers({ includeHidden: true }).some((c) => !c.native);
+  if (hasCustomCiphers && unresolvedAfterJsObf.length > 0) {
+    const noneHandler = CryptoPluginRegistry.getObfuscator("none");
+    if (noneHandler) {
+      for (const m of unresolvedAfterJsObf) {
+        const msgId = String(m.id);
+        if (typeof m.text !== "string") continue;
+        try {
+          const b = noneHandler.deobfuscate(m.text);
+          const envelope = unpackCustomCipherEnvelope(b);
+          if (envelope) {
+            customCipherTasks.push({ msgId, msg: m, obfName: null, envelope });
+          }
+        } catch {}
+      }
+    }
+  }
+
+  // 3) Single-IPC batch decrypt for all JS/WASM-recovered V2 packets
+  if (v2RawItems.length > 0) {
+    const v2Decoded = await invoke("batch_decrypt_v2_bytes", {
+      account: Number(account),
+      chatId: Number(chatId),
+      items: v2RawItems,
+      password: password || null,
+    });
+    Object.assign(rustDecrypted, v2Decoded);
+  }
+
+  // 4) Decrypt custom-cipher envelopes
+  if (customCipherTasks.length > 0) {
+    const resolved = await Promise.all(
+      customCipherTasks.map(async ({ msgId, msg, obfName, envelope }) => [
+        msgId,
+        await decryptCustomCipherItem(envelope, obfName, msg, account, chatId, password),
+      ])
+    );
+    for (const [id, dto] of resolved) {
       rustDecrypted[id] = dto;
     }
   }
@@ -162,17 +360,62 @@ export async function encryptMessage({
   password = null,
   useSession = false,
   obf = null,
+  cipher = null,
 }) {
-  return invoke("encrypt_message", {
-    account: Number(account),
-    chatId: Number(chatId),
-    text,
-    media: media || null,
-    mediaList: Array.isArray(mediaList) && mediaList.length > 0 ? mediaList : null,
-    password: password || null,
-    useSession: Boolean(useSession),
-    obf: obf || null,
-  });
+  ensureBuiltinCryptoPlugins();
+  const rawCipher = cipher || "v1";
+  const targetCipher = rawCipher === "v2" ? "v1" : rawCipher;
+  const targetObf = obf || "none";
+  const obfMeta = CryptoPluginRegistry.getObfuscatorMeta(targetObf);
+  const isNativeObf = targetObf === "none" || Boolean(obfMeta?.native);
+
+  if (targetCipher === "v1" && isNativeObf) {
+    return invoke("encrypt_message", {
+      account: Number(account),
+      chatId: Number(chatId),
+      text,
+      media: media || null,
+      mediaList: Array.isArray(mediaList) && mediaList.length > 0 ? mediaList : null,
+      password: password || null,
+      useSession: Boolean(useSession),
+      obf: targetObf,
+    });
+  }
+
+  let packetBytes;
+  if (targetCipher === "v1") {
+    const rawArr = await invoke("pack_message_v2_bytes", {
+      account: Number(account),
+      chatId: Number(chatId),
+      text,
+      media: media || null,
+      mediaList: Array.isArray(mediaList) && mediaList.length > 0 ? mediaList : null,
+      password: password || null,
+      useSession: Boolean(useSession),
+    });
+    packetBytes = toUint8Array(rawArr);
+  } else {
+    const cipherMeta = CryptoPluginRegistry.getCipherMeta(targetCipher);
+    if (!cipherMeta || typeof cipherMeta.encrypt !== "function") {
+      throw new Error(`Алгоритм шифрования "${targetCipher}" не найден или отключен`);
+    }
+    const rawCipherOut = await cipherMeta.encrypt(
+      {
+        text,
+        media: media || null,
+        mediaList: Array.isArray(mediaList) && mediaList.length > 0 ? mediaList : null,
+        password: password || null,
+        useSession: Boolean(useSession),
+      },
+      { account: Number(account), chatId: Number(chatId) }
+    );
+    packetBytes = packCustomCipherEnvelope(targetCipher, rawCipherOut);
+  }
+
+  if (targetObf !== "none" && !obfMeta) {
+    throw new Error(`Плагин маскировки "${targetObf}" не найден или отключен`);
+  }
+  return obfuscate(packetBytes, targetObf);
 }
 
 const DECOY_BASENAMES = [

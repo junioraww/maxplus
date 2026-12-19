@@ -44,7 +44,7 @@
   import { openVideoCropModal, closeVideoCropModal } from "$lib/stores/videoCrop";
   import { encodeAudioBufferToOggOpus } from "$lib/utils/audioEncoder";
   import { safetyLockouts, isChatSafetyLocked } from "$lib/stores/e2eSafety";
-  import { encryptMessage } from "$lib/crypto/messages";
+  import { encryptMessage, resolveChatCryptoConfig } from "$lib/crypto/messages";
   import { setDecodedMessage } from "$lib/crypto/messageCache";
   import { getCurrentAccount } from "$lib/stores/accounts";
   import { pickFile, pickMedia } from "$lib/utils/filePicker";
@@ -739,10 +739,8 @@
   function getAttachCryptoSignature() {
     const s = get(chatSettings) || {};
     const sessionKey = s?.session?.shared_secret || "";
-    const hasSession = Boolean(sessionKey);
-    const password = s?.password || "";
-    const obf = s?.obfs ?? s?.obfuscation ?? (hasSession || password ? "ru" : "none");
-    return `${hasSession}|${sessionKey}|${password}|${obf}`;
+    const cfg = resolveChatCryptoConfig(s);
+    return `${cfg.hasSession}|${sessionKey}|${cfg.password || ""}|${cfg.obf}|${cfg.cipherId}`;
   }
 
   function canReuseUploadedAttach(attach, cryptoSig) {
@@ -775,11 +773,7 @@
   }
 
   function isChatEncryptedOrObf() {
-    const s = $chatSettings || {};
-    const hasSession = Boolean(s?.keys?.current || s?.session);
-    const hasPass = Boolean(s?.password);
-    const obf = s?.obfs ?? s?.obfuscation ?? (hasSession || hasPass ? "ru" : "none");
-    return Boolean(hasSession || hasPass || (obf && obf !== "none"));
+    return resolveChatCryptoConfig($chatSettings || {}).isActive;
   }
 
   export async function sendBackgroundPhoto({ path, dim = 0.2, blur = 0, parallax = false, offsetX = 0 }) {
@@ -952,16 +946,12 @@
       }
 
       try {
-        const s = get(chatSettings) || {};
-        const hasSession = Boolean(s?.session?.shared_secret);
-        const password = s?.password;
-        const isE2eActive = Boolean(hasSession || password);
-        const obf = s?.obfs ?? s?.obfuscation ?? (isE2eActive ? "ru" : "none");
-        const hasObf = Boolean(obf && obf !== "none");
+        const cfg = resolveChatCryptoConfig(get(chatSettings) || {});
+        const { hasSession, password, obf, cipherId, isActive } = cfg;
 
         let finalEditText = textToSend;
         let plainEntry = null;
-        if (isE2eActive || hasObf) {
+        if (isActive) {
           const account = await getCurrentAccount();
           finalEditText = await encryptMessage({
             account: Number(account?.id || 0),
@@ -972,6 +962,7 @@
             password,
             useSession: hasSession,
             obf,
+            cipher: cipherId,
           });
           plainEntry = {
             text: textToSend,
@@ -979,6 +970,7 @@
             media_list: editMediaDescriptors,
             is_encrypted: true,
             obf,
+            cipher: cipherId,
             error: null,
           };
         }

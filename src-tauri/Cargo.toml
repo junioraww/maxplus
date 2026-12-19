@@ -62,6 +62,7 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 lz4_flex = { version = "0.11", default-features = false, features = ["frame"] }
 yawc = { version = "0.2", default-features = false, features = ["rustls-aws-lc-rs"] }
 rquickjs = { version = "0.15", features = ["loader"] }
+wasmi = { version = "0.40", default-features = false }
 
 [profile.dev]
 incremental = true

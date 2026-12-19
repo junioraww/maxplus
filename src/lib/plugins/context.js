@@ -22,7 +22,7 @@ import API, {
 import Session, { openChat, closeChat, openSettingsPage, closeSettingsPage } from '$lib/stores/session';
 import { panelConfig, registerPluginPanelItem, unregisterPluginPanelItem } from '$lib/stores/panel';
 import { getEncryptionInfo } from '$lib/crypto/asymmetric';
-import { encryptMessage, obfuscate } from '$lib/crypto/messages';
+import { encryptMessage, obfuscate, resolveChatCryptoConfig } from '$lib/crypto/messages';
 import { getChatSettings } from '$lib/stores/messages';
 import { getChatListSummaries } from '$lib/utils/chatMeta';
 import { getCurrentAccount } from '$lib/stores/accounts';
@@ -46,6 +46,7 @@ import { encodeStegoMessage, parseStegoColors, rgbToHex, hexToRgb, getContrastSt
 import { registerCamouflagePluginApp, unregisterCamouflagePluginApp } from '$lib/camouflage/store';
 import { openSheet, openScreen, openDialog, dismissLayer } from '$lib/services/layerManager';
 import { authenticateHardware, checkHardwareBiometry } from '$lib/services/hardwareSecurity';
+import { getPluginFileBytes, loadPluginWasm, createWasmCodecBridge } from './wasm';
 
 async function fetchAsset(url, options = {}) {
   const { sha256, type = 'text', headers, mode } = options;
@@ -165,7 +166,7 @@ function removeCSS(el) {
   el?.parentNode?.removeChild(el);
 }
 
-export function buildPluginContext(manifest, pluginId) {
+export function buildPluginContext(manifest, pluginId, files = null) {
   let disposed = false;
   let settingsRegistered = false;
   const styleHandles = [];
@@ -173,6 +174,11 @@ export function buildPluginContext(manifest, pluginId) {
   const eventBindings = [];
   const portalLayerIds = new Set();
   const messageCardIds = new Set();
+  const obfuscatorIds = new Set();
+  const removedBuiltinObfuscators = new Map();
+  const cipherIds = new Set();
+  const removedBuiltinCiphers = new Map();
+  const extensionIds = new Set();
   const panelTabIds = new Set();
   const granted = new Set(manifest.permissions || []);
 
@@ -182,10 +188,24 @@ export function buildPluginContext(manifest, pluginId) {
     }
   };
 
+  const namespaceId = (localId) => {
+    const raw = String(localId || '').trim();
+    if (!raw) throw new Error(`[plugin:${pluginId}] Id cannot be empty`);
+    return raw.startsWith(`${pluginId}:`) ? raw : `${pluginId}:${raw}`;
+  };
+
   const ctx = {
     manifest,
     pluginId,
     isDev: Boolean(import.meta.env.DEV),
+
+    getFileBytes(path) {
+      return getPluginFileBytes(files, path, pluginId);
+    },
+
+    async loadWasm(path, imports = {}) {
+      return loadPluginWasm(files, path, imports, pluginId);
+    },
 
     get stores() {
       check('stores:read', 'ctx.stores');
@@ -558,7 +578,118 @@ export function buildPluginContext(manifest, pluginId) {
     get crypto() {
       check('crypto', 'ctx.crypto');
       return {
-        ...CryptoPluginRegistry,
+        registerObfuscator(localId, handler) {
+          if (disposed) return null;
+          const fullId = namespaceId(localId);
+          CryptoPluginRegistry.registerObfuscator(fullId, { ...handler, pluginId, native: false });
+          obfuscatorIds.add(fullId);
+          return fullId;
+        },
+        async registerWasmObfuscator(localId, wasmPath, meta = {}) {
+          if (disposed) return null;
+          const { exports } = await loadPluginWasm(files, wasmPath, meta.imports || {}, pluginId);
+          const bridge = createWasmCodecBridge(exports);
+          const fullId = namespaceId(localId);
+          const handler = {
+            ...meta,
+            pluginId,
+            native: false,
+            wasmPath,
+            detect: (text) => bridge.callDetect(text),
+            obfuscate: (bytesOrText) => bridge.callObfuscate(bytesOrText),
+            deobfuscate: (text) => bridge.callDeobfuscate(text),
+          };
+          CryptoPluginRegistry.registerObfuscator(fullId, handler);
+          obfuscatorIds.add(fullId);
+          return fullId;
+        },
+        unregisterObfuscator(id) {
+          const rawId = String(id || '').trim();
+          if (!rawId) return false;
+          const namespaced = namespaceId(rawId);
+          if (obfuscatorIds.has(namespaced)) {
+            obfuscatorIds.delete(namespaced);
+            return CryptoPluginRegistry.unregisterObfuscator(namespaced);
+          }
+          const meta = CryptoPluginRegistry.getObfuscatorMeta(rawId);
+          if (meta?.native) {
+            if (!removedBuiltinObfuscators.has(rawId)) {
+              removedBuiltinObfuscators.set(rawId, meta.handler);
+            }
+            return CryptoPluginRegistry.unregisterObfuscator(rawId);
+          }
+          return false;
+        },
+        hideObfuscator(id) {
+          CryptoPluginRegistry.setObfuscatorHidden(id, true);
+        },
+        showObfuscator(id) {
+          CryptoPluginRegistry.setObfuscatorHidden(id, false);
+        },
+        getObfuscator: CryptoPluginRegistry.getObfuscator,
+        getObfuscatorMeta: CryptoPluginRegistry.getObfuscatorMeta,
+        hasObfuscator: CryptoPluginRegistry.hasObfuscator,
+        listObfuscators: CryptoPluginRegistry.listObfuscators,
+        findObfuscator: CryptoPluginRegistry.findObfuscator,
+
+        registerCipher(localId, handler) {
+          if (disposed) return null;
+          const fullId = namespaceId(localId);
+          CryptoPluginRegistry.registerCipher(fullId, { ...handler, pluginId, native: false });
+          cipherIds.add(fullId);
+          return fullId;
+        },
+        unregisterCipher(id) {
+          const rawId = String(id || '').trim();
+          if (!rawId) return false;
+          const namespaced = namespaceId(rawId);
+          if (cipherIds.has(namespaced)) {
+            cipherIds.delete(namespaced);
+            return CryptoPluginRegistry.unregisterCipher(namespaced);
+          }
+          const meta = CryptoPluginRegistry.getCipherMeta(rawId);
+          if (meta?.native) {
+            if (!removedBuiltinCiphers.has(rawId)) {
+              removedBuiltinCiphers.set(rawId, meta.handler);
+            }
+            return CryptoPluginRegistry.unregisterCipher(rawId);
+          }
+          return false;
+        },
+        getCipher: CryptoPluginRegistry.getCipher,
+        getCipherMeta: CryptoPluginRegistry.getCipherMeta,
+        hasCipher: CryptoPluginRegistry.hasCipher,
+        listCiphers: CryptoPluginRegistry.listCiphers,
+
+        registerExtension(localId, handler) {
+          if (disposed) return null;
+          const fullId = namespaceId(localId);
+          CryptoPluginRegistry.registerExtension(fullId, handler);
+          extensionIds.add(fullId);
+          return fullId;
+        },
+        unregisterExtension(id) {
+          const fullId = namespaceId(id);
+          if (!extensionIds.has(fullId)) return false;
+          extensionIds.delete(fullId);
+          return CryptoPluginRegistry.unregisterExtension(fullId);
+        },
+        getExtension: CryptoPluginRegistry.getExtension,
+
+        registerMessageCard(cardId, handler) {
+          const fullId = namespaceId(cardId);
+          CryptoPluginRegistry.registerMessageCard(fullId, handler);
+          messageCardIds.add(fullId);
+          return fullId;
+        },
+        unregisterMessageCard(cardId) {
+          const fullId = namespaceId(cardId);
+          if (!messageCardIds.has(fullId)) return;
+          CryptoPluginRegistry.unregisterMessageCard(fullId);
+          messageCardIds.delete(fullId);
+        },
+        findMessageCard: CryptoPluginRegistry.findMessageCard,
+
         async getChatEncryptionInfo(chatId) {
           const acc = await getCurrentAccount().catch(() => null);
           const accId = acc?.id ?? acc;
@@ -569,23 +700,22 @@ export function buildPluginContext(manifest, pluginId) {
           check('api:call', 'ctx.crypto.sendEncryptedMessage()');
           const cid = Number(chatId);
           const settings = get(getChatSettings(cid)) || {};
-          const hasSession = Boolean(settings?.keys?.current || settings?.session);
-          const password = settings?.password || null;
-          const obf = settings?.obfs || 'ru';
+          const cfg = resolveChatCryptoConfig(settings);
 
           let payloadText = String(plaintext ?? '');
-          if (!hasSession && !password && CryptoPluginRegistry.hasObfuscator(obf)) {
-            payloadText = await obfuscate(payloadText, obf);
-          } else {
+          if (!cfg.isE2eActive && cfg.cipherId === 'v1' && cfg.hasObf && CryptoPluginRegistry.hasObfuscator(cfg.obf)) {
+            payloadText = await obfuscate(payloadText, cfg.obf);
+          } else if (cfg.isActive) {
             const acc = await getCurrentAccount().catch(() => null);
             payloadText = await encryptMessage({
               account: Number(acc?.id ?? acc ?? 0),
               chatId: cid,
               text: payloadText,
               media: null,
-              password,
-              useSession: hasSession,
-              obf,
+              password: cfg.password,
+              useSession: cfg.hasSession,
+              obf: cfg.obf,
+              cipher: cfg.cipherId,
             });
           }
           return get(API).sendMessage(payloadText, cid, params);
@@ -719,6 +849,30 @@ export function buildPluginContext(manifest, pluginId) {
         CryptoPluginRegistry.unregisterMessageCard(cardId);
       }
       messageCardIds.clear();
+      for (const obfId of obfuscatorIds) {
+        CryptoPluginRegistry.unregisterObfuscator(obfId);
+      }
+      obfuscatorIds.clear();
+      for (const [builtinId, handler] of removedBuiltinObfuscators.entries()) {
+        if (!CryptoPluginRegistry.hasObfuscator(builtinId)) {
+          CryptoPluginRegistry.registerObfuscator(builtinId, handler);
+        }
+      }
+      removedBuiltinObfuscators.clear();
+      for (const cipherId of cipherIds) {
+        CryptoPluginRegistry.unregisterCipher(cipherId);
+      }
+      cipherIds.clear();
+      for (const [builtinId, handler] of removedBuiltinCiphers.entries()) {
+        if (!CryptoPluginRegistry.hasCipher(builtinId)) {
+          CryptoPluginRegistry.registerCipher(builtinId, handler);
+        }
+      }
+      removedBuiltinCiphers.clear();
+      for (const extId of extensionIds) {
+        CryptoPluginRegistry.unregisterExtension(extId);
+      }
+      extensionIds.clear();
       for (const tabId of panelTabIds) {
         unregisterPluginPanelItem(tabId);
       }

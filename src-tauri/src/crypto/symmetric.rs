@@ -2,7 +2,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use aws_lc_rs::{hkdf, hmac};
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
-    ChaCha20Poly1305, Key, Nonce, XChaCha20Poly1305, XNonce,
+    Key, XChaCha20Poly1305, XNonce,
 };
 use zeroize::Zeroizing;
 
@@ -77,48 +77,6 @@ pub fn derive_key(password: &str, salt: &[u8]) -> Result<[u8; 32], String> {
     Ok(*key)
 }
 
-pub fn encrypt(
-    key: &[u8; 32],
-    nonce: &[u8; 12],
-    plaintext: &[u8],
-    aad: Option<&[u8]>,
-) -> Result<Vec<u8>, String> {
-    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
-    let n = Nonce::from(*nonce);
-
-    match aad {
-        Some(ad) => {
-            let payload = Payload {
-                msg: plaintext,
-                aad: ad,
-            };
-            cipher.encrypt(&n, payload).map_err(|e| e.to_string())
-        }
-        None => cipher.encrypt(&n, plaintext).map_err(|e| e.to_string()),
-    }
-}
-
-pub fn decrypt(
-    key: &[u8; 32],
-    nonce: &[u8; 12],
-    ciphertext: &[u8],
-    aad: Option<&[u8]>,
-) -> Result<Vec<u8>, String> {
-    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
-    let n = Nonce::from(*nonce);
-
-    match aad {
-        Some(ad) => {
-            let payload = Payload {
-                msg: ciphertext,
-                aad: ad,
-            };
-            cipher.decrypt(&n, payload).map_err(|e| e.to_string())
-        }
-        None => cipher.decrypt(&n, ciphertext).map_err(|e| e.to_string()),
-    }
-}
-
 pub fn encrypt_xchacha(
     key: &[u8; 32],
     nonce: &[u8; 24],
@@ -168,12 +126,12 @@ mod tests {
     #[test]
     fn test_symmetric_roundtrip() {
         let key = [42u8; 32];
-        let nonce = [7u8; 12];
+        let nonce = [7u8; 24];
         let plaintext = b"synthetic test message payload";
-        let encrypted = encrypt(&key, &nonce, plaintext, None).unwrap();
+        let encrypted = encrypt_xchacha(&key, &nonce, plaintext, None).unwrap();
         assert_ne!(encrypted, plaintext);
 
-        let decrypted = decrypt(&key, &nonce, &encrypted, None).unwrap();
+        let decrypted = decrypt_xchacha(&key, &nonce, &encrypted, None).unwrap();
         assert_eq!(decrypted, plaintext);
     }
 
@@ -181,11 +139,11 @@ mod tests {
     fn test_symmetric_wrong_key() {
         let key = [42u8; 32];
         let wrong_key = [43u8; 32];
-        let nonce = [7u8; 12];
+        let nonce = [7u8; 24];
         let plaintext = b"synthetic test message";
-        let encrypted = encrypt(&key, &nonce, plaintext, None).unwrap();
+        let encrypted = encrypt_xchacha(&key, &nonce, plaintext, None).unwrap();
 
-        let result = decrypt(&wrong_key, &nonce, &encrypted, None);
+        let result = decrypt_xchacha(&wrong_key, &nonce, &encrypted, None);
         assert!(result.is_err());
     }
 
