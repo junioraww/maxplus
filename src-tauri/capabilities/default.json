@@ -18,6 +18,7 @@
     "notification:default",
     "deep-link:default",
     "gallery:default",
+    "media-player:default",
     "biometry:default",
     {
       "identifier": "biometry:allow-get-data",

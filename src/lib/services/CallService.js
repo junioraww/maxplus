@@ -21,6 +21,7 @@ import { getCurrentAccount, getDevice } from '$lib/stores/accounts';
 import { initHandshake, acceptHandshake, processAccept } from '$lib/crypto/asymmetric';
 import { dismissRequest } from '$components/ChatWindow/e2e';
 import { startIncomingRingtone, startOutgoingRingback, stopCallAudio, playRejectionTone } from '$lib/services/callAudio';
+import { pauseCurrentMedia } from '$lib/stores/mediaPlayback';
 import { showDesktopCallNotification, cancelDesktopCallNotification, isChatMuted } from '$lib/utils/notifications';
 import { getContactDirect } from '$lib/stores/contacts';
 import { NativeRustPeerConnection } from '$lib/services/NativeRustPeerConnection';
@@ -2012,7 +2013,9 @@ class MaxCallSession {
     const conn = pc.connectionState;
     if (conn === 'connected' || ice === 'connected' || ice === 'completed') {
       const cur = get(activeCall);
-      if (cur.phase !== CALL_PHASE.ACTIVE) {
+      // Do not mark an outgoing ringing call as ACTIVE on p2pRelay ICE connect;
+      // wait for accepted-call (#onAcceptedCall) from the remote peer.
+      if (cur.phase === CALL_PHASE.CONNECTING) {
         log('Call marked ACTIVE through transport connection state');
         this.#onCallActivated();
       }
@@ -2377,8 +2380,11 @@ class MaxCallSession {
           stopCallAudio();
           this.#onCallActivated();
         } else if (type === 'answer') {
-          stopCallAudio();
-          this.#onCallActivated();
+          const isRelayPreAnswer = Boolean(signal.sdp?.p2pRelay) || msg.peerId?.type === 'WEB_TRANSPORT';
+          if (!isRelayPreAnswer && get(activeCall).phase !== CALL_PHASE.OUTGOING) {
+            stopCallAudio();
+            this.#onCallActivated();
+          }
         }
       }
 
@@ -2722,7 +2728,7 @@ class MaxCallSession {
             const facingConstraint = { ideal: this.#cameraFacing || 'user' };
             try {
               this.#cameraStream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: facingConstraint, width: { ideal: 1280 }, height: { ideal: 720 } },
+                video: { facingMode: facingConstraint, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
                 audio: false,
               });
             } catch {
@@ -2876,7 +2882,7 @@ class MaxCallSession {
 
         try {
           newStream = await navigator.mediaDevices.getUserMedia({
-            video: { ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 } },
+            video: { ...videoConstraint, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
             audio: false,
           });
         } catch {
@@ -3388,6 +3394,7 @@ export const CallService = {
       log('begin_call response:', resp);
       const endpoint = this._extractEndpoint(resp);
       if (!endpoint) throw new Error('No ws2 endpoint in response');
+      pauseCurrentMedia();
       startOutgoingRingback();
       const convParams = this._extractConvParams(resp);
       const session = new MaxCallSession();
@@ -3445,6 +3452,7 @@ export const CallService = {
       log('begin_call response:', resp);
       const endpoint = this._extractEndpoint(resp);
       if (!endpoint) throw new Error('No ws2 endpoint in response');
+      pauseCurrentMedia();
       startOutgoingRingback();
       const convParams = this._extractConvParams(resp);
       const session = new MaxCallSession();
@@ -3535,6 +3543,7 @@ export const CallService = {
       this._pendingIncoming = { endpoint, conversationId, callerId, isVideo, convParams };
       const isMuted = (callerId && isChatMuted(callerId)) || (conversationId && isChatMuted(conversationId));
       if (!isMuted) {
+        pauseCurrentMedia();
         startIncomingRingtone();
         showDesktopCallNotification({
           callerName: peerName,
@@ -3632,6 +3641,7 @@ export const CallService = {
       }
       const endpoint = this._extractEndpoint(resp);
       if (!endpoint) throw new Error('No ws2 endpoint in response');
+      pauseCurrentMedia();
       startOutgoingRingback();
       const convParams = this._extractConvParams(resp);
       const session = new MaxCallSession();

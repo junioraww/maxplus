@@ -20,8 +20,15 @@ class MediaPipelineHost {
   #trackListeners = new Set();
   #effectsListeners = new Set();
   #activeVideoEffects = false;
+  #activeAudioEffects = false;
   #activePreviewVideo = null;
   #outputCanvas = null;
+  #outputProfile = null;
+  #snapshotCanvas = null;
+  #snapshotCtx = null;
+  #rvfcId = null;
+  #rvfcVideo = null;
+  #audioRestartSeq = 0;
 
   onTrackChange = null;
   onRegistryChange = null;
@@ -57,6 +64,17 @@ class MediaPipelineHost {
     this.#outputCanvas = el;
   }
 
+  /**
+   * Configure target output constraints for video processing (e.g., { maxWidth, maxHeight, square, fps }).
+   */
+  setOutputProfile(profile) {
+    this.#outputProfile = profile ? { ...profile } : null;
+  }
+
+  clearOutputProfile() {
+    this.#outputProfile = null;
+  }
+
   hasActiveVideoEffects() {
     return this.#activeVideoEffects;
   }
@@ -67,6 +85,17 @@ class MediaPipelineHost {
     this.#activeVideoEffects = val;
     this._restartVideoPipeline();
     this._notifyEffectsChange(this.#activeVideoEffects);
+  }
+
+  hasActiveAudioEffects() {
+    return this.#activeAudioEffects;
+  }
+
+  setActiveAudioEffects(active) {
+    const val = Boolean(active);
+    if (this.#activeAudioEffects === val) return;
+    this.#activeAudioEffects = val;
+    this._restartAudioPipeline();
   }
 
   getProcessedCanvas() {
@@ -120,11 +149,54 @@ class MediaPipelineHost {
     this._restartAudioPipeline();
   }
 
-  clearSourceTracks() {
+  _cancelFrameLoop() {
     if (this.#animFrameId) {
       cancelAnimationFrame(this.#animFrameId);
       this.#animFrameId = null;
     }
+    if (this.#rvfcId && this.#rvfcVideo && typeof this.#rvfcVideo.cancelVideoFrameCallback === 'function') {
+      try { this.#rvfcVideo.cancelVideoFrameCallback(this.#rvfcId); } catch {}
+    }
+    this.#rvfcId = null;
+    this.#rvfcVideo = null;
+  }
+
+  _computeTargetDimensions(srcW, srcH) {
+    const profile = this.#outputProfile;
+    if (!profile) return { width: srcW, height: srcH, sx: 0, sy: 0, sw: srcW, sh: srcH };
+
+    if (profile.square) {
+      const cropSize = Math.min(srcW, srcH);
+      const sx = Math.floor((srcW - cropSize) / 2);
+      const sy = Math.floor((srcH - cropSize) / 2);
+      const maxDim = Math.min(profile.maxWidth || cropSize, profile.maxHeight || cropSize, cropSize);
+      return { width: maxDim, height: maxDim, sx, sy, sw: cropSize, sh: cropSize };
+    }
+
+    let w = srcW;
+    let h = srcH;
+    let maxW = profile.maxWidth || srcW;
+    let maxH = profile.maxHeight || srcH;
+    if (profile.maxLongEdge && profile.maxShortEdge) {
+      if (srcW >= srcH) {
+        maxW = Math.min(maxW, profile.maxLongEdge);
+        maxH = Math.min(maxH, profile.maxShortEdge);
+      } else {
+        maxW = Math.min(maxW, profile.maxShortEdge);
+        maxH = Math.min(maxH, profile.maxLongEdge);
+      }
+    }
+    if (w > maxW || h > maxH) {
+      const scale = Math.min(maxW / w, maxH / h);
+      w = Math.max(2, Math.round((w * scale) / 2) * 2);
+      h = Math.max(2, Math.round((h * scale) / 2) * 2);
+    }
+    return { width: w, height: h, sx: 0, sy: 0, sw: srcW, sh: srcH };
+  }
+
+  clearSourceTracks() {
+    this._cancelFrameLoop();
+    this.#audioRestartSeq++;
     if (this.#processedVideoStream) {
       this.#processedVideoStream.getTracks().forEach(t => {
         try { t.stop(); } catch {}
@@ -174,10 +246,7 @@ class MediaPipelineHost {
   }
 
   _restartVideoPipeline() {
-    if (this.#animFrameId) {
-      cancelAnimationFrame(this.#animFrameId);
-      this.#animFrameId = null;
-    }
+    this._cancelFrameLoop();
     if (this.#processedVideoStream) {
       this.#processedVideoStream.getTracks().forEach(t => {
         if (t !== this.#rawVideoTrack) {
@@ -200,91 +269,145 @@ class MediaPipelineHost {
       this.#canvas = document.createElement('canvas');
       this.#ctx = this.#canvas.getContext('2d', { willReadFrequently: false });
     }
-    if (!this.#videoEl) {
-      this.#videoEl = document.createElement('video');
-      this.#videoEl.poster = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>";
-      this.#videoEl.muted = true;
-      this.#videoEl.playsInline = true;
-      this.#videoEl.autoplay = true;
+    if (!this.#snapshotCanvas) {
+      this.#snapshotCanvas = document.createElement('canvas');
+      this.#snapshotCtx = this.#snapshotCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
     }
-    if (typeof document !== 'undefined' && !this.#videoEl.isConnected) {
-      this.#videoEl.style.position = 'fixed';
-      this.#videoEl.style.top = '-9999px';
-      this.#videoEl.style.left = '-9999px';
-      this.#videoEl.style.width = '1px';
-      this.#videoEl.style.height = '1px';
-      this.#videoEl.style.opacity = '0.001';
-      this.#videoEl.style.pointerEvents = 'none';
-      try { document.body.appendChild(this.#videoEl); } catch {}
-    }
-    if (!this.#videoEl.srcObject || this.#videoEl.srcObject.getVideoTracks()?.[0] !== this.#rawVideoTrack) {
-      this.#videoEl.srcObject = new MediaStream([this.#rawVideoTrack]);
-      this.#videoEl.play().catch(() => {});
+    // Only create/attach fallback hidden #videoEl when no active preview <video> is provided;
+    // attaching the same camera MediaStreamTrack to two <video> elements stalls GStreamer on WebKitGTK (Linux).
+    if (!this.#activePreviewVideo) {
+      if (!this.#videoEl) {
+        this.#videoEl = document.createElement('video');
+        this.#videoEl.poster = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>";
+        this.#videoEl.muted = true;
+        this.#videoEl.playsInline = true;
+        this.#videoEl.autoplay = true;
+      }
+      if (typeof document !== 'undefined' && !this.#videoEl.isConnected) {
+        this.#videoEl.style.position = 'fixed';
+        this.#videoEl.style.top = '-9999px';
+        this.#videoEl.style.left = '-9999px';
+        this.#videoEl.style.width = '1px';
+        this.#videoEl.style.height = '1px';
+        this.#videoEl.style.opacity = '0.001';
+        this.#videoEl.style.pointerEvents = 'none';
+        try { document.body.appendChild(this.#videoEl); } catch {}
+      }
+      if (!this.#videoEl.srcObject || this.#videoEl.srcObject.getVideoTracks()?.[0] !== this.#rawVideoTrack) {
+        this.#videoEl.srcObject = new MediaStream([this.#rawVideoTrack]);
+        this.#videoEl.play().catch(() => {});
+      }
+    } else if (this.#videoEl?.srcObject) {
+      this.#videoEl.srcObject = null;
     }
     const settings = this.#rawVideoTrack.getSettings?.() || {};
-    this.#canvas.width = settings.width || 1280;
-    this.#canvas.height = settings.height || 720;
-    try {
-      this.#processedVideoStream = this.#canvas.captureStream(30);
-    } catch {
-      this.#processedVideoStream = new MediaStream([this.#rawVideoTrack]);
-    }
+    const initDims = this._computeTargetDimensions(settings.width || 1280, settings.height || 720);
+    this.#canvas.width = initDims.width;
+    this.#canvas.height = initDims.height;
+    const targetFps = this.#outputProfile?.fps || 30;
+    // Defer canvas.captureStream() until a MediaStream consumer (e.g. WebRTC call) actually requests it;
+    // eager captureStream() on WebKitGTK (Linux) can stall or trap WebKitWebProcess.
+    this.#processedVideoStream = null;
 
-    const render = async () => {
+    let isRendering = false;
+    let lastFrameTime = 0;
+    const minIntervalMs = 1000 / targetFps;
+
+    const scheduleNext = () => {
       if (!this.#rawVideoTrack || this.#rawVideoTrack.readyState === 'ended' || !this.#activeVideoEffects) return;
-      let source = (this.#activePreviewVideo && this.#activePreviewVideo.videoWidth > 0 && !this.#activePreviewVideo.paused)
+      this.#animFrameId = requestAnimationFrame((ts) => render(ts));
+    };
+
+    const render = async (ts = performance.now()) => {
+      if (!this.#rawVideoTrack || this.#rawVideoTrack.readyState === 'ended' || !this.#activeVideoEffects) return;
+      const liveVideo = (this.#activePreviewVideo && this.#activePreviewVideo.videoWidth > 0 && !this.#activePreviewVideo.paused)
         ? this.#activePreviewVideo
         : this.#videoEl;
-      if (!source || !source.videoWidth || !source.videoHeight) {
-        this.#animFrameId = requestAnimationFrame(render);
+      if (!liveVideo || !liveVideo.videoWidth || !liveVideo.videoHeight) {
+        scheduleNext();
         return;
       }
-      if (this.#canvas.width !== source.videoWidth || this.#canvas.height !== source.videoHeight) {
-        this.#canvas.width = source.videoWidth;
-        this.#canvas.height = source.videoHeight;
+      if (isRendering || (lastFrameTime > 0 && (ts - lastFrameTime) < (minIntervalMs - 2))) {
+        scheduleNext();
+        return;
       }
-      this.#ctx.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
-      let frameHandled = false;
-      for (const plugin of this.#videoPlugins) {
-        if (plugin.processVideoFrame) {
-          try {
-            const res = await plugin.processVideoFrame(source, this.#canvas, this.#ctx);
-            if (res === true || res?.handled) {
-              frameHandled = true;
-            } else if (res && res !== source) {
-              source = res;
-            }
-          } catch {}
+      lastFrameTime = ts;
+      isRendering = true;
+      try {
+        const dims = this._computeTargetDimensions(liveVideo.videoWidth, liveVideo.videoHeight);
+        if (this.#canvas.width !== dims.width || this.#canvas.height !== dims.height) {
+          this.#canvas.width = dims.width;
+          this.#canvas.height = dims.height;
         }
+
+        const directVideo = this.#videoPlugins.length === 1
+          && this.#videoPlugins[0]?.supportsDirectVideoInput
+          && dims.sx === 0
+          && dims.sy === 0
+          && dims.sw === liveVideo.videoWidth
+          && dims.sh === liveVideo.videoHeight;
+
+        let source;
+        if (directVideo) {
+          source = liveVideo;
+        } else {
+          if (this.#snapshotCanvas.width !== dims.width || this.#snapshotCanvas.height !== dims.height) {
+            this.#snapshotCanvas.width = dims.width;
+            this.#snapshotCanvas.height = dims.height;
+          }
+          // Freeze the exact video frame once before running synchronous ML/effects so face and mask stay 100% in sync
+          this.#snapshotCtx.drawImage(
+            liveVideo,
+            dims.sx, dims.sy, dims.sw, dims.sh,
+            0, 0, dims.width, dims.height
+          );
+          source = this.#snapshotCanvas;
+        }
+        let frameHandled = false;
+        for (const plugin of this.#videoPlugins) {
+          if (plugin.processVideoFrame) {
+            try {
+              const res = await plugin.processVideoFrame(source, this.#canvas, this.#ctx);
+              if (res === true || res?.handled) {
+                frameHandled = true;
+              } else if (res && res !== source) {
+                source = res;
+              }
+            } catch {}
+          }
+        }
+        if (!frameHandled && source && source !== this.#canvas) {
+          if (source instanceof HTMLVideoElement || source instanceof HTMLCanvasElement || source instanceof ImageBitmap) {
+            try {
+              this.#ctx.drawImage(source, 0, 0, this.#canvas.width, this.#canvas.height);
+            } catch {}
+          }
+        }
+        if (this.#outputCanvas) {
+          if (this.#outputCanvas.width !== this.#canvas.width || this.#outputCanvas.height !== this.#canvas.height) {
+            this.#outputCanvas.width = this.#canvas.width;
+            this.#outputCanvas.height = this.#canvas.height;
+          }
+          const outCtx = this.#outputCanvas.getContext('2d');
+          if (outCtx) {
+            outCtx.drawImage(this.#canvas, 0, 0);
+          }
+        }
+      } finally {
+        isRendering = false;
+        scheduleNext();
       }
-      if (!frameHandled && source && source !== this.#canvas) {
-        if (source instanceof HTMLVideoElement || source instanceof HTMLCanvasElement || source instanceof ImageBitmap) {
-          try {
-            this.#ctx.drawImage(source, 0, 0, this.#canvas.width, this.#canvas.height);
-          } catch {}
-        }
-      }
-      if (this.#outputCanvas) {
-        if (this.#outputCanvas.width !== this.#canvas.width || this.#outputCanvas.height !== this.#canvas.height) {
-          this.#outputCanvas.width = this.#canvas.width;
-          this.#outputCanvas.height = this.#canvas.height;
-        }
-        const outCtx = this.#outputCanvas.getContext('2d');
-        if (outCtx) {
-          outCtx.clearRect(0, 0, this.#outputCanvas.width, this.#outputCanvas.height);
-          outCtx.drawImage(this.#canvas, 0, 0);
-        }
-      }
-      this.#animFrameId = requestAnimationFrame(render);
     };
-    this.#animFrameId = requestAnimationFrame(render);
+    this.#animFrameId = requestAnimationFrame((ts) => render(ts));
+    const self = this;
     this._notifyTrackChange({
-      videoTrack: this.getProcessedVideoTrack(),
-      audioTrack: this.getProcessedAudioTrack()
+      get videoTrack() { return self.getProcessedVideoTrack(); },
+      get audioTrack() { return self.getProcessedAudioTrack(); }
     });
   }
 
-  _restartAudioPipeline() {
+  async _restartAudioPipeline() {
+    const seq = ++this.#audioRestartSeq;
     if (this.#audioSource) {
       try { this.#audioSource.disconnect(); } catch {}
       this.#audioSource = null;
@@ -293,7 +416,7 @@ class MediaPipelineHost {
       try { this.#audioDestination.disconnect(); } catch {}
       this.#audioDestination = null;
     }
-    if (!this.#rawAudioTrack || this.#audioPlugins.length === 0) {
+    if (!this.#rawAudioTrack || !this.#activeAudioEffects || this.#audioPlugins.length === 0) {
       if (this.#audioContext) {
         try { this.#audioContext.close(); } catch {}
         this.#audioContext = null;
@@ -308,11 +431,18 @@ class MediaPipelineHost {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!this.#audioContext || this.#audioContext.state === 'closed') {
-        this.#audioContext = new AudioCtx();
+        this.#audioContext = new AudioCtx({ latencyHint: 'interactive' });
       }
       if (this.#audioContext.state === 'suspended') {
-        this.#audioContext.resume().catch(() => {});
+        await this.#audioContext.resume().catch(() => {});
       }
+      for (const plugin of this.#audioPlugins) {
+        if (plugin.prepareAudio) {
+          await plugin.prepareAudio(this.#audioContext).catch(() => {});
+        }
+      }
+      if (seq !== this.#audioRestartSeq || !this.#rawAudioTrack || !this.#activeAudioEffects) return;
+
       this.#audioSource = this.#audioContext.createMediaStreamSource(new MediaStream([this.#rawAudioTrack]));
       this.#audioDestination = this.#audioContext.createMediaStreamDestination();
       let currentNode = this.#audioSource;
@@ -326,9 +456,10 @@ class MediaPipelineHost {
     } catch {
       this.#processedAudioTrack = this.#rawAudioTrack;
     }
+    const self = this;
     this._notifyTrackChange({
-      videoTrack: this.getProcessedVideoTrack(),
-      audioTrack: this.getProcessedAudioTrack()
+      get videoTrack() { return self.getProcessedVideoTrack(); },
+      get audioTrack() { return self.getProcessedAudioTrack(); }
     });
   }
 
@@ -336,22 +467,36 @@ class MediaPipelineHost {
     this._restartAudioPipeline();
   }
 
+  _ensureProcessedVideoStream() {
+    if (this.#processedVideoStream) return this.#processedVideoStream;
+    if (!this.#canvas || !this.#rawVideoTrack || !this.#activeVideoEffects || this.#videoPlugins.length === 0) {
+      return this.#rawVideoTrack ? new MediaStream([this.#rawVideoTrack]) : null;
+    }
+    const targetFps = this.#outputProfile?.fps || 30;
+    try {
+      this.#processedVideoStream = this.#canvas.captureStream(targetFps);
+    } catch {
+      this.#processedVideoStream = new MediaStream([this.#rawVideoTrack]);
+    }
+    return this.#processedVideoStream;
+  }
+
   getProcessedVideoStream() {
     if ((!this.#activeVideoEffects || this.#videoPlugins.length === 0) && this.#rawVideoTrack) {
       return new MediaStream([this.#rawVideoTrack]);
     }
-    return this.#processedVideoStream || (this.#rawVideoTrack ? new MediaStream([this.#rawVideoTrack]) : null);
+    return this._ensureProcessedVideoStream();
   }
 
   getProcessedVideoTrack() {
     if (!this.#activeVideoEffects || this.#videoPlugins.length === 0) {
       return this.#rawVideoTrack;
     }
-    return this.#processedVideoStream?.getVideoTracks()[0] || this.#rawVideoTrack;
+    return this._ensureProcessedVideoStream()?.getVideoTracks()[0] || this.#rawVideoTrack;
   }
 
   getProcessedAudioTrack() {
-    if (this.#audioPlugins.length === 0 && this.#rawAudioTrack) {
+    if (!this.#activeAudioEffects || this.#audioPlugins.length === 0) {
       return this.#rawAudioTrack;
     }
     return this.#processedAudioTrack || this.#rawAudioTrack;
@@ -417,6 +562,9 @@ class MediaPipelineHost {
     }
     this.#canvas = null;
     this.#ctx = null;
+    this.#snapshotCanvas = null;
+    this.#snapshotCtx = null;
+    this.#outputProfile = null;
     this.onTrackChange = null;
     this.onRegistryChange = null;
   }

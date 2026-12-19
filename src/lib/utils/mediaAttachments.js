@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { getProxiedMediaUrl } from "$lib/utils/images";
 import { getCurrentAccount } from "$lib/stores/accounts";
-import { encryptMediaAttachment } from "$lib/crypto/messages";
+import { encryptMediaAttachment, resolveChatCryptoConfig } from "$lib/crypto/messages";
 import { openScreen } from "$lib/services/layerManager";
 import ChatMediaEditorScreen from "$components/ChatWindow/input/ChatMediaEditorScreen.svelte";
 
@@ -598,12 +598,10 @@ export async function prepareAndUploadAttachForChat({
     }
   }
   const settings = chatSettings ? (get(chatSettings) || {}) : {};
-  const hasSession = Boolean(settings?.keys?.current || settings?.session);
-  const password = settings?.password;
-  const obf = settings?.obfs ?? settings?.obfuscation ?? (hasSession || password ? "ru" : "none");
-  const hasObf = Boolean(obf && obf !== "none");
+  const cfg = resolveChatCryptoConfig(settings);
+  const { password, isActive } = cfg;
 
-  if (hasSession || password || hasObf) {
+  if (isActive) {
     const account = await getCurrentAccount();
     const { uploadAttach, mediaDescriptor } = await encryptMediaAttachment({
       account: Number(account?.id || 0),

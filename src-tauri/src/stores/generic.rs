@@ -18,6 +18,7 @@ const GLOBAL_SETTINGS_KEYS: &[&str] = &[
     "call_recorder",
     "webapp_filter_rules",
     "ui_state",
+    "crypto_ui_prefs",
 ];
 
 const ACCOUNT_SETTINGS_KEYS: &[&str] = &[

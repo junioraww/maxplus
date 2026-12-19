@@ -4,6 +4,8 @@ import { validateManifest, PluginLoadError } from './manifest';
 import { satisfies } from './semver';
 import { buildPluginContext } from './context';
 import { pluginStore, pluginSettingsStore, showPluginImportModal } from '$lib/stores/plugins';
+import { ensureBuiltinCryptoPlugins } from '$lib/crypto/builtinPlugins';
+import { CryptoPluginRegistry } from '$lib/crypto/plugins';
 
 const APP_VERSION = __APP_VERSION__;
 export { APP_VERSION };
@@ -158,7 +160,7 @@ export async function loadPlugin(pluginId) {
     return;
   }
 
-  const ctx = buildPluginContext(manifest, pluginId);
+  const ctx = buildPluginContext(manifest, pluginId, files);
   const loadingState = { ctx, cancelled: false };
   loadingContexts.set(pluginId, loadingState);
 
@@ -317,6 +319,8 @@ export async function unloadAllPlugins() {
 }
 
 export async function initPluginSystem() {
+  ensureBuiltinCryptoPlugins();
+  await CryptoPluginRegistry.loadUiPrefs().catch(() => {});
   await pluginSettingsStore.load();
 
   let lastAppVersion = null;

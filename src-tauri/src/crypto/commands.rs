@@ -9,7 +9,6 @@ use crate::crypto::emoji::{derive_call_fingerprint, generate_fingerprint};
 use crate::crypto::media::{
     decrypt_media_bytes_v2, encrypt_media_bytes_v2, MediaDescriptor, MediaEncryptAuth,
 };
-use crate::crypto::obfuscation::{DictionaryData, RussianObfuscator, WordsObfuscator};
 use crate::crypto::protocol::{
     pack_message_v2, unpack_message_v2, PayloadData, PROTOCOL_VERSION_V2, V2SessionHeader,
 };
@@ -23,7 +22,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, LazyLock, RwLock,
+    LazyLock, RwLock,
 };
 use tauri::{AppHandle, Manager};
 use zeroize::Zeroizing;
@@ -130,9 +129,6 @@ fn archive_current_session(settings: &mut Value, until_timestamp: i64) {
 }
 
 
-static DICTIONARY_CACHE: LazyLock<RwLock<Option<Arc<DictionaryData>>>> =
-    LazyLock::new(|| RwLock::new(None));
-
 struct StoredPqCallKey {
     mlkem_sk: Zeroizing<Vec<u8>>,
     x_sk: Zeroizing<[u8; 32]>,
@@ -154,30 +150,12 @@ fn decode_hex_32(hex_str: &str) -> Option<[u8; 32]> {
     }
 }
 
-fn decode_obfuscated_packet(
-    raw_text: &str,
-    dict_opt: Option<&DictionaryData>,
-) -> Option<(Option<String>, Vec<u8>)> {
-    if RussianObfuscator::detect(raw_text) {
-        if let Ok(b) = RussianObfuscator::deobfuscate(raw_text) {
-            return Some((Some("ru".into()), b));
-        }
-    }
-
-    if let Some(dict) = dict_opt {
-        if WordsObfuscator::detect(raw_text, dict) {
-            if let Ok(b) = WordsObfuscator::deobfuscate(raw_text, dict) {
-                return Some((Some("words".into()), b));
-            }
-        }
-    }
-
+fn decode_raw_v2_packet(raw_text: &str) -> Option<(Option<String>, Vec<u8>)> {
     if let Ok(b) = STANDARD.decode(raw_text) {
-        if !b.is_empty() && ((b[0] >> 6) & 0x03) == PROTOCOL_VERSION_V2 {
+        if !b.is_empty() && (((b[0] >> 6) & 0x03) == PROTOCOL_VERSION_V2 || b[0] == 0xC0) {
             return Some((None, b));
         }
     }
-
     None
 }
 
@@ -274,38 +252,6 @@ fn prune_msg_keys_map(map: &mut serde_json::Map<String, Value>) {
         for k in keys_to_remove {
             map.remove(&k);
         }
-    }
-}
-
-pub fn load_dictionary_data_at(root: &std::path::Path) -> Option<Arc<DictionaryData>> {
-    if let Ok(guard) = DICTIONARY_CACHE.read() {
-        if let Some(ref d) = *guard {
-            return Some(Arc::clone(d));
-        }
-    }
-
-    let dict_path = root.join("data").join("dictionary");
-    let stored: Value = Storage::new(None).load(&dict_path)?;
-    let data_val = stored.get("data")?;
-    let mut parsed: DictionaryData = serde_json::from_value(data_val.clone()).ok()?;
-    parsed.init_maps();
-    let arc_data = Arc::new(parsed);
-
-    if let Ok(mut guard) = DICTIONARY_CACHE.write() {
-        *guard = Some(Arc::clone(&arc_data));
-    }
-
-    Some(arc_data)
-}
-
-pub fn load_dictionary_data(app: &AppHandle) -> Option<Arc<DictionaryData>> {
-    let root = app.path().app_data_dir().ok()?;
-    load_dictionary_data_at(&root)
-}
-
-pub fn invalidate_dictionary_cache() {
-    if let Ok(mut guard) = DICTIONARY_CACHE.write() {
-        *guard = None;
     }
 }
 
@@ -606,8 +552,7 @@ pub fn try_decrypt_message_for_daemon(
         return None;
     }
 
-    let dict_opt = load_dictionary_data_at(root);
-    let (obf_name, bytes) = decode_obfuscated_packet(raw_text, dict_opt.as_deref())?;
+    let (obf_name, bytes) = crate::crypto::wasm_obf::decode_first(root, raw_text)?;
     if bytes.is_empty() || ((bytes[0] >> 6) & 0x03) != PROTOCOL_VERSION_V2 {
         return None;
     }
@@ -670,6 +615,50 @@ pub fn try_decrypt_message_for_daemon(
     Some(patched)
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RawPacketItemDto {
+    pub id: Value,
+    pub bytes: Vec<u8>,
+    pub obf: Option<String>,
+    pub time: Option<i64>,
+}
+
+fn decrypt_v2_items_locked(
+    app: &AppHandle,
+    account: u64,
+    chat_id: i64,
+    settings: &mut Value,
+    effective_password: Option<&str>,
+    mut v2_messages: Vec<(String, Option<String>, Vec<u8>, i64)>,
+) -> HashMap<String, DecryptedMessageDto> {
+    if let Some(pwd) = effective_password {
+        let chat_salt = crate::crypto::protocol::derive_chat_salt(chat_id);
+        let _ = crate::crypto::symmetric::derive_key(pwd, &chat_salt);
+    }
+
+    v2_messages.sort_by_key(|item| item.3);
+
+    let mut results = HashMap::with_capacity(v2_messages.len());
+    if !v2_messages.is_empty() {
+        let mut settings_dirty = false;
+        for (msg_id_str, obf_name, bytes, _) in v2_messages {
+            let dto = decrypt_v2_packet_with_session(
+                &bytes,
+                obf_name,
+                chat_id,
+                effective_password,
+                settings,
+                &mut settings_dirty,
+            );
+            results.insert(msg_id_str, dto);
+        }
+        if settings_dirty {
+            let _ = save_chat_settings_json(app, account, chat_id, settings);
+        }
+    }
+    results
+}
+
 #[tauri::command]
 pub async fn batch_decrypt_messages(
     app: AppHandle,
@@ -687,12 +676,6 @@ pub async fn batch_decrypt_messages(
                 .map(|s| s.to_string())
         });
 
-        if let Some(pwd) = effective_password.as_deref() {
-            let chat_salt = crate::crypto::protocol::derive_chat_salt(chat_id);
-            let _ = crate::crypto::symmetric::derive_key(pwd, &chat_salt);
-        }
-
-        let dict_opt = load_dictionary_data(&app);
         let mut v2_messages: Vec<(String, Option<String>, Vec<u8>, i64)> = Vec::new();
 
         for msg in messages {
@@ -705,35 +688,199 @@ pub async fn batch_decrypt_messages(
                 Some(t) if !t.trim().is_empty() => t.trim(),
                 _ => continue,
             };
-            if let Some((obf_name, bytes)) = decode_obfuscated_packet(raw_text, dict_opt.as_deref()) {
+            if let Some((obf_name, bytes)) = decode_raw_v2_packet(raw_text) {
                 if !bytes.is_empty() && ((bytes[0] >> 6) & 0x03) == PROTOCOL_VERSION_V2 {
                     v2_messages.push((msg_id_str, obf_name, bytes, msg.time.unwrap_or(0)));
                 }
             }
         }
 
-        v2_messages.sort_by_key(|item| item.3);
+        Ok(decrypt_v2_items_locked(
+            &app,
+            account,
+            chat_id,
+            &mut settings,
+            effective_password.as_deref(),
+            v2_messages,
+        ))
+    })
+}
 
-        let mut results = HashMap::with_capacity(v2_messages.len());
-        if !v2_messages.is_empty() {
-            let mut settings_dirty = false;
-            for (msg_id_str, obf_name, bytes, _) in v2_messages {
-                let dto = decrypt_v2_packet_with_session(
-                    &bytes,
-                    obf_name,
-                    chat_id,
-                    effective_password.as_deref(),
-                    &mut settings,
-                    &mut settings_dirty,
-                );
-                results.insert(msg_id_str, dto);
-            }
-            if settings_dirty {
-                let _ = save_chat_settings_json(&app, account, chat_id, &settings);
+#[tauri::command]
+pub async fn batch_decrypt_v2_bytes(
+    app: AppHandle,
+    account: u64,
+    chat_id: i64,
+    items: Vec<RawPacketItemDto>,
+    password: Option<String>,
+) -> Result<HashMap<String, DecryptedMessageDto>, String> {
+    crate::stores::with_chat_settings_lock(account, chat_id, || {
+        let mut settings = load_chat_settings_json(&app, account, chat_id);
+        let effective_password = password.or_else(|| {
+            settings
+                .get("password")
+                .and_then(|p| p.as_str())
+                .map(|s| s.to_string())
+        });
+
+        let mut v2_messages: Vec<(String, Option<String>, Vec<u8>, i64)> = Vec::new();
+        for item in items {
+            let msg_id_str = match &item.id {
+                Value::Number(n) => n.to_string(),
+                Value::String(s) => s.clone(),
+                _ => continue,
+            };
+            if !item.bytes.is_empty() && ((item.bytes[0] >> 6) & 0x03) == PROTOCOL_VERSION_V2 {
+                v2_messages.push((msg_id_str, item.obf, item.bytes, item.time.unwrap_or(0)));
             }
         }
 
-        Ok(results)
+        Ok(decrypt_v2_items_locked(
+            &app,
+            account,
+            chat_id,
+            &mut settings,
+            effective_password.as_deref(),
+            v2_messages,
+        ))
+    })
+}
+
+fn pack_v2_bytes_locked(
+    app: &AppHandle,
+    account: u64,
+    chat_id: i64,
+    settings: &mut Value,
+    text: String,
+    media: Option<MediaDescriptor>,
+    media_list: Option<Vec<MediaDescriptor>>,
+    password: Option<String>,
+    use_session: bool,
+) -> Result<Vec<u8>, String> {
+    let effective_password = password.or_else(|| {
+        settings
+            .get("password")
+            .and_then(|p| p.as_str())
+            .map(|s| s.to_string())
+    });
+
+    let mut resolved_media = media_list.unwrap_or_default();
+    if resolved_media.is_empty() {
+        if let Some(m) = media {
+            resolved_media.push(m);
+        }
+    }
+    let payload = if resolved_media.len() > 1 {
+        PayloadData::MediaList {
+            text,
+            media: resolved_media,
+        }
+    } else if let Some(m) = resolved_media.into_iter().next() {
+        PayloadData::Media { text, media: m }
+    } else {
+        PayloadData::Text(text)
+    };
+
+    if use_session {
+        let role = settings["session"]
+            .get("role")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u8;
+        let send_chain = match settings
+            .get("session")
+            .and_then(|s| s.get("send_chain"))
+            .and_then(|v| v.as_str())
+            .and_then(decode_hex_32)
+        {
+            Some(c) => c,
+            None => {
+                let shared_hex = settings
+                    .get("session")
+                    .and_then(|s| s.get("shared_secret"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "Missing send_chain in session".to_string())?;
+                let shared_secret =
+                    decode_hex_32(shared_hex).ok_or("Missing send_chain in session")?;
+                let (root_key, init_send, init_recv) =
+                    derive_initial_ratchet_chains(&shared_secret, role == 0)?;
+                settings["session"]["version"] = json!(2);
+                settings["session"]["role"] = json!(role);
+                settings["session"]["root_key"] = json!(hex::encode(*root_key));
+                settings["session"]["send_chain"] = json!(hex::encode(*init_send));
+                settings["session"]["recv_chain"] = json!(hex::encode(*init_recv));
+                *init_send
+            }
+        };
+        let epoch = settings["session"]
+            .get("pq_epoch")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        let counter = settings["session"]
+            .get("send_counter")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+
+        let (next_send_chain, msg_key) = step_chain_key(&send_chain)?;
+        let header = V2SessionHeader {
+            epoch,
+            counter,
+            sender_role: role,
+            pq_rekey_bytes: Vec::new(),
+        };
+        let bytes = pack_message_v2(
+            payload,
+            Some(&*msg_key),
+            Some(&header),
+            effective_password.as_deref(),
+            chat_id,
+        )?;
+
+        settings["session"]["send_chain"] = json!(hex::encode(*next_send_chain));
+        settings["session"]["send_counter"] = json!(counter + 1);
+        if !settings["session"]["msg_keys"].is_object() {
+            settings["session"]["msg_keys"] = json!({});
+        }
+        if let Some(mk_map) = settings["session"]["msg_keys"].as_object_mut() {
+            mk_map.insert(format!("{epoch}:{role}:{counter}"), json!(hex::encode(*msg_key)));
+            prune_msg_keys_map(mk_map);
+        }
+        save_chat_settings_json(app, account, chat_id, settings)?;
+        Ok(bytes)
+    } else {
+        pack_message_v2(
+            payload,
+            None,
+            None,
+            effective_password.as_deref(),
+            chat_id,
+        )
+    }
+}
+
+#[tauri::command]
+pub async fn pack_message_v2_bytes(
+    app: AppHandle,
+    account: u64,
+    chat_id: i64,
+    text: String,
+    media: Option<MediaDescriptor>,
+    media_list: Option<Vec<MediaDescriptor>>,
+    password: Option<String>,
+    use_session: bool,
+) -> Result<Vec<u8>, String> {
+    crate::stores::with_chat_settings_lock(account, chat_id, || {
+        let mut settings = load_chat_settings_json(&app, account, chat_id);
+        pack_v2_bytes_locked(
+            &app,
+            account,
+            chat_id,
+            &mut settings,
+            text,
+            media,
+            media_list,
+            password,
+            use_session,
+        )
     })
 }
 
@@ -747,151 +894,31 @@ pub async fn encrypt_message(
     media_list: Option<Vec<MediaDescriptor>>,
     password: Option<String>,
     use_session: bool,
-    obf: Option<String>,
+    _obf: Option<String>,
 ) -> Result<String, String> {
     crate::stores::with_chat_settings_lock(account, chat_id, || {
         let mut settings = load_chat_settings_json(&app, account, chat_id);
-        let effective_password = password.or_else(|| {
-            settings
-                .get("password")
-                .and_then(|p| p.as_str())
-                .map(|s| s.to_string())
-        });
-
-        let mut resolved_media = media_list.unwrap_or_default();
-        if resolved_media.is_empty() {
-            if let Some(m) = media {
-                resolved_media.push(m);
-            }
-        }
-        let payload = if resolved_media.len() > 1 {
-            PayloadData::MediaList {
-                text,
-                media: resolved_media,
-            }
-        } else if let Some(m) = resolved_media.into_iter().next() {
-            PayloadData::Media { text, media: m }
-        } else {
-            PayloadData::Text(text)
-        };
-
-        let packed = if use_session {
-            let role = settings["session"]
-                .get("role")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u8;
-            let send_chain = match settings
-                .get("session")
-                .and_then(|s| s.get("send_chain"))
-                .and_then(|v| v.as_str())
-                .and_then(decode_hex_32)
-            {
-                Some(c) => c,
-                None => {
-                    let shared_hex = settings
-                        .get("session")
-                        .and_then(|s| s.get("shared_secret"))
-                        .and_then(|v| v.as_str())
-                        .ok_or_else(|| "Missing send_chain in session".to_string())?;
-                    let shared_secret =
-                        decode_hex_32(shared_hex).ok_or("Missing send_chain in session")?;
-                    let (root_key, init_send, init_recv) =
-                        derive_initial_ratchet_chains(&shared_secret, role == 0)?;
-                    settings["session"]["version"] = json!(2);
-                    settings["session"]["role"] = json!(role);
-                    settings["session"]["root_key"] = json!(hex::encode(*root_key));
-                    settings["session"]["send_chain"] = json!(hex::encode(*init_send));
-                    settings["session"]["recv_chain"] = json!(hex::encode(*init_recv));
-                    *init_send
-                }
-            };
-            let epoch = settings["session"]
-                .get("pq_epoch")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32;
-            let counter = settings["session"]
-                .get("send_counter")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-
-            let (next_send_chain, msg_key) = step_chain_key(&send_chain)?;
-            let header = V2SessionHeader {
-                epoch,
-                counter,
-                sender_role: role,
-                pq_rekey_bytes: Vec::new(),
-            };
-            let bytes = pack_message_v2(
-                payload,
-                Some(&*msg_key),
-                Some(&header),
-                effective_password.as_deref(),
-                chat_id,
-            )?;
-
-            settings["session"]["send_chain"] = json!(hex::encode(*next_send_chain));
-            settings["session"]["send_counter"] = json!(counter + 1);
-            if !settings["session"]["msg_keys"].is_object() {
-                settings["session"]["msg_keys"] = json!({});
-            }
-            if let Some(mk_map) = settings["session"]["msg_keys"].as_object_mut() {
-                mk_map.insert(format!("{epoch}:{role}:{counter}"), json!(hex::encode(*msg_key)));
-                prune_msg_keys_map(mk_map);
-            }
-            save_chat_settings_json(&app, account, chat_id, &settings)?;
-            bytes
-        } else {
-            pack_message_v2(
-                payload,
-                None,
-                None,
-                effective_password.as_deref(),
-                chat_id,
-            )?
-        };
-
-        let target_obf = obf.or_else(|| {
-            settings
-                .get("obfs")
-                .and_then(|o| o.as_str())
-                .map(|s| s.to_string())
-        });
-
-        match target_obf.as_deref() {
-            Some("ru") => Ok(RussianObfuscator::obfuscate(&packed)),
-            Some("words") => {
-                if packed.len() > 600 {
-                    return Ok(RussianObfuscator::obfuscate(&packed));
-                }
-                let dict = load_dictionary_data(&app)
-                    .ok_or_else(|| "Dictionary not loaded. Please download dictionary in settings.".to_string())?;
-                let worded = WordsObfuscator::obfuscate(&packed, &dict)?;
-                if worded.chars().count() > 3600 {
-                    Ok(RussianObfuscator::obfuscate(&packed))
-                } else {
-                    Ok(worded)
-                }
-            }
-            _ => Ok(STANDARD.encode(&packed)),
-        }
+        let packed = pack_v2_bytes_locked(
+            &app,
+            account,
+            chat_id,
+            &mut settings,
+            text,
+            media,
+            media_list,
+            password,
+            use_session,
+        )?;
+        Ok(STANDARD.encode(&packed))
     })
 }
 
 fn encode_handshake_output(
-    app: &AppHandle,
+    _app: &AppHandle,
     packed: &[u8],
-    obf: Option<String>,
+    _obf: Option<String>,
 ) -> Result<String, String> {
-    let target_obf = obf.unwrap_or_else(|| "ru".into());
-    if target_obf == "raw" || target_obf == "b64" {
-        return Ok(STANDARD.encode(packed));
-    }
-    if target_obf == "words" && packed.len() <= 600 {
-        if let Some(dict) = load_dictionary_data(app) {
-            return WordsObfuscator::obfuscate(packed, &dict);
-        }
-    }
-    Ok(RussianObfuscator::obfuscate(packed))
+    Ok(STANDARD.encode(packed))
 }
 
 #[tauri::command]
@@ -1215,22 +1242,36 @@ pub fn get_call_encryption_fingerprint(
 }
 
 #[tauri::command]
-pub async fn make_dictionary(app: AppHandle, text: Value) -> Result<Value, String> {
-    let text_str = match text {
-        Value::String(s) => s,
-        Value::Array(arr) => {
-            let bytes: Vec<u8> = arr
-                .into_iter()
-                .filter_map(|v| v.as_u64().map(|b| b as u8))
-                .collect();
-            String::from_utf8_lossy(&bytes).to_string()
-        }
-        _ => return Err("Invalid dictionary text input".into()),
-    };
+pub async fn get_dictionary_summary(app: AppHandle) -> Result<Value, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("data")
+        .join("dictionary");
 
-    let dict = WordsObfuscator::build_dictionary(&text_str)?;
-    let val = serde_json::to_value(&dict).map_err(|e| e.to_string())?;
+    let stored = Storage::new(None).load(&path);
+    let url = stored
+        .as_ref()
+        .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string()));
+    let data = stored.as_ref().and_then(|v| v.get("data"));
+    let model_sha256 = data
+        .and_then(|d| d.get("model_sha256").and_then(|s| s.as_str()))
+        .map(|s| s.to_string());
+    let vocab_len = data
+        .and_then(|d| d.get("vocab").and_then(|v| v.as_array()))
+        .map(|a| a.len())
+        .unwrap_or(0);
 
+    Ok(json!({
+        "url": url,
+        "model_sha256": model_sha256,
+        "vocab_len": vocab_len,
+    }))
+}
+
+#[tauri::command]
+pub async fn set_dictionary_url(app: AppHandle, url: Option<String>) -> Result<(), String> {
     let path = app
         .path()
         .app_data_dir()
@@ -1241,11 +1282,8 @@ pub async fn make_dictionary(app: AppHandle, text: Value) -> Result<Value, Strin
     let mut store = Storage::new(None)
         .load(&path)
         .unwrap_or_else(|| json!({ "url": null, "data": null }));
-    store["data"] = val.clone();
-    Storage::new(None).save(&path, &store)?;
-    invalidate_dictionary_cache();
-
-    Ok(val)
+    store["url"] = json!(url);
+    Storage::new(None).save(&path, &store)
 }
 
 fn get_media_auth<'a>(

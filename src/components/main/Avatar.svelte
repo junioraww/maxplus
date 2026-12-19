@@ -152,9 +152,8 @@
     >
       <defs>
         <linearGradient id="avatarStoryGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#3b82f6" />
-          <stop offset="50%" stop-color="#8b5cf6" />
-          <stop offset="100%" stop-color="#ec4899" />
+          <stop offset="0%" stop-color="var(--accent-primary)" />
+          <stop offset="100%" stop-color="var(--accent-primary-hover)" />
         </linearGradient>
       </defs>
       {#each Array(storyTotal) as _, i}
@@ -165,7 +164,7 @@
           cy={size / 2}
           r={storyRadius}
           fill="none"
-          stroke={isSegUnread ? "url(#avatarStoryGrad)" : "rgba(142, 142, 147, 0.4)"}
+          stroke={isSegUnread ? "url(#avatarStoryGrad)" : "var(--text-subtle)"}
           stroke-width="2.5"
           stroke-linecap="round"
           stroke-dasharray="{storySegmentLength} {storyCircumference - storySegmentLength}"

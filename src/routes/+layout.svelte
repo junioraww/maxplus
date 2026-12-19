@@ -25,11 +25,12 @@
   import TraceOverlay from "$components/main/dev/TraceOverlay.svelte";
   import { isStoryComposerOpen, activeStoryViewer } from "$lib/stores/stories";
   import { videoCropState, closeVideoCropModal } from "$lib/stores/videoCrop";
-  import { activeCall, CALL_PHASE } from '$lib/stores/calls';
+  import { activeCall, patchCallState, CALL_PHASE } from '$lib/stores/calls';
   import CallScreen from '$components/calls/CallScreen.svelte';
+  import IncomingCallBanner from '$components/calls/IncomingCallBanner.svelte';
   import FloatingCallBadge from '$components/calls/FloatingCallBadge.svelte';
   import AppPortalHost from '$components/portal/AppPortalHost.svelte';
-  import { hasActiveLayers } from '$lib/services/layerManager';
+  import { hasActiveLayers, openViewer, dismissLayer } from '$lib/services/layerManager';
   import { MediaPool } from "$lib/services/MediaPool";
 
   import Session from "$lib/stores/session";
@@ -326,6 +327,42 @@
   $: if (browser && ($Session?.loaded || $isCamouflageLocked)) {
     unmountLoader();
   }
+  let callScreenLayerId = null;
+
+  $: shouldShowCallScreen =
+    $activeCall.phase !== CALL_PHASE.IDLE &&
+    !$activeCall.minimized &&
+    ($activeCall.phase !== CALL_PHASE.INCOMING || $activeCall.incomingExpanded);
+
+  $: hasTopCallBar =
+    $activeCall.phase !== CALL_PHASE.IDLE &&
+    (($activeCall.phase === CALL_PHASE.INCOMING && !$activeCall.incomingExpanded) ||
+      Boolean($activeCall.minimized));
+
+  $: if (browser) {
+    if (shouldShowCallScreen && !callScreenLayerId) {
+      const handle = openViewer(CallScreen, {}, {
+        canSwipe: true,
+        onClose: () => {
+          callScreenLayerId = null;
+          if ($activeCall.phase === CALL_PHASE.INCOMING && $activeCall.incomingExpanded) {
+            patchCallState({ incomingExpanded: false });
+          } else if (
+            $activeCall.phase !== CALL_PHASE.IDLE &&
+            $activeCall.phase !== CALL_PHASE.ENDING &&
+            !$activeCall.minimized
+          ) {
+            patchCallState({ minimized: true });
+          }
+        },
+      });
+      callScreenLayerId = handle.id;
+    } else if (!shouldShowCallScreen && callScreenLayerId) {
+      const idToClose = callScreenLayerId;
+      callScreenLayerId = null;
+      dismissLayer(idToClose);
+    }
+  }
 </script>
 
 {#if isAuthRoute}
@@ -334,7 +371,11 @@
 
 {#if $Session.loaded}
   {#key $page?.url?.pathname || ''}
-    <main in:fade={{ duration: 150 }} inert={isAnyModalActive}>
+    <main
+      class:call-bar-offset={hasTopCallBar}
+      in:fade={{ duration: 150 }}
+      inert={isAnyModalActive}
+    >
       <slot />
     </main>
   {/key}
@@ -349,13 +390,8 @@
   />
 {/if}
 
-{#if $activeCall.phase !== CALL_PHASE.IDLE}
-  {#if !$activeCall.minimized}
-    <CallScreen />
-  {:else}
-    <FloatingCallBadge />
-  {/if}
-{/if}
+<IncomingCallBanner />
+<FloatingCallBadge />
 
 <Alerts />
 <GlobalMediaPlayer />
@@ -412,6 +448,11 @@
     height: 100%;
     position: relative;
     z-index: 1;
+    transition: padding-top 250ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  main.call-bar-offset {
+    padding-top: calc(72px + var(--safe-top, 0px));
   }
 
   .auth-underlay {

@@ -55,7 +55,8 @@ export interface StoryPreview {
 }
 
 export interface StoriesApiMethods {
-  getStoriesFeed(cursor?: string, count?: number): Promise<{ storiesPreviews: StoryPreview[]; cursor: string }>;
+  getStoriesFeed(cursor?: string, count?: number, prefetchCount?: number | null): Promise<{ storiesPreviews: StoryPreview[]; peerStories?: Array<{ owner: StoryOwner; stories: StoryItem[] }>; cursor?: string }>;
+  getStoriesHistory(count?: number, marker?: number): Promise<{ stories?: StoryItem[]; marker?: number }>;
   getStoriesByOwners(owners: StoryOwner | StoryOwner[]): Promise<{ peerStories: Array<{ owner: StoryOwner; stories: StoryItem[] }>; storiesPreviews?: StoryPreview[] }>;
   getStoriesById(owner: StoryOwner, storyIds: number[]): Promise<{ stories: StoryItem[] }>;
   getStoryStats(storyId: number): Promise<any>;
@@ -75,7 +76,8 @@ export interface StoriesApiMethods {
 }
 
 declare class MobileApi implements StoriesApiMethods {
-  getStoriesFeed(cursor?: string, count?: number): Promise<{ storiesPreviews: StoryPreview[]; cursor: string }>;
+  getStoriesFeed(cursor?: string, count?: number, prefetchCount?: number | null): Promise<{ storiesPreviews: StoryPreview[]; peerStories?: Array<{ owner: StoryOwner; stories: StoryItem[] }>; cursor?: string }>;
+  getStoriesHistory(count?: number, marker?: number): Promise<{ stories?: StoryItem[]; marker?: number }>;
   getStoriesByOwners(owners: StoryOwner | StoryOwner[]): Promise<{ peerStories: Array<{ owner: StoryOwner; stories: StoryItem[] }>; storiesPreviews?: StoryPreview[] }>;
   getStoriesById(owner: StoryOwner, storyIds: number[]): Promise<{ stories: StoryItem[] }>;
   getStoryStats(storyId: number): Promise<any>;

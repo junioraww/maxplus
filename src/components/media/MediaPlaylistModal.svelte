@@ -42,12 +42,14 @@
           <span class="modal-title">Очередь воспроизведения</span>
           <span class="modal-count">{items.length} медиа</span>
         </div>
-        <button class="modal-close-btn" on:click={closeModal} title="Закрыть">✕</button>
+        <button class="modal-close-btn" on:click={closeModal} title="Закрыть">
+          <span class="mask-icon" style="-webkit-mask-image: url('/icons/close.svg'); mask-image: url('/icons/close.svg'); width: 16px; height: 16px;"></span>
+        </button>
       </div>
 
       <div class="modal-body">
         {#if items.length === 0}
-          <div class="empty-state">Нет голосовых и кружочков в очереди!</div>
+          <div class="empty-state">Нет голосовых, аудиозаписей и кружочков в очереди</div>
         {:else}
           <div class="playlist-items-list">
             {#each items as item, index (item.id || item.messageId || index)}
@@ -63,21 +65,19 @@
                         <i></i><i></i><i></i>
                       </span>
                     {:else if item.type === 'video_note'}
-                      <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/>
-                      </svg>
+                      <span class="mask-icon" style="-webkit-mask-image: url('/icons/video.svg'); mask-image: url('/icons/video.svg'); width: 18px; height: 18px;"></span>
+                    {:else if item.type === 'audio_file'}
+                      <span class="mask-icon" style="-webkit-mask-image: url('/icons/file.svg'); mask-image: url('/icons/file.svg'); width: 18px; height: 18px;"></span>
                     {:else}
-                      <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-                      </svg>
+                      <span class="mask-icon" style="-webkit-mask-image: url('/icons/voice.svg'); mask-image: url('/icons/voice.svg'); width: 18px; height: 18px;"></span>
                     {/if}
                   </div>
                   <div class="track-info">
                     <div class="track-sender">
-                      {item.senderName || 'Чат'}
+                      {item.type === 'audio_file' ? (item.title || item.fileName || 'Аудиозапись') : (item.senderName || 'Чат')}
                     </div>
                     <div class="track-type">
-                      {item.type === 'video_note' ? 'Видеосообщение' : 'Голосовое сообщение'}
+                      {item.type === 'video_note' ? 'Видеосообщение' : item.type === 'audio_file' ? (item.artist || item.senderName || 'Аудиофайл') : 'Голосовое сообщение'}
                     </div>
                   </div>
                 </div>
@@ -109,7 +109,17 @@
     align-items: center;
     justify-content: space-between;
     padding: 14px 18px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mask-icon {
+    display: inline-block;
+    background-color: currentColor;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
   }
   .modal-title-wrap {
     display: flex;
@@ -128,8 +138,7 @@
   .modal-close-btn {
     background: transparent;
     border: none;
-    font-size: var(--font-size-body-dynamic, 16px);
-    color: #8e9aa8;
+    color: var(--text-muted);
     cursor: pointer;
     border-radius: 50%;
     width: 28px;
@@ -140,8 +149,8 @@
     transition: background 0.15s, color 0.15s;
   }
   .modal-close-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
   .modal-body {
     flex: 1;
@@ -152,7 +161,7 @@
   .empty-state {
     padding: 32px 16px;
     text-align: center;
-    color: #8e9aa8;
+    color: var(--text-muted);
     font-size: var(--font-size-subtitle-dynamic, 14px);
   }
   .playlist-items-list {
@@ -169,10 +178,10 @@
     user-select: none;
   }
   .playlist-row:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg-hover);
   }
   .playlist-row.active {
-    background: rgba(43, 130, 217, 0.18);
+    background: var(--accent-subtle);
   }
   .row-left {
     display: flex;
@@ -184,16 +193,16 @@
     width: 36px;
     height: 36px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.08);
-    color: #8e9aa8;
+    background: var(--bg-surface-secondary);
+    color: var(--text-muted);
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
   .track-icon.active {
-    background: #2b82d9;
-    color: #fff;
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
   }
   .track-info {
     display: flex;
@@ -203,14 +212,14 @@
   .track-sender {
     font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 500;
-    color: #ffffff;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .track-type {
     font-size: var(--font-size-caption-dynamic, 12px);
-    color: #8e9aa8;
+    color: var(--text-muted);
   }
   .row-right {
     margin-left: 12px;
@@ -218,7 +227,7 @@
   }
   .track-dur {
     font-size: var(--font-size-caption-dynamic, 12px);
-    color: #8e9aa8;
+    color: var(--text-muted);
   }
   .sound-wave-anim {
     display: flex;
@@ -228,7 +237,7 @@
   }
   .sound-wave-anim i {
     width: 2px;
-    background: #fff;
+    background: var(--accent-contrast);
     border-radius: 1px;
     animation: wave 0.8s ease-in-out infinite alternate;
   }

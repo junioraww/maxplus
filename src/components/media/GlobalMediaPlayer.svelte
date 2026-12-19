@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import { openChat } from '$lib/stores/session';
   import {
     activeMedia,
     registerGlobalElements,
@@ -24,8 +25,21 @@
   let dragStartX = 0;
   let dragStartY = 0;
 
+  function handleOpenChatMessage(e) {
+    const chatId = e?.detail?.chatId;
+    if (chatId != null && chatId !== '') {
+      const numeric = Number(chatId);
+      openChat(Number.isFinite(numeric) ? numeric : chatId);
+    }
+  }
+
   onMount(() => {
     registerGlobalElements(audioEl, videoEl);
+    window.addEventListener('maxplus:open-chat-message', handleOpenChatMessage);
+  });
+
+  onDestroy(() => {
+    window.removeEventListener('maxplus:open-chat-message', handleOpenChatMessage);
   });
 
   $: if (audioEl || videoEl) {

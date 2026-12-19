@@ -34,10 +34,11 @@ test.describe("End-to-End Encryption and Obfuscation Detection", () => {
     expect(detected).toBeNull();
   });
 
-  test("detectObfuscation detects potential book word format with multiple words", async () => {
-    const syntheticDict = {
-      dict_sha256: "0abcdef1234567890",
-      dict8: [
+  test("detectObfuscation detects potential Markov word format with multiple in-vocab words", async () => {
+    const syntheticModel = {
+      version: 1,
+      model_sha256: "0abcdef1234567890",
+      vocab: [
         "первое",
         "второе",
         "третье",
@@ -48,17 +49,18 @@ test.describe("End-to-End Encryption and Obfuscation Detection", () => {
         "восьмое",
         "девятое",
         "десятое",
-        "одиннадцатое"
+        "одиннадцатое",
       ],
-      dict16: [],
-      punct: [],
     };
-    dict.setDictionary(syntheticDict);
+    dict.setDictionary(syntheticModel);
 
-    const detected = await detectObfuscation("Первое одиннадцатое третье");
+    const detected = await detectObfuscation("Первое одиннадцатое третье.");
     expect(detected).not.toBeNull();
     expect(detected.name).toBe("words");
     expect(detected.plugin).toBe(false);
+
+    const notDetected = await detectObfuscation("Первое неизвестноеслово третье.");
+    expect(notDetected).toBeNull();
 
     dict.resetCache();
   });

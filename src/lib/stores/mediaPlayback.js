@@ -3,6 +3,21 @@ import { invoke } from '@tauri-apps/api/core';
 import { getProxiedMediaUrl } from '$lib/utils/images';
 import { getContactDirect } from '$lib/stores/contacts';
 import { getCurrentAccount } from '$lib/stores/accounts';
+import { AUDIO_EXTENSIONS } from '$lib/utils/mediaUtils';
+import {
+  isMobileNativeAudioSupported,
+  resolveTrackArtworkUrl,
+  buildTrackNotificationMeta,
+  nativeLoadAndPlay,
+  nativePause,
+  nativeResume,
+  nativeStop,
+  nativeSeek,
+  nativeSetSpeed,
+  nativeUpdateMetadata,
+  nativeSyncState,
+  initNativeMediaListeners,
+} from '$lib/services/nativeMediaPlayer';
 
 let currentUserStore = null;
 
@@ -75,6 +90,79 @@ export const activeChatMessages = writable([]);
 
 let globalAudioElement = null;
 let globalVideoElement = null;
+let lastSyncTime = 0;
+
+function ensureNativeListeners() {
+  if (typeof window === 'undefined') return;
+  initNativeMediaListeners({
+    onAction: (payload) => {
+      if (!payload?.action) return;
+      const cur = get(activeMedia);
+      switch (payload.action) {
+        case 'play':
+          resumeCurrentMedia();
+          break;
+        case 'pause':
+          pauseCurrentMedia();
+          break;
+        case 'toggle':
+          togglePlayPause();
+          break;
+        case 'next':
+          playNextMedia();
+          break;
+        case 'prev':
+          playPrevMedia();
+          break;
+        case 'stop':
+          stopCurrentMedia();
+          break;
+        case 'seek':
+          if (cur && typeof payload.positionSec === 'number') {
+            seekMedia(cur.id, payload.positionSec);
+          }
+          break;
+        case 'seekBy':
+          if (cur && typeof payload.offsetSec === 'number') {
+            seekMedia(cur.id, (cur.currentTime || 0) + payload.offsetSec);
+          }
+          break;
+        case 'setVolume':
+          if (cur && typeof payload.volume === 'number') {
+            setTrackVolume(cur.id, payload.volume);
+          }
+          break;
+      }
+    },
+    onProgress: (payload) => {
+      if (!payload?.id) return;
+      const cur = get(activeMedia);
+      if (!cur || !cur.useNativePlayback) return;
+      if (String(cur.id) !== String(payload.id) && String(cur.messageId) !== String(payload.id)) return;
+      activeMedia.update((s) => {
+        if (!s) return s;
+        return {
+          ...s,
+          currentTime: typeof payload.positionSec === 'number' ? payload.positionSec : s.currentTime,
+          duration: (payload.durationSec && isFinite(payload.durationSec) && payload.durationSec > 0)
+            ? payload.durationSec
+            : s.duration,
+          isPlaying: typeof payload.isPlaying === 'boolean' ? payload.isPlaying : s.isPlaying,
+        };
+      });
+    },
+    onEnded: (payload) => {
+      const cur = get(activeMedia);
+      if (!cur || !cur.useNativePlayback) return;
+      if (payload?.id && String(cur.id) !== String(payload.id) && String(cur.messageId) !== String(payload.id)) return;
+      playNextMedia();
+    },
+    onOpenMessage: (payload) => {
+      if (!payload?.chatId) return;
+      window.dispatchEvent(new CustomEvent('maxplus:open-chat-message', { detail: payload }));
+    },
+  });
+}
 
 const activeVideoCanvases = new Map();
 let videoCallbackId = null;
@@ -259,8 +347,12 @@ export function setTrackSpeed(id, newSpeed) {
 
   const state = get(activeMedia);
   if (state && (state.id === id || !id)) {
-    if (globalAudioElement) globalAudioElement.playbackRate = finalSpeed;
-    if (globalVideoElement) globalVideoElement.playbackRate = finalSpeed;
+    if (state.useNativePlayback) {
+      nativeSetSpeed(finalSpeed);
+    } else {
+      if (globalAudioElement) globalAudioElement.playbackRate = finalSpeed;
+      if (globalVideoElement) globalVideoElement.playbackRate = finalSpeed;
+    }
     activeMedia.update(s => s ? { ...s, speed: finalSpeed } : null);
   }
   return finalSpeed;
@@ -341,6 +433,7 @@ export function toggleMediaMute() {
 
 export function stopCurrentMedia() {
   stopVideoRenderLoop();
+  nativeStop();
 
   if (globalAudioElement) {
     try {
@@ -364,11 +457,25 @@ export function stopCurrentMedia() {
 
 export function pauseCurrentMedia() {
   stopVideoRenderLoop();
-  if (globalAudioElement) {
-    try { globalAudioElement.pause(); } catch {}
-  }
-  if (globalVideoElement) {
-    try { globalVideoElement.pause(); } catch {}
+  const state = get(activeMedia);
+  if (state?.useNativePlayback) {
+    nativePause();
+  } else {
+    if (globalAudioElement) {
+      try { globalAudioElement.pause(); } catch {}
+    }
+    if (globalVideoElement) {
+      try { globalVideoElement.pause(); } catch {}
+    }
+    if (state) {
+      nativeSyncState({
+        id: String(state.id),
+        isPlaying: false,
+        positionSec: state.currentTime || 0,
+        durationSec: state.duration || 0,
+        speed: state.speed || 1.0,
+      });
+    }
   }
   activeMedia.update((s) => (s ? { ...s, isPlaying: false } : null));
 }
@@ -380,6 +487,13 @@ export function resumeCurrentMedia() {
   const speed = getTrackSpeed(state.id);
   const muted = isTrackMuted(state.id);
   const vol = muted ? 0 : getTrackVolume(state.id);
+
+  if (state.useNativePlayback) {
+    nativeResume();
+    activeMedia.update((s) => (s ? { ...s, isPlaying: true } : null));
+    return;
+  }
+
   const target = state.type === 'video_note' ? globalVideoElement : globalAudioElement;
 
   if (target) {
@@ -398,6 +512,14 @@ export function resumeCurrentMedia() {
       startVideoRenderLoop();
     }
   }
+
+  nativeSyncState({
+    id: String(state.id),
+    isPlaying: true,
+    positionSec: state.currentTime || 0,
+    durationSec: state.duration || 0,
+    speed,
+  });
 
   activeMedia.update((s) => (s ? { ...s, isPlaying: true } : null));
 }
@@ -457,14 +579,24 @@ export function takeOverFromGlobal(id, element) {
 }
 
 export function updateMediaProgress(id, currentTime, duration) {
+  let syncedState = null;
   activeMedia.update((state) => {
     if (!state || (state.id !== id && String(state.messageId) !== String(id))) return state;
+    const nextDur = (duration && isFinite(duration) && duration > 0) ? duration : state.duration;
+    syncedState = { id: String(state.id), isPlaying: state.isPlaying, positionSec: currentTime, durationSec: nextDur, speed: state.speed || 1.0, useNative: !!state.useNativePlayback };
     return {
       ...state,
       currentTime,
-      duration: (duration && isFinite(duration) && duration > 0) ? duration : state.duration,
+      duration: nextDur,
     };
   });
+  if (syncedState && !syncedState.useNative) {
+    const now = Date.now();
+    if (now - lastSyncTime > 900) {
+      lastSyncTime = now;
+      nativeSyncState(syncedState);
+    }
+  }
 }
 
 export function updateMediaPlaybackState(id, isPlaying) {
@@ -481,6 +613,13 @@ export function seekMedia(id, targetTime) {
   const state = get(activeMedia);
   if (!state) return;
   const clampedTime = Math.max(0, targetTime);
+
+  if (state.useNativePlayback) {
+    nativeSeek(clampedTime);
+    activeMedia.update((s) => (s ? { ...s, currentTime: clampedTime } : null));
+    return;
+  }
+
   const target = state.type === 'video_note' ? globalVideoElement : globalAudioElement;
 
   if (target) {
@@ -491,6 +630,14 @@ export function seekMedia(id, targetTime) {
   if (state.type === 'video_note') {
     renderAllCanvasesForTrack(id);
   }
+
+  nativeSyncState({
+    id: String(state.id),
+    isPlaying: state.isPlaying,
+    positionSec: clampedTime,
+    durationSec: state.duration || 0,
+    speed: state.speed || 1.0,
+  });
 
   activeMedia.update((s) => (s ? { ...s, currentTime: clampedTime } : null));
 }
@@ -661,10 +808,32 @@ function parseMediaItems(messages, chatId) {
     for (const attach of attaches) {
       const type = (attach._type || attach.type || '').toUpperCase();
       const vType = Number(attach.videoType ?? attach.video_type);
-      const isVoice = type === 'AUDIO' || type === 'VOICE' || !!attach.audioId || !!attach.wave || !!attach.waveform || attach.mime?.startsWith('audio/') || attach.name?.endsWith('.ogg');
+      const ext = (attach.name || '').split('.').pop()?.toLowerCase() || '';
+      const isAudioFile = type === 'FILE' && AUDIO_EXTENSIONS.includes(ext);
+      const isVoice = type === 'AUDIO' || type === 'VOICE' || !!attach.audioId || !!attach.wave || !!attach.waveform || (!isAudioFile && (attach.mime?.startsWith('audio/') || attach.name?.endsWith('.ogg')));
       const isVideoNote = (type === 'VIDEO' && (vType === 1 || attach.isNote || attach.videoType === 'VIDEO_NOTE' || attach.is_note)) || vType === 1 || !!attach.isNote;
 
-      if (isVoice) {
+      if (isAudioFile) {
+        const id = getMediaIdentifier(m.id, attach, 'audio_file');
+        const initialSender = resolveSenderDisplayName(m.sender, m.senderName) || (m.senderName && isNaN(Number(m.senderName)) ? m.senderName : 'Собеседник');
+        const directUrl = attach.localPath || attach.filePath || (!attach.isEncryptedMedia ? (attach.url || attach.fileUrl || attach.baseUrl) : null) || null;
+        const cleanTitle = (attach.name || 'Аудиозапись').replace(/\.[^/.]+$/, '');
+        items.push({
+          id,
+          chatId: chatId ?? m.chatId,
+          messageId: m.id,
+          type: 'audio_file',
+          url: directUrl ? toPlayableUrl(directUrl) : null,
+          duration: attach.duration || 0,
+          time: Number(m.time || m.created_at || 0),
+          senderName: initialSender,
+          senderId: m.sender,
+          fileName: attach.name || 'Аудиозапись',
+          title: cleanTitle,
+          artist: initialSender,
+          attach,
+        });
+      } else if (isVoice) {
         const dur = attach.duration ? (attach.duration > 1000 ? Math.round(attach.duration / 1000) : attach.duration) : 0;
         const id = getMediaIdentifier(m.id, attach, 'voice');
         const initialSender = resolveSenderDisplayName(m.sender, m.senderName) || (m.senderName && isNaN(Number(m.senderName)) ? m.senderName : 'Собеседник');
@@ -849,6 +1018,7 @@ export function buildChatPlaylist(chatId, currentMessageId, initialMessages = []
 }
 
 export async function playMedia(track, playlistContext = {}) {
+  ensureNativeListeners();
   const current = get(activeMedia);
   if (current && isSameMedia(current, track) && !playlistContext.forceReload) {
     togglePlayPause();
@@ -875,6 +1045,7 @@ export async function playMedia(track, playlistContext = {}) {
   const speed = getTrackSpeed(track.id);
   const muted = isTrackMuted(track.id);
   const vol = muted ? 0 : getTrackVolume(track.id);
+  const useNativePlayback = await isMobileNativeAudioSupported(track.type);
 
   const targetElement = track.type === 'video_note' ? globalVideoElement : globalAudioElement;
   const otherElement = track.type === 'video_note' ? globalAudioElement : globalVideoElement;
@@ -902,19 +1073,71 @@ export async function playMedia(track, playlistContext = {}) {
     currentTime: 0,
     duration: track.duration || 0,
     isGlobalPlayback: !!track.isGlobalPlayback,
+    useNativePlayback,
   };
 
   activeMedia.set(newState);
+
+  const effectiveChatId = playlistContext.chatId ?? track.chatId;
+  if (effectiveChatId != null) {
+    const listMessages = (playlistContext.messages && playlistContext.messages.length > 0)
+      ? playlistContext.messages
+      : (get(activeChatMessages) || []);
+    buildChatPlaylist(
+      effectiveChatId,
+      track.messageId,
+      listMessages,
+      playlistContext.forcedIndex ?? -1,
+    );
+  }
+
+  const pl = get(mediaPlaylist);
+  const meta = buildTrackNotificationMeta(newState, pl);
+
+  nativeLoadAndPlay({
+    id: String(track.id),
+    url: playUrl || null,
+    title: meta.title,
+    subtitle: meta.subtitle,
+    artworkUrl: track.artworkUrl || null,
+    durationSec: newState.duration || null,
+    speed,
+    hasPrev: meta.hasPrev,
+    hasNext: meta.hasNext,
+    chatId: effectiveChatId != null ? String(effectiveChatId) : null,
+    messageId: track.messageId != null ? String(track.messageId) : null,
+    senderId: track.senderId != null ? String(track.senderId) : null,
+    mode: useNativePlayback ? 'native' : 'metadataOnly',
+  });
+
+  resolveTrackArtworkUrl(newState).then((artUrl) => {
+    if (artUrl) {
+      nativeUpdateMetadata({ id: String(track.id), artworkUrl: artUrl });
+    }
+  });
 
   if (track.senderId && (!resolvedSender || resolvedSender === 'Собеседник')) {
     fetchSenderDisplayName(track.senderId, track.senderName).then((name) => {
       if (name) {
         activeMedia.update((s) => (s && s.id === track.id ? { ...s, senderName: name } : s));
+        const updatedMeta = buildTrackNotificationMeta({ ...newState, senderName: name }, get(mediaPlaylist));
+        nativeUpdateMetadata({
+          id: String(track.id),
+          title: updatedMeta.title,
+          subtitle: updatedMeta.subtitle,
+        });
       }
     });
   }
 
-  if (targetElement) {
+  if (useNativePlayback) {
+    if (globalAudioElement) {
+      try {
+        globalAudioElement.pause();
+        globalAudioElement.removeAttribute('src');
+      } catch {}
+    }
+  } else if (targetElement) {
     targetElement.playbackRate = speed;
     targetElement.volume = vol;
     targetElement.muted = muted;
@@ -966,20 +1189,6 @@ export async function playMedia(track, playlistContext = {}) {
     }
   }
 
-  const effectiveChatId = playlistContext.chatId ?? track.chatId;
-  if (effectiveChatId != null) {
-    const listMessages = (playlistContext.messages && playlistContext.messages.length > 0)
-      ? playlistContext.messages
-      : (get(activeChatMessages) || []);
-    buildChatPlaylist(
-      effectiveChatId,
-      track.messageId,
-      listMessages,
-      playlistContext.forcedIndex ?? -1,
-    );
-  }
-
-  const pl = get(mediaPlaylist);
   if (pl && pl.items && pl.currentIndex >= 0 && pl.currentIndex + 1 < pl.items.length) {
     preloadTrack(pl.items[pl.currentIndex + 1]);
   }

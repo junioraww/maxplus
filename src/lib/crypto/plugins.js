@@ -1,30 +1,288 @@
+import { writable, derived, get } from "svelte/store";
+import { invoke } from "@tauri-apps/api/core";
+
+const CRYPTO_UI_PREFS_STORE = "crypto_ui_prefs";
+
 const obfuscators = new Map();
 const ciphers = new Map();
 const extensions = new Map();
 const messageCards = new Map();
 
+const obfuscatorsVersion = writable(0);
+const ciphersVersion = writable(0);
+
+const DEFAULT_UI_PREFS = {
+  hiddenObfuscators: [],
+  hiddenCiphers: [],
+  obfuscatorOrder: [],
+  cipherOrder: [],
+};
+
+const uiPrefsStore = writable({ ...DEFAULT_UI_PREFS });
+let prefsLoaded = false;
+let prefsLoadPromise = null;
+
+function bumpObfuscators() {
+  obfuscatorsVersion.update((v) => v + 1);
+}
+
+function bumpCiphers() {
+  ciphersVersion.update((v) => v + 1);
+}
+
+function normalizeUiPrefs(raw) {
+  const obj = raw && typeof raw === "object" ? raw : {};
+  return {
+    hiddenObfuscators: Array.isArray(obj.hiddenObfuscators)
+      ? Array.from(new Set(obj.hiddenObfuscators.map(String)))
+      : [],
+    hiddenCiphers: Array.isArray(obj.hiddenCiphers)
+      ? Array.from(new Set(obj.hiddenCiphers.map(String)))
+      : [],
+    obfuscatorOrder: Array.isArray(obj.obfuscatorOrder)
+      ? Array.from(new Set(obj.obfuscatorOrder.map(String)))
+      : [],
+    cipherOrder: Array.isArray(obj.cipherOrder)
+      ? Array.from(new Set(obj.cipherOrder.map(String)))
+      : [],
+  };
+}
+
+async function persistUiPrefs(prefs) {
+  if (typeof window === "undefined") return;
+  try {
+    await invoke("common_store_save", {
+      store: CRYPTO_UI_PREFS_STORE,
+      data: prefs,
+    });
+  } catch {
+    // Ignore persistence errors in headless / unit test environments
+  }
+}
+
+function updateUiPrefs(updater) {
+  let next;
+  uiPrefsStore.update((cur) => {
+    next = normalizeUiPrefs(updater(cur || DEFAULT_UI_PREFS));
+    return next;
+  });
+  persistUiPrefs(next);
+  return next;
+}
+
+function sortEntries(entries, customOrder, hiddenSet) {
+  const orderIndex = new Map();
+  if (Array.isArray(customOrder)) {
+    customOrder.forEach((id, idx) => orderIndex.set(id, idx));
+  }
+
+  return entries
+    .map((entry) => ({
+      ...entry,
+      hidden: hiddenSet.has(entry.id),
+    }))
+    .sort((a, b) => {
+      const aCustom = orderIndex.has(a.id) ? orderIndex.get(a.id) : null;
+      const bCustom = orderIndex.has(b.id) ? orderIndex.get(b.id) : null;
+      if (aCustom !== null && bCustom !== null) return aCustom - bCustom;
+      if (aCustom !== null) return -1;
+      if (bCustom !== null) return 1;
+      if (a.order !== b.order) return a.order - b.order;
+      return a.id.localeCompare(b.id);
+    });
+}
+
+function normalizeObfuscatorEntry(name, handler) {
+  const native = Boolean(handler?.native);
+  const defaultOrder = name === "none" ? 0 : native ? (name === "ru" ? 10 : 20) : 100;
+  const defaultDetectPriority =
+    name === "none" ? 999 : name === "ru" ? 10 : name === "words" ? 90 : 50;
+
+  return {
+    id: name,
+    name,
+    label: handler?.label || name,
+    description: handler?.description || "",
+    native,
+    builtin: Boolean(handler?.builtin),
+    order: Number.isFinite(handler?.order) ? handler.order : defaultOrder,
+    detectPriority: Number.isFinite(handler?.detectPriority)
+      ? handler.detectPriority
+      : defaultDetectPriority,
+    pluginId: handler?.pluginId || null,
+    beforeSelect: typeof handler?.beforeSelect === "function" ? handler.beforeSelect : null,
+    prepare: typeof handler?.prepare === "function" ? handler.prepare.bind(handler) : null,
+    quickCheck: typeof handler?.quickCheck === "function" ? handler.quickCheck : null,
+    detect: typeof handler?.detect === "function" ? handler.detect.bind(handler) : null,
+    obfuscate: typeof handler?.obfuscate === "function" ? handler.obfuscate.bind(handler) : null,
+    deobfuscate: typeof handler?.deobfuscate === "function" ? handler.deobfuscate.bind(handler) : null,
+    handler,
+  };
+}
+
+function normalizeCipherEntry(cipherId, handler) {
+  const native = Boolean(handler?.native);
+  const defaultOrder = cipherId === "v1" || cipherId === "v2" ? 0 : native ? 10 : 100;
+  return {
+    id: cipherId,
+    label: handler?.label || cipherId,
+    description: handler?.description || "",
+    native,
+    builtin: Boolean(handler?.builtin),
+    order: Number.isFinite(handler?.order) ? handler.order : defaultOrder,
+    pluginId: handler?.pluginId || null,
+    supportsSession: Boolean(handler?.supportsSession),
+    supportsPassword: Boolean(handler?.supportsPassword),
+    supportsMedia: Boolean(handler?.supportsMedia),
+    beforeSelect: typeof handler?.beforeSelect === "function" ? handler.beforeSelect : null,
+    encrypt: typeof handler?.encrypt === "function" ? handler.encrypt.bind(handler) : null,
+    decrypt: typeof handler?.decrypt === "function" ? handler.decrypt.bind(handler) : null,
+    handler,
+  };
+}
+
+export const obfuscatorsStore = derived(
+  [obfuscatorsVersion, uiPrefsStore],
+  ([, prefs]) => {
+    const hiddenSet = new Set(prefs.hiddenObfuscators || []);
+    return sortEntries(Array.from(obfuscators.values()), prefs.obfuscatorOrder, hiddenSet);
+  }
+);
+
+export const ciphersStore = derived(
+  [ciphersVersion, uiPrefsStore],
+  ([, prefs]) => {
+    const hiddenSet = new Set(prefs.hiddenCiphers || []);
+    return sortEntries(Array.from(ciphers.values()), prefs.cipherOrder, hiddenSet);
+  }
+);
+
+export const cryptoUiPrefsStore = {
+  subscribe: uiPrefsStore.subscribe,
+};
+
 export const CryptoPluginRegistry = {
+  async loadUiPrefs(force = false) {
+    if (prefsLoaded && !force) return get(uiPrefsStore);
+    if (prefsLoadPromise && !force) return prefsLoadPromise;
+    prefsLoadPromise = (async () => {
+      if (typeof window !== "undefined") {
+        try {
+          const raw = await invoke("common_store_load", { store: CRYPTO_UI_PREFS_STORE });
+          if (raw) {
+            uiPrefsStore.set(normalizeUiPrefs(raw));
+          }
+        } catch {
+          // Ignore in non-Tauri environments
+        }
+      }
+      prefsLoaded = true;
+      return get(uiPrefsStore);
+    })();
+    return prefsLoadPromise;
+  },
+
+  setObfuscatorHidden(id, hidden) {
+    const key = String(id || "");
+    if (!key) return;
+    updateUiPrefs((cur) => {
+      const set = new Set(cur.hiddenObfuscators || []);
+      if (hidden) set.add(key);
+      else set.delete(key);
+      return { ...cur, hiddenObfuscators: Array.from(set) };
+    });
+  },
+
+  setCipherHidden(id, hidden) {
+    const key = String(id || "");
+    if (!key) return;
+    updateUiPrefs((cur) => {
+      const set = new Set(cur.hiddenCiphers || []);
+      if (hidden) set.add(key);
+      else set.delete(key);
+      return { ...cur, hiddenCiphers: Array.from(set) };
+    });
+  },
+
+  setObfuscatorOrder(ids) {
+    updateUiPrefs((cur) => ({
+      ...cur,
+      obfuscatorOrder: Array.isArray(ids) ? ids.map(String) : [],
+    }));
+  },
+
+  setCipherOrder(ids) {
+    updateUiPrefs((cur) => ({
+      ...cur,
+      cipherOrder: Array.isArray(ids) ? ids.map(String) : [],
+    }));
+  },
+
+  resetUiPrefs() {
+    const next = { ...DEFAULT_UI_PREFS };
+    uiPrefsStore.set(next);
+    persistUiPrefs(next);
+    return next;
+  },
+
   registerObfuscator(name, handler) {
-    obfuscators.set(name, handler);
+    const entry = normalizeObfuscatorEntry(name, handler);
+    obfuscators.set(name, entry);
+    bumpObfuscators();
+    return entry;
   },
   unregisterObfuscator(name) {
-    obfuscators.delete(name);
+    const deleted = obfuscators.delete(name);
+    if (deleted) bumpObfuscators();
+    return deleted;
   },
   getObfuscator(name) {
-    return obfuscators.get(name);
+    return obfuscators.get(name)?.handler;
+  },
+  getObfuscatorMeta(name) {
+    return obfuscators.get(name) || null;
   },
   hasObfuscator(name) {
     return obfuscators.has(name);
   },
+  listObfuscators({ includeHidden = false, includeNone = true } = {}) {
+    const all = get(obfuscatorsStore);
+    return all.filter((item) => {
+      if (!includeNone && item.id === "none") return false;
+      if (!includeHidden && item.hidden) return false;
+      return true;
+    });
+  },
+  subscribeObfuscators(cb) {
+    return obfuscatorsStore.subscribe(cb);
+  },
 
   registerCipher(cipherId, handler) {
-    ciphers.set(cipherId, handler);
+    const entry = normalizeCipherEntry(cipherId, handler);
+    ciphers.set(cipherId, entry);
+    bumpCiphers();
+    return entry;
   },
   unregisterCipher(cipherId) {
-    ciphers.delete(cipherId);
+    const deleted = ciphers.delete(cipherId);
+    if (deleted) bumpCiphers();
+    return deleted;
   },
   getCipher(cipherId) {
-    return ciphers.get(cipherId);
+    return ciphers.get(cipherId)?.handler;
+  },
+  getCipherMeta(cipherId) {
+    return ciphers.get(cipherId) || null;
+  },
+  hasCipher(cipherId) {
+    return ciphers.has(cipherId);
+  },
+  listCiphers({ includeHidden = false } = {}) {
+    const all = get(ciphersStore);
+    return includeHidden ? all : all.filter((item) => !item.hidden);
+  },
+  subscribeCiphers(cb) {
+    return ciphersStore.subscribe(cb);
   },
 
   registerExtension(typeId, handler) {
@@ -37,10 +295,30 @@ export const CryptoPluginRegistry = {
     return extensions.get(typeId);
   },
 
-  findObfuscator(text) {
-    for (const [name, handler] of obfuscators.entries()) {
-      if (typeof handler.detect === "function" && handler.detect(text)) {
-        return { name, handler };
+  findObfuscator(text, { onlyNonNative = false } = {}) {
+    if (!text || typeof text !== "string") return null;
+    const candidates = Array.from(obfuscators.values())
+      .filter((entry) => {
+        if (entry.id === "none" || typeof entry.detect !== "function") return false;
+        if (onlyNonNative && entry.native) return false;
+        return true;
+      })
+      .sort((a, b) => a.detectPriority - b.detectPriority);
+
+    for (const entry of candidates) {
+      try {
+        if (entry.quickCheck && !entry.quickCheck(text)) {
+          continue;
+        }
+        if (entry.detect(text)) {
+          return {
+            name: entry.id,
+            handler: entry.handler,
+            meta: entry,
+          };
+        }
+      } catch {
+        // Isolate faulty plugin detect() functions
       }
     }
     return null;
@@ -62,5 +340,5 @@ export const CryptoPluginRegistry = {
       } catch {}
     }
     return null;
-  }
+  },
 };

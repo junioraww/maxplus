@@ -175,7 +175,7 @@ export class MediaRecorderSession {
         if (!navigator?.mediaDevices?.getUserMedia) throw new Error("No mediaDevices");
         try {
           this.mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 } },
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
             audio: true,
           });
         } catch {
@@ -242,6 +242,9 @@ export class MediaRecorderSession {
     }
 
     if (this.mediaStream && !this.isFallbackVideo) {
+      if (this.recordMode === 'video') {
+        mediaPipeline.setOutputProfile?.({ maxWidth: 480, maxHeight: 480, square: true, fps: 30 });
+      }
       if (this.recordMode === 'video' && videoPreviewEl) {
         videoPreviewEl.srcObject = this.mediaStream;
         videoPreviewEl.play().catch(() => {});
@@ -261,7 +264,8 @@ export class MediaRecorderSession {
 
       this.opusRecordedBlob = null;
       this.opusRecorder = null;
-      if (this.recordMode === 'voice' && typeof Recorder !== 'undefined' && Recorder.isRecordingSupported()) {
+      const hasAudioEffects = mediaPipeline.hasActiveAudioEffects?.() || false;
+      if (this.recordMode === 'voice' && !hasAudioEffects && typeof Recorder !== 'undefined' && Recorder.isRecordingSupported()) {
         try {
           this.opusRecorder = new Recorder({
             encoderPath: '/encoderWorker.min.js',
@@ -323,7 +327,7 @@ export class MediaRecorderSession {
         if (this.recordMode === 'video' && isWebCodecsMp4Available()) {
           const processedVid = mediaPipeline.getProcessedVideoStream();
           this.mp4Encoder = new Mp4Encoder({ width: 480, height: 480, fps: 30 });
-          await this.mp4Encoder.start(processedVid || this.mediaStream);
+          await this.mp4Encoder.start(this.recordSquareStream || processedVid || this.mediaStream);
         } else {
           let mimeType = '';
           if (this.recordMode === 'voice') {
@@ -416,6 +420,7 @@ export class MediaRecorderSession {
     }
     this.isFallbackVideo = false;
     mediaPipeline.setActiveVideoElement?.(null);
+    mediaPipeline.clearOutputProfile?.();
     mediaPipeline.clearSourceTracks();
     if (this.audioContext) {
       try { this.audioContext.close(); } catch {}
@@ -584,7 +589,7 @@ export class MediaRecorderSession {
     if (!this.mediaStream) return;
     try {
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: this.videoFacingMode, width: { ideal: 480 }, height: { ideal: 480 } },
+        video: { facingMode: this.videoFacingMode, width: { ideal: 480 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
         audio: false,
       });
       const newTrack = newStream.getVideoTracks()[0];

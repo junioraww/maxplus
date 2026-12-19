@@ -147,6 +147,7 @@ pub fn run() {
         .plugin(tauri_plugin_biometry::init())
         .plugin(tauri_plugin_addressbook::init())
         .plugin(tauri_plugin_gallery::init())
+        .plugin(tauri_plugin_media_player::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(CamouflageBootPlugin::default());
 
@@ -369,6 +370,7 @@ pub fn run() {
             commands::get_stories_feed,
             commands::get_stories_by_owners,
             commands::get_stories_by_id,
+            commands::get_stories_history,
             commands::get_story_stats,
             commands::get_story_detailed_stats,
             commands::react_story,
@@ -552,6 +554,8 @@ pub fn run() {
             webapp_proxy::get_webapp_ram_logs,
             webapp_proxy::clear_webapp_ram_logs,
             crypto::commands::batch_decrypt_messages,
+            crypto::commands::batch_decrypt_v2_bytes,
+            crypto::commands::pack_message_v2_bytes,
             crypto::commands::encrypt_message,
             crypto::commands::init_e2e_handshake,
             crypto::commands::accept_e2e_handshake,
@@ -560,7 +564,8 @@ pub fn run() {
             crypto::commands::verify_e2e_handshake_packet,
             crypto::commands::get_chat_encryption_info,
             crypto::commands::get_call_encryption_fingerprint,
-            crypto::commands::make_dictionary,
+            crypto::commands::get_dictionary_summary,
+            crypto::commands::set_dictionary_url,
             crypto::commands::encrypt_media_file,
             crypto::commands::decrypt_media_file,
             crypto::commands::cache_encrypted_media,

@@ -83,6 +83,7 @@ const INITIAL_STATE = {
   swapped: false,
   ws2Endpoint: null,
   minimized: false,
+  incomingExpanded: false,
   errorText: null,
   connectionStatus: null,
   cameraLoading: false,
