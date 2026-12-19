@@ -434,8 +434,9 @@
     dragStartTime = Date.now();
     const pipW = window.innerWidth >= 600 ? 132 : 118;
     const pipH = window.innerWidth >= 600 ? 200 : 178;
-    pipStartX = pipX ?? (window.innerWidth - pipW - 16);
-    pipStartY = pipY ?? (window.innerHeight - pipH - 110);
+    const rect = e.currentTarget.getBoundingClientRect();
+    pipStartX = pipX ?? rect.left;
+    pipStartY = pipY ?? rect.top;
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
@@ -512,6 +513,7 @@
         {#if isLinux}
           <canvas
             class="remote-video"
+            class:contain={Boolean(peerScreenOn)}
             class:speaking={isRemoteSpeaking}
             use:canvasVideo
           ></canvas>
@@ -548,6 +550,7 @@
       {#if hasLocalVideo && localEffectiveStream}
         <video
           class="remote-video"
+          class:contain={Boolean(screenOn)}
           class:mirror={!screenOn && cameraFacing !== 'environment'}
           autoplay
           playsinline

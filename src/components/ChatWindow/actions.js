@@ -7,7 +7,7 @@ import {
   saveChats,
 } from "$lib/stores/messages";
 import { getCurrentAccount } from "$lib/stores/accounts";
-import { encryptMessage } from "$lib/crypto/messages";
+import { encryptMessage, resolveChatCryptoConfig } from "$lib/crypto/messages";
 import { setDecodedMessage } from "$lib/crypto/messageCache";
 import { get } from "svelte/store";
 import { showAlert } from "$lib/utils/alert";
@@ -31,18 +31,15 @@ export async function sendMessage(
   let text = originalPlaintext;
 
   const settings = get(chatSettings) || {};
-  const hasSession = Boolean(settings?.session?.shared_secret);
-  const password = settings?.password;
-  const isE2eActive = Boolean(hasSession || password);
-  const obf = settings?.obfs ?? settings?.obfuscation ?? (isE2eActive ? "ru" : "none");
-  const hasObf = Boolean(obf && obf !== "none");
+  const cfg = resolveChatCryptoConfig(settings);
+  const { hasSession, password, isE2eActive, obf, hasObf, cipherId, isActive } = cfg;
 
   let effectiveMediaList = Array.isArray(mediaDescriptor)
     ? mediaDescriptor.filter(Boolean)
     : mediaDescriptor
       ? [mediaDescriptor]
       : [];
-  if (effectiveMediaList.length === 0 && attaches?.length && (isE2eActive || hasObf)) {
+  if (effectiveMediaList.length === 0 && attaches?.length && isActive) {
     const firstAttach = attaches[0];
     effectiveMediaList = [{
       attach_index: 0,
@@ -59,7 +56,7 @@ export async function sendMessage(
   }
   const effectiveMedia = effectiveMediaList[0] || null;
 
-  if (!forceObfuscation && (isE2eActive || hasObf)) {
+  if (!forceObfuscation && isActive) {
     const account = await getCurrentAccount();
     text = await encryptMessage({
       account: Number(account?.id || 0),
@@ -70,18 +67,20 @@ export async function sendMessage(
       password,
       useSession: hasSession,
       obf,
+      cipher: cipherId,
     });
   }
   const chatId = chat.id;
   const id = Date.now();
   const cid = -id;
 
-  const plainEntry = (!forceObfuscation && (isE2eActive || hasObf)) ? {
+  const plainEntry = (!forceObfuscation && isActive) ? {
     text: originalPlaintext,
     media: effectiveMedia,
     media_list: effectiveMediaList,
     is_encrypted: true,
     obf: obf,
+    cipher: cipherId,
     error: null,
   } : null;
 

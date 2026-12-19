@@ -16,8 +16,8 @@ pub const XWING_PK_LEN: usize = MLKEM768_PK_LEN + 32; // 1216 bytes
 pub const XWING_CT_LEN: usize = MLKEM768_CT_LEN + 32; // 1120 bytes
 const XWING_LABEL: [u8; 6] = [0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
 
-pub const HANDSHAKE_V2_INIT: u8 = 0x11;
-pub const HANDSHAKE_V2_ACCEPT: u8 = 0x12;
+pub const HANDSHAKE_INIT: u8 = 0x11;
+pub const HANDSHAKE_ACCEPT: u8 = 0x12;
 
 pub const MAX_SKIPPED_KEYS: usize = 512;
 
@@ -190,7 +190,7 @@ pub fn create_pq_handshake_init(
     }
     let body_len = 1 + 32 + XWING_PK_LEN + 8;
     let mut data_to_sign = Vec::with_capacity(body_len);
-    data_to_sign.push(HANDSHAKE_V2_INIT);
+    data_to_sign.push(HANDSHAKE_INIT);
     data_to_sign.extend_from_slice(ed_pk);
     data_to_sign.extend_from_slice(xwing_pk);
     data_to_sign.extend_from_slice(&timestamp.to_be_bytes());
@@ -236,7 +236,7 @@ pub fn create_pq_handshake_accept(
     }
     let body_len = 1 + 32 + XWING_CT_LEN + 8 + 32;
     let mut data_to_sign = Vec::with_capacity(body_len);
-    data_to_sign.push(HANDSHAKE_V2_ACCEPT);
+    data_to_sign.push(HANDSHAKE_ACCEPT);
     data_to_sign.extend_from_slice(ed_pk);
     data_to_sign.extend_from_slice(xwing_ct);
     data_to_sign.extend_from_slice(&timestamp.to_be_bytes());
@@ -274,7 +274,7 @@ pub fn parse_and_verify_handshake(bytes: &[u8]) -> Result<ParsedHandshake, Strin
         return Err("Empty handshake packet".into());
     }
     match bytes[0] {
-        HANDSHAKE_V2_INIT => {
+        HANDSHAKE_INIT => {
             let expected_len = 1 + 32 + XWING_PK_LEN + 8 + 64;
             if bytes.len() != expected_len {
                 return Err("Invalid PQ handshake init length".into());
@@ -297,7 +297,7 @@ pub fn parse_and_verify_handshake(bytes: &[u8]) -> Result<ParsedHandshake, Strin
                 timestamp,
             }))
         }
-        HANDSHAKE_V2_ACCEPT => {
+        HANDSHAKE_ACCEPT => {
             let expected_len = 1 + 32 + XWING_CT_LEN + 8 + 32 + 64;
             if bytes.len() != expected_len {
                 return Err("Invalid PQ handshake accept length".into());
@@ -437,7 +437,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_pq_handshake_v2_and_ratchet_roundtrip() {
+    fn test_pq_handshake_and_ratchet_roundtrip() {
         let alice_bundle = generate_pq_keypair_bundle().unwrap();
         let bob_bundle = generate_pq_keypair_bundle().unwrap();
 

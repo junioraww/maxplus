@@ -13,9 +13,15 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
       - run: bun install --frozen-lockfile
 
       - run: bun tools/generate_decoy_icons.mjs
+
+      - run: bun run build:wasm
 
       - run: bun x svelte-kit sync
 

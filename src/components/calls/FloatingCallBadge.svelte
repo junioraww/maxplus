@@ -68,7 +68,13 @@
     in:fly={{ y: -96, duration: 250, easing: cubicOut }}
     out:fly={{ y: -96, duration: 180, easing: cubicOut }}
     on:click={handleExpand}
-    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleExpand(); }}
+    on:keydown={(e) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (e.key === ' ') e.preventDefault();
+        handleExpand();
+      }
+    }}
     role="button"
     tabindex="0"
     aria-label="Вернуться к звонку"

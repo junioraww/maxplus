@@ -23,3 +23,5 @@ playwright-report
 /src/lib/camouflage/decoys.json
 **/res/**/ic_decoy_*
 **/res/**/decoy_*
+src-wasm/*/target/
+src/lib/crypto/builtin-plugins/*/codec.wasm

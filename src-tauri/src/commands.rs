@@ -799,25 +799,24 @@ pub fn parse_mxp(bytes: Vec<u8>) -> Result<Value, String> {
         let name = entry.name().to_string();
         let mut raw_bytes = Vec::new();
         entry.read_to_end(&mut raw_bytes).unwrap_or(0);
-        let content = if name.ends_with(".png")
-            || name.ends_with(".jpg")
-            || name.ends_with(".jpeg")
-            || name.ends_with(".webp")
-            || name.ends_with(".gif")
-            || name.ends_with(".ico")
-        {
+        let lower = name.to_ascii_lowercase();
+        let mime = if lower.ends_with(".png") {
+            Some("image/png")
+        } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            Some("image/jpeg")
+        } else if lower.ends_with(".webp") {
+            Some("image/webp")
+        } else if lower.ends_with(".gif") {
+            Some("image/gif")
+        } else if lower.ends_with(".ico") {
+            Some("image/x-icon")
+        } else if lower.ends_with(".wasm") {
+            Some("application/wasm")
+        } else {
+            None
+        };
+        let content = if let Some(mime) = mime {
             use base64::Engine;
-            let mime = if name.ends_with(".png") {
-                "image/png"
-            } else if name.ends_with(".jpg") || name.ends_with(".jpeg") {
-                "image/jpeg"
-            } else if name.ends_with(".webp") {
-                "image/webp"
-            } else if name.ends_with(".gif") {
-                "image/gif"
-            } else {
-                "image/x-icon"
-            };
             let b64 = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
             format!("data:{mime};base64,{b64}")
         } else {
@@ -1038,5 +1037,46 @@ pub fn set_screen_brightness(brightness: f32) {
     #[cfg(not(target_os = "android"))]
     {
         let _ = brightness;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_mxp_preserves_wasm_and_text_entries() {
+        use base64::Engine;
+        use std::io::Write;
+
+        let wasm_magic = b"\x00asm\x01\x00\x00\x00\xde\xad\xbe\xef";
+        let manifest = r#"{"id":"dev.test.wasm","name":"WASM Test","version":"1.0.0","entry":"main.js","permissions":["crypto"]}"#;
+
+        let mut buf = Vec::new();
+        {
+            let cursor = std::io::Cursor::new(&mut buf);
+            let mut zip = zip::ZipWriter::new(cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("manifest.json", opts).unwrap();
+            zip.write_all(manifest.as_bytes()).unwrap();
+            zip.start_file("main.js", opts).unwrap();
+            zip.write_all(b"export function setup() {}").unwrap();
+            zip.start_file("codec.wasm", opts).unwrap();
+            zip.write_all(wasm_magic).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let parsed = parse_mxp(buf).expect("parse_mxp should succeed");
+        let files = parsed.get("files").and_then(|v| v.as_object()).unwrap();
+        assert_eq!(
+            files.get("main.js").and_then(|v| v.as_str()),
+            Some("export function setup() {}")
+        );
+        let wasm_entry = files
+            .get("codec.wasm")
+            .and_then(|v| v.as_str())
+            .expect("codec.wasm entry missing");
+        let expected_b64 = base64::engine::general_purpose::STANDARD.encode(wasm_magic);
+        assert_eq!(wasm_entry, format!("data:application/wasm;base64,{expected_b64}"));
     }
 }

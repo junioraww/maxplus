@@ -88,7 +88,7 @@
       }
       let cur = 0;
       let dur = state.duration || 0;
-      const el = state.type === 'voice' ? audioEl : videoEl;
+      const el = (state.type === 'voice' || state.type === 'audio_file') ? audioEl : videoEl;
       if (el && el.currentTime !== undefined) {
         cur = el.currentTime;
         if (el.duration && isFinite(el.duration) && el.duration > 0) {
@@ -105,7 +105,7 @@
   }
 
   function handleAudioTimeUpdate() {
-    if (!$activeMedia || $activeMedia.type !== 'voice') return;
+    if (!$activeMedia || ($activeMedia.type !== 'voice' && $activeMedia.type !== 'audio_file')) return;
     if (audioEl) {
       updateMediaProgress($activeMedia.id, audioEl.currentTime, audioEl.duration || $activeMedia.duration);
     }

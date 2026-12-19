@@ -746,6 +746,7 @@
       videoPreviewEl.play().catch(() => {});
       mediaPipeline.setActiveVideoElement?.(videoPreviewEl);
     }
+    mediaPipeline.setOutputProfile?.({ maxLongEdge: 1280, maxShortEdge: 720, fps: 30 });
     mediaPipeline.setSourceTracks(
       cameraStream.getVideoTracks()[0] || null,
       cameraStream.getAudioTracks()[0] || null

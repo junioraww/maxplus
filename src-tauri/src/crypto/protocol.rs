@@ -4,7 +4,7 @@ use rand::{RngCore, thread_rng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const PROTOCOL_VERSION_V2: u8 = 0x01;
+pub const PROTOCOL_VERSION: u8 = 0x01;
 
 pub const FLAG_SESSION: u8 = 1 << 5;
 pub const FLAG_PASSWORD: u8 = 1 << 4;
@@ -217,10 +217,15 @@ fn decode_payload_inner(is_control: bool, current: &[u8]) -> Result<PayloadData,
             Ok(PayloadData::Text(s))
         }
         0x05 => {
-            if current.len() < 2 {
+            const MAX_DECOMPRESSED_TEXT_BYTES: usize = 4 * 1024 * 1024;
+            if current.len() < 6 {
                 return Err("Truncated compressed text payload".into());
             }
             let inner_tag = current[1];
+            let declared_len = u32::from_le_bytes([current[2], current[3], current[4], current[5]]) as usize;
+            if declared_len > MAX_DECOMPRESSED_TEXT_BYTES {
+                return Err("Compressed text payload exceeds size limit".into());
+            }
             let decompressed =
                 lz4_flex::decompress_size_prepended(&current[2..]).map_err(|e| e.to_string())?;
             let s = match inner_tag {
@@ -251,17 +256,17 @@ fn decode_payload_inner(is_control: bool, current: &[u8]) -> Result<PayloadData,
 }
 
 #[derive(Clone, Debug)]
-pub struct V2SessionHeader {
+pub struct SessionHeader {
     pub epoch: u32,
     pub counter: u64,
     pub sender_role: u8, // 0 = initiator, 1 = responder
     pub pq_rekey_bytes: Vec<u8>,
 }
 
-pub fn pack_message_v2(
+pub fn pack_message(
     payload: PayloadData,
     session_msg_key: Option<&[u8; 32]>,
-    session_header: Option<&V2SessionHeader>,
+    session_header: Option<&SessionHeader>,
     password: Option<&str>,
     chat_id: i64,
 ) -> Result<Vec<u8>, String> {
@@ -279,7 +284,7 @@ pub fn pack_message_v2(
         .map(|h| h.epoch == 0)
         .unwrap_or(false);
 
-    let header_byte = ((PROTOCOL_VERSION_V2 & 0x03) << 6)
+    let header_byte = ((PROTOCOL_VERSION & 0x03) << 6)
         | if has_session { FLAG_SESSION } else { 0 }
         | if has_password { FLAG_PASSWORD } else { 0 }
         | if has_pq_rekey { FLAG_PQ_REKEY } else { 0 }
@@ -344,22 +349,22 @@ pub fn pack_message_v2(
     Ok(out)
 }
 
-pub fn unpack_message_v2<F>(
+pub fn unpack_message<F>(
     bytes: &[u8],
     password: Option<&str>,
     chat_id: i64,
     mut resolve_session_key: F,
 ) -> Result<PayloadData, String>
 where
-    F: FnMut(&V2SessionHeader) -> Result<[u8; 32], String>,
+    F: FnMut(&SessionHeader) -> Result<[u8; 32], String>,
 {
     if bytes.is_empty() {
-        return Err("Empty v2 packet".into());
+        return Err("Empty packet".into());
     }
     let header_byte = bytes[0];
     let version = (header_byte >> 6) & 0x03;
-    if version != PROTOCOL_VERSION_V2 {
-        return Err("Not a v2 packet".into());
+    if version != PROTOCOL_VERSION {
+        return Err("Unsupported protocol version".into());
     }
     let has_session = (header_byte & FLAG_SESSION) != 0;
     let has_password = (header_byte & FLAG_PASSWORD) != 0;
@@ -370,7 +375,7 @@ where
     if has_password {
         let pwd = password.ok_or("Password required to decrypt this message")?;
         if current.len() < 16 + 24 + 16 {
-            return Err("v2 password payload too short".into());
+            return Err("Password payload too short".into());
         }
         let salt = &current[..16];
         let mut xnonce = [0u8; 24];
@@ -384,7 +389,7 @@ where
 
         let p_key = symmetric::derive_key(pwd, salt)?;
         current = symmetric::decrypt_xchacha(&p_key, &xnonce, ct, Some(&aad))
-            .map_err(|_| "Wrong password or tampered v2 message".to_string())?;
+            .map_err(|_| "Wrong password or tampered message".to_string())?;
     }
 
     if has_session {
@@ -399,7 +404,7 @@ where
         let pq_rekey_bytes = if (header_byte & FLAG_PQ_REKEY) != 0 {
             let pq_len = read_varint(&current, &mut pos)? as usize;
             if pos + pq_len > current.len() {
-                return Err("v2 session payload truncated".into());
+                return Err("Session payload truncated".into());
             }
             let bytes = current[pos..pos + pq_len].to_vec();
             pos += pq_len;
@@ -409,9 +414,9 @@ where
         };
         let meta_len = pos;
         if current.len() < meta_len + 16 {
-            return Err("v2 session payload too short".into());
+            return Err("Session payload too short".into());
         }
-        let sh = V2SessionHeader {
+        let sh = SessionHeader {
             epoch,
             counter,
             sender_role,
@@ -427,7 +432,7 @@ where
         aad.extend_from_slice(&current[..meta_len]);
 
         current = symmetric::decrypt_xchacha(&msg_key, &xnonce, ct, Some(&aad))
-            .map_err(|_| "Failed to decrypt v2 ratcheted message".to_string())?;
+            .map_err(|_| "Failed to decrypt ratcheted message".to_string())?;
     }
 
     decode_payload_inner(is_control, &current)
@@ -438,32 +443,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_v2_plain_and_password_roundtrip() {
+    fn test_plain_and_password_roundtrip() {
         let chat_id = 42i64;
         let pwd = "synthetic_password_xyz";
         let text = "Synthetic password encrypted message".to_string();
-        let packed = pack_message_v2(PayloadData::Text(text.clone()), None, None, Some(pwd), chat_id).unwrap();
+        let packed = pack_message(PayloadData::Text(text.clone()), None, None, Some(pwd), chat_id).unwrap();
 
-        let unpacked = unpack_message_v2(&packed, Some(pwd), chat_id, |_| Err("no session".into())).unwrap();
+        let unpacked = unpack_message(&packed, Some(pwd), chat_id, |_| Err("no session".into())).unwrap();
         match unpacked {
             PayloadData::Text(t) => assert_eq!(t, text),
             _ => panic!("Expected text payload"),
         }
 
-        assert!(unpack_message_v2(&packed, Some("wrong_password"), chat_id, |_| Err("no session".into())).is_err());
+        assert!(unpack_message(&packed, Some("wrong_password"), chat_id, |_| Err("no session".into())).is_err());
     }
 
     #[test]
-    fn test_v2_ratchet_and_aad_roundtrip() {
+    fn test_ratchet_and_aad_roundtrip() {
         let msg_key = [0x22u8; 32];
-        let sh = V2SessionHeader {
+        let sh = SessionHeader {
             epoch: 1,
             counter: 7,
             sender_role: 0,
             pq_rekey_bytes: vec![],
         };
         let chat_id = 123456i64;
-        let packed = pack_message_v2(
+        let packed = pack_message(
             PayloadData::Text("Post-quantum message".into()),
             Some(&msg_key),
             Some(&sh),
@@ -472,11 +477,11 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!((packed[0] >> 6) & 0x03, PROTOCOL_VERSION_V2);
+        assert_eq!((packed[0] >> 6) & 0x03, PROTOCOL_VERSION);
         // Wrong chat_id must fail AAD verification
-        assert!(unpack_message_v2(&packed, Some("pwd123"), chat_id + 1, |_| Ok(msg_key)).is_err());
+        assert!(unpack_message(&packed, Some("pwd123"), chat_id + 1, |_| Ok(msg_key)).is_err());
 
-        let unpacked = unpack_message_v2(&packed, Some("pwd123"), chat_id, |parsed| {
+        let unpacked = unpack_message(&packed, Some("pwd123"), chat_id, |parsed| {
             assert_eq!(parsed.epoch, 1);
             assert_eq!(parsed.counter, 7);
             Ok(msg_key)
@@ -501,7 +506,7 @@ mod tests {
             let compact = encode_compact_text(sample);
             assert_eq!(decode_compact_text(&compact).unwrap(), sample);
 
-            let packed = pack_message_v2(
+            let packed = pack_message(
                 PayloadData::Text(sample.to_string()),
                 None,
                 None,
@@ -509,7 +514,7 @@ mod tests {
                 99,
             )
             .unwrap();
-            let unpacked = unpack_message_v2(&packed, Some("pwd"), 99, |_| Err("no".into())).unwrap();
+            let unpacked = unpack_message(&packed, Some("pwd"), 99, |_| Err("no".into())).unwrap();
             match unpacked {
                 PayloadData::Text(t) => assert_eq!(t, sample),
                 _ => panic!("Expected text"),

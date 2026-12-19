@@ -12,13 +12,13 @@
   let waveMaskUrl = '';
 
   function expandIncoming() {
-    patchCallState({ incomingExpanded: true });
+    patchCallState({ incomingExpanded: true, minimized: false });
   }
 
   async function onAccept(e) {
     e.stopPropagation();
     e.preventDefault();
-    patchCallState({ incomingExpanded: true });
+    patchCallState({ incomingExpanded: true, minimized: false });
     await CallService.acceptIncoming();
   }
 
@@ -39,7 +39,13 @@
     in:fly={{ y: -96, duration: 250, easing: cubicOut }}
     out:fly={{ y: -96, duration: 200, easing: cubicOut }}
     on:click={expandIncoming}
-    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') expandIncoming(); }}
+    on:keydown={(e) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (e.key === ' ') e.preventDefault();
+        expandIncoming();
+      }
+    }}
     role="button"
     tabindex="0"
     aria-label="Входящий звонок, нажмите чтобы открыть"

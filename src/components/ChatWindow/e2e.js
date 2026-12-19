@@ -16,6 +16,29 @@ import { showAlert } from "$lib/utils/alert";
 import { parseApiError } from "$lib/utils/errors";
 import { resolveHandshakeMode, sendHandshakePacket } from "$lib/crypto/transports";
 import { syncChatSettingsLocal } from "$lib/stores/messages";
+import { CryptoPluginRegistry } from "$lib/crypto/plugins";
+import { obfuscate, resolveChatCryptoConfig } from "$lib/crypto/messages";
+
+function base64ToUint8Array(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function encodeHandshakePacket(mode, settings, makeRawOrNative) {
+  const cfg = resolveChatCryptoConfig(settings);
+  const obf = cfg.obf && cfg.obf !== "none" ? cfg.obf : "ru";
+  if (mode !== "chat") {
+    return makeRawOrNative("raw");
+  }
+  const meta = CryptoPluginRegistry.getObfuscatorMeta(obf);
+  if (meta && !meta.native) {
+    const rawB64 = await makeRawOrNative("raw");
+    return obfuscate(base64ToUint8Array(rawB64), obf);
+  }
+  return makeRawOrNative(obf);
+}
 
 const pendingRequests = new Map();
 const blockedRequests = new Map();
@@ -347,13 +370,8 @@ export async function handleEnc(chat, chatSettings, messages, action) {
     try {
       const settings = get(chatSettings);
       const mode = resolveHandshakeMode(settings);
-      const rawObf = settings?.obfs ?? settings?.obfuscation;
-      const obf = rawObf && rawObf !== "none" ? rawObf : "ru";
-      const replyPacket = await acceptHandshake(
-        accId,
-        chat.id,
-        req.handshakeData,
-        mode === "chat" ? obf : "raw"
+      const replyPacket = await encodeHandshakePacket(mode, settings, (targetObf) =>
+        acceptHandshake(accId, chat.id, req.handshakeData, targetObf)
       );
 
       pendingRequests.delete(Number(chat.id));
@@ -492,9 +510,9 @@ export async function switchEnc(chat, chatSettings, messages) {
 
     try {
       const mode = resolveHandshakeMode(settings);
-      const rawObf = settings?.obfs ?? settings?.obfuscation;
-      const obf = rawObf && rawObf !== "none" ? rawObf : "ru";
-      const packetOut = await initHandshake(accId, chat.id, mode === "chat" ? obf : "raw");
+      const packetOut = await encodeHandshakePacket(mode, settings, (targetObf) =>
+        initHandshake(accId, chat.id, targetObf)
+      );
 
       const freshSettings = await invoke("get_chat_settings", {
         account: accId,

@@ -176,15 +176,9 @@
       const idx = stories.findIndex((s) => Number(s.id) === Number(initialStoryId));
       currentIndex = idx !== -1 ? idx : 0;
     } else {
-      const preview = getStoryPreviewForUser(oid, oType);
-      const readCount = Number(preview?.readCount || 0);
-      if (readCount > 0 && readCount < stories.length) {
-        currentIndex = readCount;
-      } else {
-        const lastId = get(lastViewedStories)?.[Number(oid)];
-        const lastIdx = lastId ? stories.findIndex((s) => Number(s.id) === Number(lastId)) : -1;
-        currentIndex = lastIdx >= 0 && lastIdx + 1 < stories.length ? lastIdx + 1 : 0;
-      }
+      const lastId = get(lastViewedStories)?.[Number(oid)];
+      const lastIdx = lastId ? stories.findIndex((s) => Number(s.id) === Number(lastId)) : -1;
+      currentIndex = lastIdx >= 0 && lastIdx + 1 < stories.length ? lastIdx + 1 : 0;
     }
   }
 
@@ -584,7 +578,7 @@
           <div class="owner-pill">
             <Avatar
               size={34}
-              chatId={ownerType !== 0 ? ownerId : undefined}
+              chat={ownerType !== 0 ? { id: ownerId } : {}}
               contactId={ownerType === 0 ? ownerId : undefined}
               userId={ownerType === 0 ? ownerId : undefined}
               isSelf={isMe}

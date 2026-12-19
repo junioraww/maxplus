@@ -5,7 +5,7 @@ const LINUX_GST_FIX_SO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libmax
 
 #[cfg(target_os = "linux")]
 fn setup_linux_gst_preload() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     if LINUX_GST_FIX_SO.is_empty() {
         return;
@@ -27,17 +27,36 @@ fn setup_linux_gst_preload() {
     } else if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
         dirs.push(std::path::PathBuf::from(home).join(".cache").join("maxplus"));
     }
-    dirs.push(std::env::temp_dir().join("maxplus-gst-fix"));
 
     let mut installed_path = None;
     for dir in dirs {
         if std::fs::create_dir_all(&dir).is_err() {
             continue;
         }
+        let Ok(dir_meta) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+            continue;
+        }
+        if std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).is_err() {
+            continue;
+        }
+
         let target = dir.join(&filename);
-        let up_to_date = std::fs::metadata(&target)
-            .map(|m| m.len() == LINUX_GST_FIX_SO.len() as u64)
-            .unwrap_or(false);
+        let Some(target_str) = target.to_str() else {
+            continue;
+        };
+        if target_str.contains(':') || target_str.contains(' ') {
+            continue;
+        }
+
+        let up_to_date = match std::fs::symlink_metadata(&target) {
+            Ok(m) if !m.file_type().is_symlink() && m.is_file() && m.uid() == dir_meta.uid() => {
+                std::fs::read(&target).ok().as_deref() == Some(LINUX_GST_FIX_SO)
+            }
+            _ => false,
+        };
 
         if !up_to_date {
             let tmp = dir.join(format!(".{filename}.{}.tmp", std::process::id()));
@@ -45,7 +64,7 @@ fn setup_linux_gst_preload() {
                 let _ = std::fs::remove_file(&tmp);
                 continue;
             }
-            if std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).is_err() {
+            if std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700)).is_err() {
                 let _ = std::fs::remove_file(&tmp);
                 continue;
             }
@@ -53,8 +72,8 @@ fn setup_linux_gst_preload() {
                 let _ = std::fs::remove_file(&tmp);
                 continue;
             }
-        } else {
-            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
+        } else if std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).is_err() {
+            continue;
         }
 
         installed_path = Some(target);

@@ -27,7 +27,7 @@ tauri-plugin-notification = "2.8.1"
 tauri-plugin-biometry = { git = "https://github.com/junioraww/tauri-plugin-biometry.git", branch = "main" }
 tauri-plugin-addressbook = { git = "https://github.com/junioraww/tauri-plugin-addressbook.git", branch = "main" }
 tauri-plugin-gallery = { git = "https://github.com/junioraww/tauri-plugin-gallery.git", branch = "main" }
-tauri-plugin-media-player = { path = "../../tauri-plugin-media-player" }
+tauri-plugin-media-player = { git = "https://github.com/junioraww/tauri-plugin-media-player.git", branch = "main" }
 tauri-plugin-opener = "=2.7.0"
 tauri-plugin-dialog = "2.8.0"
 tauri-plugin-os = "2.4.0"
@@ -62,6 +62,7 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 lz4_flex = { version = "0.11", default-features = false, features = ["frame"] }
 yawc = { version = "0.2", default-features = false, features = ["rustls-aws-lc-rs"] }
 rquickjs = { version = "0.15", features = ["loader"] }
+wasmi = { version = "0.40", default-features = false }
 
 [profile.dev]
 incremental = true
