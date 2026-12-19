@@ -2,16 +2,28 @@ import { invoke } from "@tauri-apps/api/core";
 import { writable, get } from "svelte/store";
 
 const dictionaryStore = writable(undefined);
+const summaryStore = writable(undefined);
 
 export const dict = {
   getUrl: async () => {
-    const loaded = await invoke("common_store_load", { store: "dictionary" });
-    return loaded?.url || null;
+    const summary = await dict.getSummary().catch(() => null);
+    return summary?.url || null;
   },
   setUrl: async (url) => {
-    const loaded = (await invoke("common_store_load", { store: "dictionary" })) || { url: null, data: null };
-    loaded.url = url;
-    return invoke("common_store_save", { store: "dictionary", data: loaded });
+    await invoke("set_dictionary_url", { url: url || null });
+    const cached = get(summaryStore);
+    if (cached) summaryStore.set({ ...cached, url: url || null });
+  },
+  getSummary: async () => {
+    const cached = get(summaryStore);
+    if (cached) return cached;
+
+    const summary = await invoke("get_dictionary_summary");
+    if (summary && typeof summary === "object") {
+      summaryStore.set(summary);
+      return summary;
+    }
+    return null;
   },
   getDictionary: async () => {
     const cached = get(dictionaryStore);
@@ -19,17 +31,26 @@ export const dict = {
 
     const loaded = await invoke("common_store_load", { store: "dictionary" });
     const data = loaded?.data || loaded;
-    if (data?.dict8 && data?.dict16) {
+    if (data?.vocab && data?.model_sha256) {
       dictionaryStore.set(data);
       return data;
     }
     return null;
   },
+  getCachedDictionary: () => get(dictionaryStore) || null,
   setDictionary: (data) => {
     dictionaryStore.set(data);
+    if (data) {
+      summaryStore.set({
+        url: null,
+        model_sha256: data.model_sha256 || null,
+        vocab_len: Array.isArray(data.vocab) ? data.vocab.length : (data.vocab_len || 0),
+      });
+    }
   },
   resetCache: () => {
     dictionaryStore.set(undefined);
+    summaryStore.set(undefined);
   }
 };
 
@@ -41,6 +62,18 @@ export async function makeDictionary(text) {
     textStr = String(text);
   }
   const result = await invoke("make_dictionary", { text: textStr });
-  dictionaryStore.set(result);
+  dictionaryStore.set(undefined);
+  const prevSummary = get(summaryStore);
+  summaryStore.set({
+    url: prevSummary?.url || null,
+    model_sha256: result?.model_sha256 || null,
+    vocab_len: result?.vocab_len || 0,
+  });
   return JSON.stringify(result, null, 2);
+}
+
+export async function previewDictionary(sampleText = "") {
+  return invoke("preview_markov_dictionary", {
+    sampleText: sampleText || null,
+  });
 }
