@@ -17,6 +17,28 @@
 
   let storiesTrayEl;
   let isStoriesExpanded = true;
+  let wheelSettleTimer = null;
+
+  function handleTrayDrag(dy) {
+    if (wheelSettleTimer) {
+      clearTimeout(wheelSettleTimer);
+      wheelSettleTimer = null;
+    }
+    storiesTrayEl?.applyDragDelta?.(dy);
+  }
+
+  function handleTrayRelease(velocityY = 0) {
+    storiesTrayEl?.settleWithVelocity?.(velocityY);
+  }
+
+  function handleTrayWheel(dy) {
+    storiesTrayEl?.applyDragDelta?.(dy);
+    if (wheelSettleTimer) clearTimeout(wheelSettleTimer);
+    wheelSettleTimer = setTimeout(() => {
+      wheelSettleTimer = null;
+      storiesTrayEl?.settleWithVelocity?.(0);
+    }, 130);
+  }
 
   $: myId = Number($currentUser);
   $: selfPreview = $selfStoryPreview;
@@ -593,6 +615,10 @@
   }
 
   onDestroy(() => {
+    if (wheelSettleTimer) {
+      clearTimeout(wheelSettleTimer);
+      wheelSettleTimer = null;
+    }
     if (unregisterForwardOrSelectionBack) {
       unregisterForwardOrSelectionBack();
       unregisterForwardOrSelectionBack = null;
@@ -652,7 +678,7 @@
                 type="button"
                 class="stories-badge-btn"
                 on:click={() => {
-                  isStoriesExpanded = true;
+                  storiesTrayEl?.expand?.();
                 }}
                 title="Истории"
                 aria-label="Развернуть истории"
@@ -790,6 +816,10 @@
                 {isSelectionMode}
                 {selectedChats}
                 loading={$currentlySyncing && i === activeFolderIndex && (!$currentRealChats || $currentRealChats.length === 0)}
+                getTrayHeight={() => storiesTrayEl?.getHeight?.() ?? 0}
+                onTrayDrag={handleTrayDrag}
+                onTrayRelease={handleTrayRelease}
+                onTrayWheel={handleTrayWheel}
                 on:open={(e) => {
                   const id = e.detail?.id ?? e.detail;
                   if (id != null) openChat(id);

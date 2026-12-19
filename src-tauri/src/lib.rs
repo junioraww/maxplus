@@ -370,6 +370,7 @@ pub fn run() {
             commands::get_stories_feed,
             commands::get_stories_by_owners,
             commands::get_stories_by_id,
+            commands::get_stories_history,
             commands::get_story_stats,
             commands::get_story_detailed_stats,
             commands::react_story,
