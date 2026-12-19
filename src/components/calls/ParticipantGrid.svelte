@@ -108,6 +108,7 @@
         {:else}
           <video
             class="tile-video"
+            class:tile-video--screen={Boolean(p.screenOn)}
             class:mirror={p.isSelf && !$activeCall.screenOn && $activeCall.cameraFacing !== 'environment'}
             autoplay
             playsinline
@@ -175,8 +176,8 @@
     min-width: 0;
     min-height: 0;
     display: grid;
-    gap: 8px;
-    padding: 8px;
+    gap: 6px;
+    padding: 6px 8px;
     box-sizing: border-box;
     align-content: center;
     justify-content: center;
@@ -218,15 +219,26 @@
   }
 
   .grid--many {
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-    grid-template-rows: repeat(auto-fill, minmax(110px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(150px, 1fr);
+    align-content: start;
+    overflow-y: auto;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  @media (min-width: 600px) {
+    .grid--many {
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      grid-auto-rows: minmax(170px, 1fr);
+    }
   }
 
   .participant-tile {
     position: relative;
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 20px;
+    background: var(--call-tile-bg, #25262d);
+    border: 1px solid var(--border-card, rgba(255, 255, 255, 0.08));
     overflow: hidden;
     display: flex;
     align-items: center;
@@ -238,19 +250,21 @@
     max-width: 100%;
     max-height: 100%;
     box-sizing: border-box;
+    transition: box-shadow 0.18s ease, border-color 0.18s ease;
   }
 
   .participant-tile--self {
-    border-color: rgba(56, 189, 248, 0.3);
+    border-color: var(--border-subtle, rgba(255, 255, 255, 0.09));
   }
 
   .participant-tile.speaking {
-    border-color: #22c55e;
+    border-color: var(--call-speaking-border, #2bc644);
+    box-shadow: inset 0 0 0 3px var(--call-speaking-border, #2bc644);
   }
 
   .waiting-tile {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px dashed rgba(255, 255, 255, 0.12);
+    background: var(--bg-hover, rgba(255, 255, 255, 0.05));
+    border: 1px dashed var(--border-subtle, rgba(255, 255, 255, 0.09));
   }
 
   .tile-video {
@@ -260,10 +274,14 @@
     min-height: 0;
     max-width: 100%;
     max-height: 100%;
-    object-fit: contain;
-    background-color: #000;
+    object-fit: cover;
+    background-color: var(--call-bg-deep, #121314);
     display: block;
     box-sizing: border-box;
+  }
+
+  .tile-video--screen {
+    object-fit: contain;
   }
 
   .tile-video.mirror {
@@ -276,12 +294,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at center, #1e1f2b 0%, #11121a 100%);
+    background: radial-gradient(circle at center, var(--call-tile-bg, #25262d) 0%, var(--call-bg, #17181c) 100%);
   }
 
   .participant-avatar {
-    width: clamp(52px, 12vw, 80px);
-    height: clamp(52px, 12vw, 80px);
+    width: clamp(60px, 16vw, 88px);
+    height: clamp(60px, 16vw, 88px);
     border-radius: 50%;
     background-size: cover;
     background-position: center;
@@ -290,11 +308,10 @@
     justify-content: center;
   }
 
-  .avatar-initials {
-    font-size: clamp(20px, 4vw, 30px);
-    font-weight: 700;
-    color: #fff;
-    letter-spacing: -0.5px;
+  .grid--1 .participant-avatar,
+  .grid--2 .participant-avatar {
+    width: clamp(88px, 22vw, 132px);
+    height: clamp(88px, 22vw, 132px);
   }
 
   .tile-overlay {
@@ -307,31 +324,38 @@
     justify-content: space-between;
     gap: 6px;
     pointer-events: none;
+    z-index: var(--z-base, 1);
   }
 
   .participant-name {
     margin: 0;
-    font-size: var(--font-size-caption-dynamic, 12px);
-    font-weight: 600;
-    color: #ffffff;
-    background: rgba(0, 0, 0, 0.72);
-    padding: 3px 8px;
-    border-radius: 8px;
+    font-size: var(--font-size-subtitle-dynamic, 13px);
+    font-weight: var(--font-weight-medium, 500);
+    color: var(--call-text-primary, #ffffff);
+    background: var(--bg-overlay, rgba(13, 13, 13, 0.64));
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 4px 10px;
+    border-radius: 10px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: calc(100% - 30px);
+    max-width: calc(100% - 34px);
   }
 
   .mute-badge {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
-    background: rgba(239, 68, 68, 0.9);
+    background: var(--call-btn-negative, #ce4257);
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+  }
+
+  .mute-badge img {
+    filter: brightness(0) invert(1);
   }
 
   .waiting-state {
@@ -339,7 +363,7 @@
     flex-direction: column;
     align-items: center;
     gap: 12px;
-    color: rgba(255, 255, 255, 0.4);
+    color: var(--call-text-secondary, rgba(255, 255, 255, 0.52));
     padding: 16px;
   }
 
@@ -347,17 +371,22 @@
     width: 56px;
     height: 56px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg-hover, rgba(255, 255, 255, 0.05));
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
+  .waiting-icon img {
+    filter: brightness(0) invert(1);
+    opacity: 0.55;
+  }
+
   .waiting-label {
     margin: 0;
     font-size: var(--font-size-subtitle-dynamic, 13px);
-    font-weight: 500;
-    color: rgba(255, 255, 255, 0.45);
+    font-weight: var(--font-weight-medium, 500);
+    color: var(--call-text-secondary, rgba(255, 255, 255, 0.52));
     text-align: center;
   }
 
@@ -365,11 +394,13 @@
     position: absolute;
     top: 8px;
     right: 8px;
-    width: 28px;
-    height: 28px;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     border: none;
-    background: rgba(0, 0, 0, 0.75);
+    background: var(--bg-overlay, rgba(13, 13, 13, 0.64));
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -379,11 +410,15 @@
     transition: background 0.15s, transform 0.15s;
   }
 
+  .tile-flip-btn img {
+    filter: brightness(0) invert(1);
+  }
+
   .tile-flip-btn:hover {
-    background: rgba(0, 0, 0, 0.9);
+    background: var(--call-btn-neutral, #434455);
   }
 
   .tile-flip-btn:active {
-    background: rgba(0, 0, 0, 0.95);
+    transform: scale(0.92);
   }
 </style>

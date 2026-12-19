@@ -325,7 +325,38 @@ img {
   --z-dropdown: 90;
   --z-viewer: 100;
   --z-call: 110;
+  --z-call-banner: 115;
   --z-picker: 110;
+
+  /* Call UI variables (aligned with Max Messenger dark call palette) */
+  --call-bg: #17181c;
+  --call-bg-deep: #121314;
+  --call-tile-bg: #25262d;
+  --call-pill-bg: rgba(45, 45, 49, 0.72);
+  --call-btn-neutral: #434455;
+  --call-btn-neutral-hover: #525366;
+  --call-btn-selected: #ffffff;
+  --call-btn-selected-icon: #060808;
+  --call-btn-themed: #1c8ce1;
+  --call-btn-positive: var(--status-success, #2bc644);
+  --call-btn-negative: var(--status-danger, #ce4257);
+  --call-text-primary: var(--text-primary, #ffffff);
+  --call-text-secondary: rgba(255, 255, 255, 0.52);
+  --call-warning: var(--status-warning, #ffd60a);
+  --call-speaking-border: var(--status-success, #2bc644);
+  --call-shine-base: #0d0f17;
+  --call-shine-dial:
+    radial-gradient(circle at 20% 35%, rgba(28, 126, 242, 0.40) 0%, transparent 56%),
+    radial-gradient(circle at 58% 62%, rgba(86, 46, 224, 0.36) 0%, transparent 58%),
+    radial-gradient(circle at 84% 28%, rgba(145, 92, 214, 0.28) 0%, transparent 54%),
+    var(--call-shine-base);
+  --call-shine-active:
+    radial-gradient(circle at 24% 40%, rgba(36, 186, 82, 0.38) 0%, transparent 56%),
+    radial-gradient(circle at 60% 55%, rgba(38, 174, 168, 0.32) 0%, transparent 58%),
+    radial-gradient(circle at 85% 35%, rgba(45, 138, 206, 0.30) 0%, transparent 54%),
+    var(--call-shine-base);
+  --call-shine-highlight: linear-gradient(105deg, transparent 25%, rgba(164, 176, 255, 0.10) 50%, transparent 75%);
+  --call-indicator-btn-bg: rgba(255, 255, 255, 0.14);
   --z-toast: 120;
   --z-loader: 130;
   --z-lock: 140;
@@ -956,6 +987,17 @@ input[type="checkbox"]:disabled {
   font-size: var(--font-size-subtitle);
   line-height: var(--line-height-subtitle);
   font-weight: 500;
+}
+
+@keyframes callGradientShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes callShineSweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 
