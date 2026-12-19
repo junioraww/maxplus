@@ -1,6 +1,6 @@
 import { invoke } from "$lib/utils/invoke";
 import { pluginEmit } from "$lib/plugins/events";
-import { updateStoryPreviewFromPush } from "$lib/stores/stories";
+import { updateStoryPreviewFromPush, ensureStoryOwnersLoaded } from "$lib/stores/stories";
 
 function normalizeStoryOwner(o) {
   return {
@@ -10,8 +10,20 @@ function normalizeStoryOwner(o) {
 }
 
 export const storiesApiMixin = {
-  async getStoriesFeed(cursor = "0", count = 20) {
-    return await invoke("get_stories_feed", { cursor: String(cursor || "0"), count: Number(count) });
+  async getStoriesFeed(cursor = "0", count = 30, prefetchCount = null) {
+    const params = { cursor: String(cursor || "0"), count: Number(count) };
+    if (prefetchCount != null && Number.isFinite(Number(prefetchCount))) {
+      params.prefetchCount = Number(prefetchCount);
+    }
+    return await invoke("get_stories_feed", params);
+  },
+
+  async getStoriesHistory(count = 30, marker = 0) {
+    const params = { count: Number(count) };
+    if (marker && Number(marker) !== 0) {
+      params.marker = Number(marker);
+    }
+    return await invoke("get_stories_history", params);
   },
 
   async getStoriesByOwners(owners) {
@@ -188,6 +200,7 @@ export const storiesApiMixin = {
     const preview = payload.storiesPreview || payload;
     if (preview && preview.owner) {
       updateStoryPreviewFromPush(preview);
+      ensureStoryOwnersLoaded(this, [preview]).catch(() => {});
       pluginEmit("story:update", preview);
     }
   }

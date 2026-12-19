@@ -1,6 +1,8 @@
 import { writable, derived, get } from "svelte/store";
 import { invoke } from "$lib/utils/invoke";
 import { openScreen, openViewer, dismissLayer } from "$lib/services/layerManager";
+import { getContact, getContactDirect, updateContact } from "$lib/stores/contacts";
+import { getChat } from "$lib/stores/messages";
 
 const STORE_KEY = "stories_cache";
 
@@ -13,7 +15,10 @@ export const storiesPreviews = writable([]);
 export const peerStoriesCache = writable({});
 export const lastViewedStories = writable({});
 export const isFeedLoading = writable(false);
+export const storiesFeedCursor = writable(null);
+export const hasMoreStories = writable(false);
 export const activeStoryViewer = writable(null);
+const requestedOwnerKeys = new Set();
 export const storyComposerState = writable({
   isOpen: false,
   file: null,
@@ -149,19 +154,101 @@ export function updateStoryPreviewFromPush(preview) {
   persistStoriesCacheToDisk();
 }
 
+function normalizeValidPreviews(previews, now = Date.now()) {
+  if (!Array.isArray(previews)) return [];
+  return previews.filter((p) => {
+    if (!p?.owner?.ownerId || (p.totalCount || 0) <= 0) return false;
+    const exp = normalizeMs(p.lastStoryExpirationTime);
+    return exp === 0 || exp > now;
+  });
+}
+
+function cachePeerStoriesList(peerStories) {
+  if (!Array.isArray(peerStories) || peerStories.length === 0) return;
+  peerStoriesCache.update((cache) => {
+    const next = { ...cache };
+    for (const peer of peerStories) {
+      const pid = Number(peer?.owner?.ownerId);
+      if (pid && Array.isArray(peer.stories)) {
+        next[pid] = peer.stories;
+      }
+    }
+    return next;
+  });
+}
+
+export async function ensureStoryOwnersLoaded(api, previews) {
+  if (!api || !Array.isArray(previews) || previews.length === 0) return;
+  const missingUsers = [];
+  const missingChats = [];
+
+  for (const p of previews) {
+    const ownerId = Number(p?.owner?.ownerId);
+    const ownerType = Number(p?.owner?.type ?? 0);
+    if (!ownerId) continue;
+    const key = `${ownerType}:${ownerId}`;
+    if (requestedOwnerKeys.has(key)) continue;
+
+    if (ownerType === 0) {
+      const existing = get(getContact(ownerId)) || (await getContactDirect(ownerId).catch(() => null));
+      if (!existing || (!existing.names?.length && !existing.firstName && !existing.name)) {
+        requestedOwnerKeys.add(key);
+        missingUsers.push(ownerId);
+      }
+    } else {
+      const existingChat = get(getChat(ownerId)?.chatInfo);
+      if (!existingChat || !existingChat.title) {
+        requestedOwnerKeys.add(key);
+        missingChats.push(ownerId);
+      }
+    }
+  }
+
+  if (missingUsers.length > 0 && typeof api.fetchContacts === "function") {
+    try {
+      const res = await api.fetchContacts(missingUsers);
+      const list = res?.contacts || res?.users || (Array.isArray(res) ? res : []);
+      for (const c of list) {
+        if (c && c.id != null) {
+          await updateContact(c).catch(() => {});
+        }
+      }
+    } catch (err) {
+      for (const id of missingUsers) requestedOwnerKeys.delete(`0:${id}`);
+      console.warn("[stories] ensureStoryOwnersLoaded fetchContacts failed:", err);
+    }
+  }
+
+  if (missingChats.length > 0 && typeof api.getChats === "function") {
+    try {
+      const res = await api.getChats(missingChats);
+      const list = res?.chats || (Array.isArray(res) ? res : []);
+      for (const c of list) {
+        if (c && c.id != null) {
+          getChat(c.id)?.chatInfo?.set?.(c);
+        }
+      }
+    } catch (err) {
+      for (const id of missingChats) {
+        requestedOwnerKeys.delete(`1:${id}`);
+        requestedOwnerKeys.delete(`2:${id}`);
+      }
+      console.warn("[stories] ensureStoryOwnersLoaded getChats failed:", err);
+    }
+  }
+}
+
 export async function refreshStoriesFeed(api) {
   if (!api || typeof api.getStoriesFeed !== "function") return;
   isFeedLoading.set(true);
   try {
-    const response = await api.getStoriesFeed("0", 30);
-    const previews = response?.storiesPreviews || [];
-    const now = Date.now();
+    const response = await api.getStoriesFeed("0", 30, 10);
+    const valid = normalizeValidPreviews(response?.storiesPreviews);
+    const nextCursor = response?.cursor ? String(response.cursor) : null;
+    storiesFeedCursor.set(nextCursor);
+    hasMoreStories.set(Boolean(nextCursor && nextCursor !== "0"));
 
-    const valid = previews.filter((p) => {
-      if (!p?.owner?.ownerId || (p.totalCount || 0) <= 0) return false;
-      const exp = normalizeMs(p.lastStoryExpirationTime);
-      return exp === 0 || exp > now;
-    });
+    cachePeerStoriesList(response?.peerStories);
 
     storiesPreviews.update((current) => {
       const myId = get(storiesCurrentUserId);
@@ -173,7 +260,46 @@ export async function refreshStoriesFeed(api) {
       return merged;
     });
     persistStoriesCacheToDisk();
-  } catch (_) {
+    ensureStoryOwnersLoaded(api, valid).catch(() => {});
+  } catch (err) {
+    console.warn("[stories] refreshStoriesFeed failed:", err);
+  } finally {
+    isFeedLoading.set(false);
+  }
+}
+
+export async function loadMoreStoriesFeed(api) {
+  if (!api || typeof api.getStoriesFeed !== "function") return;
+  if (get(isFeedLoading) || !get(hasMoreStories)) return;
+  const cursor = get(storiesFeedCursor);
+  if (!cursor || cursor === "0") return;
+
+  isFeedLoading.set(true);
+  try {
+    const response = await api.getStoriesFeed(cursor, 30, 5);
+    const valid = normalizeValidPreviews(response?.storiesPreviews);
+    const nextCursor = response?.cursor ? String(response.cursor) : null;
+    storiesFeedCursor.set(nextCursor);
+    hasMoreStories.set(Boolean(nextCursor && nextCursor !== "0" && nextCursor !== cursor));
+
+    cachePeerStoriesList(response?.peerStories);
+
+    if (valid.length > 0) {
+      storiesPreviews.update((current) => {
+        const byKey = new Map();
+        for (const p of current) {
+          byKey.set(`${Number(p.owner?.type ?? 0)}:${Number(p.owner?.ownerId)}`, p);
+        }
+        for (const p of valid) {
+          byKey.set(`${Number(p.owner?.type ?? 0)}:${Number(p.owner?.ownerId)}`, p);
+        }
+        return Array.from(byKey.values());
+      });
+      persistStoriesCacheToDisk();
+      ensureStoryOwnersLoaded(api, valid).catch(() => {});
+    }
+  } catch (err) {
+    console.warn("[stories] loadMoreStoriesFeed failed:", err);
   } finally {
     isFeedLoading.set(false);
   }
@@ -337,16 +463,22 @@ export const selfStoryPreview = derived(
   }
 );
 
-export function getStoryPreviewForUser(userId) {
+export function getStoryPreviewForUser(userId, ownerType = null) {
   const id = Number(userId);
   if (!id) return null;
   const list = get(storiesPreviews);
+  if (ownerType != null) {
+    const t = Number(ownerType);
+    const exact = list.find((p) => Number(p.owner?.ownerId) === id && Number(p.owner?.type ?? 0) === t);
+    if (exact) return exact;
+  }
   return list.find((p) => Number(p.owner?.ownerId) === id) || null;
 }
 
-export async function openStoriesViewer(initialOwnerId, initialStoryId = null) {
+export async function openStoriesViewer(initialOwnerId, initialStoryId = null, initialOwnerType = 0) {
   activeStoryViewer.set({
     ownerId: Number(initialOwnerId),
+    ownerType: Number(initialOwnerType ?? 0),
     storyId: initialStoryId ? Number(initialStoryId) : null
   });
   if (activeViewerLayerId) return;

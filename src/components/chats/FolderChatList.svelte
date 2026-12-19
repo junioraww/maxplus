@@ -6,6 +6,10 @@
   export let isSelectionMode = false;
   export let selectedChats = new Set();
   export let loading = false;
+  export let getTrayHeight = () => 0;
+  export let onTrayDrag = null;
+  export let onTrayRelease = null;
+  export let onTrayWheel = null;
 
   const dispatch = createEventDispatcher();
 
@@ -40,10 +44,200 @@
   }
 
   function handleWheel(e) {
-    if (listEl && listEl.scrollTop <= 0 && e.deltaY < -15) {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const rawDeltaY = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    const dy = -rawDeltaY;
+    const trayH = getTrayHeight ? getTrayHeight() : 0;
+    const atTop = !listEl || listEl.scrollTop <= 1;
+
+    if (onTrayWheel && ((trayH > 0 && dy < 0 && atTop) || (atTop && dy > 0))) {
+      e.preventDefault();
+      onTrayWheel(dy * 0.75);
+      return;
+    }
+
+    if (atTop && rawDeltaY < -15) {
       dispatch("wheelUp");
-    } else if (e.deltaY > 15) {
+    } else if (rawDeltaY > 15) {
       dispatch("wheelDown");
+    }
+  }
+
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchLastY = 0;
+  let touchLastTime = 0;
+  let touchVelocityY = 0;
+  let touchLock = null;
+  let isDraggingTray = false;
+
+  function handleTouchStart(e) {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchStartX = t.clientX;
+    touchStartY = t.clientY;
+    touchLastY = t.clientY;
+    touchLastTime = performance.now();
+    touchVelocityY = 0;
+    touchLock = null;
+    isDraggingTray = false;
+  }
+
+  function handleTouchMove(e) {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchStartX;
+    const totalDy = t.clientY - touchStartY;
+
+    if (touchLock === null) {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(totalDy)) {
+        touchLock = "h";
+        return;
+      }
+      if (Math.abs(totalDy) > 6 && Math.abs(totalDy) >= Math.abs(dx)) {
+        touchLock = "v";
+      } else {
+        return;
+      }
+    }
+
+    if (touchLock !== "v") return;
+
+    const now = performance.now();
+    const dt = Math.max(1, now - touchLastTime);
+    const stepDy = t.clientY - touchLastY;
+    touchLastY = t.clientY;
+    touchLastTime = now;
+    touchVelocityY = touchVelocityY * 0.55 + (stepDy / dt) * 0.45;
+
+    const trayH = getTrayHeight ? getTrayHeight() : 0;
+    const atTop = !listEl || listEl.scrollTop <= 1;
+
+    if (onTrayDrag && ((trayH > 0.5 && stepDy < 0 && atTop) || (atTop && stepDy > 0) || (isDraggingTray && trayH > 0.5))) {
+      e.preventDefault();
+      isDraggingTray = true;
+      onTrayDrag(stepDy);
+    } else if (isDraggingTray) {
+      isDraggingTray = false;
+      onTrayRelease?.(touchVelocityY);
+    }
+  }
+
+  function handleTouchEnd() {
+    if (isDraggingTray) {
+      isDraggingTray = false;
+      onTrayRelease?.(touchVelocityY);
+    }
+    touchLock = null;
+  }
+
+  let mouseActive = false;
+  let mouseStartX = 0;
+  let mouseStartY = 0;
+  let mouseLastY = 0;
+  let mouseLastTime = 0;
+  let mouseVelocityY = 0;
+  let mouseLock = null;
+  let isMouseDraggingTray = false;
+  let suppressClickUntil = 0;
+
+  function handleDocumentMouseLeave(e) {
+    if (!e.relatedTarget) {
+      handleMouseUp();
+    }
+  }
+
+  function handleMouseDown(e) {
+    if (e.button !== 0) return;
+    cleanupMouseListeners();
+    mouseActive = true;
+    mouseStartX = e.clientX;
+    mouseStartY = e.clientY;
+    mouseLastY = e.clientY;
+    mouseLastTime = performance.now();
+    mouseVelocityY = 0;
+    mouseLock = null;
+    isMouseDraggingTray = false;
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("blur", handleMouseUp);
+    document.addEventListener("mouseleave", handleDocumentMouseLeave);
+  }
+
+  function handleMouseMove(e) {
+    if (!mouseActive) return;
+    if ((e.buttons & 1) === 0) {
+      handleMouseUp();
+      return;
+    }
+    const dx = e.clientX - mouseStartX;
+    const totalDy = e.clientY - mouseStartY;
+
+    if (mouseLock === null) {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(totalDy)) {
+        mouseLock = "h";
+        cleanupMouseListeners();
+        return;
+      }
+      if (Math.abs(totalDy) > 6 && Math.abs(totalDy) >= Math.abs(dx)) {
+        mouseLock = "v";
+      } else {
+        return;
+      }
+    }
+
+    if (mouseLock !== "v") return;
+    e.preventDefault();
+
+    const now = performance.now();
+    const dt = Math.max(1, now - mouseLastTime);
+    const stepDy = e.clientY - mouseLastY;
+    mouseLastY = e.clientY;
+    mouseLastTime = now;
+    const instV = Math.max(-2.0, Math.min(2.0, stepDy / dt));
+    mouseVelocityY = mouseVelocityY * 0.55 + instV * 0.45;
+
+    const trayH = getTrayHeight ? getTrayHeight() : 0;
+    const atTop = !listEl || listEl.scrollTop <= 1;
+
+    if (onTrayDrag && ((trayH > 0.5 && stepDy < 0 && atTop) || (atTop && stepDy > 0) || (isMouseDraggingTray && trayH > 0.5))) {
+      isMouseDraggingTray = true;
+      onTrayDrag(stepDy);
+    } else {
+      if (isMouseDraggingTray) {
+        isMouseDraggingTray = false;
+        onTrayRelease?.(mouseVelocityY);
+      }
+      if (listEl) {
+        listEl.scrollTop -= stepDy;
+      }
+    }
+  }
+
+  function cleanupMouseListeners() {
+    mouseActive = false;
+    window.removeEventListener("mousemove", handleMouseMove);
+    window.removeEventListener("mouseup", handleMouseUp);
+    window.removeEventListener("blur", handleMouseUp);
+    document.removeEventListener("mouseleave", handleDocumentMouseLeave);
+  }
+
+  function handleMouseUp() {
+    if (mouseLock === "v") {
+      suppressClickUntil = performance.now() + 180;
+    }
+    if (isMouseDraggingTray) {
+      isMouseDraggingTray = false;
+      onTrayRelease?.(mouseVelocityY);
+    }
+    mouseLock = null;
+    cleanupMouseListeners();
+  }
+
+  function handleClickCapture(e) {
+    if (performance.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
     }
   }
 
@@ -57,12 +251,31 @@
         observer.observe(sentinelEl);
       }
     }
+    if (listEl) {
+      listEl.addEventListener("wheel", handleWheel, { passive: false });
+      listEl.addEventListener("touchstart", handleTouchStart, { passive: true });
+      listEl.addEventListener("touchmove", handleTouchMove, { passive: false });
+      listEl.addEventListener("touchend", handleTouchEnd, { passive: true });
+      listEl.addEventListener("touchcancel", handleTouchEnd, { passive: true });
+      listEl.addEventListener("mousedown", handleMouseDown);
+      listEl.addEventListener("click", handleClickCapture, true);
+    }
   });
 
   onDestroy(() => {
+    cleanupMouseListeners();
     if (observer) {
       observer.disconnect();
       observer = null;
+    }
+    if (listEl) {
+      listEl.removeEventListener("wheel", handleWheel);
+      listEl.removeEventListener("touchstart", handleTouchStart);
+      listEl.removeEventListener("touchmove", handleTouchMove);
+      listEl.removeEventListener("touchend", handleTouchEnd);
+      listEl.removeEventListener("touchcancel", handleTouchEnd);
+      listEl.removeEventListener("mousedown", handleMouseDown);
+      listEl.removeEventListener("click", handleClickCapture, true);
     }
   });
 
@@ -80,7 +293,6 @@
   bind:this={listEl}
   class="chat-list-inner"
   on:scroll={handleListScroll}
-  on:wheel={handleWheel}
 >
   {#if loading}
     <div class="state">Загрузка...</div>
@@ -130,6 +342,7 @@
   .chat-list-inner {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     margin: 0;
     display: flex;
     flex-direction: column;

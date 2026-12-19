@@ -1,14 +1,20 @@
 <script>
   import { getContact, getContactDisplayName } from "$lib/stores/contacts";
+  import { getChat } from "$lib/stores/messages";
   import StoryRing from "./StoryRing.svelte";
 
   export let preview;
   export let onOwnerClick;
 
   $: ownerId = preview?.owner?.ownerId;
-  $: contactStore = ownerId ? getContact(ownerId) : null;
-  $: contact = $contactStore;
-  $: displayName = getContactDisplayName(contact) || contact?.name || (ownerId ? `ID ${ownerId}` : "");
+  $: ownerType = Number(preview?.owner?.type ?? 0);
+  $: contactStore = ownerId && ownerType === 0 ? getContact(ownerId) : null;
+  $: contact = contactStore ? $contactStore : null;
+  $: chatStore = ownerId && ownerType !== 0 ? getChat(ownerId)?.chatInfo : null;
+  $: chatInfo = chatStore ? $chatStore : null;
+  $: displayName = ownerType !== 0
+    ? (chatInfo?.title || (ownerId ? `ID ${ownerId}` : ""))
+    : (getContactDisplayName(contact) || contact?.name || (ownerId ? `ID ${ownerId}` : ""));
 </script>
 
 <div
