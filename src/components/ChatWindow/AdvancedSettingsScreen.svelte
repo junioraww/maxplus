@@ -147,8 +147,8 @@
   async function setObfuscation(val) {
     if (!$chatSettings) return;
     if (val === "words") {
-      const d = await dict.getDictionary().catch(() => null);
-      if (!d?.dict8?.length) {
+      const d = await dict.getSummary().catch(() => null);
+      if (!d?.vocab_len) {
         showAlert("Словарь не установлен. Загрузите или выберите словарь в настройках.");
         openSettingsPage("dictionary");
         return;

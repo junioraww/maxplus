@@ -36,22 +36,24 @@ export async function detectObfuscation(text) {
     return { name: "ru", plugin: false };
   }
 
-  const dictionary = await dict.getDictionary().catch(() => null);
-  if (dictionary?.dict8 && text.includes(" ") && !text.includes("\n")) {
-    const words = text.trim().split(/\s+/);
-    if (words.length >= 2) {
-      const clean = (s) => s.replace(/[.,!?:—\-]/g, "").toLowerCase();
-      const w0 = clean(words[0]);
-      const w1 = clean(words[1]);
-      const idx0 = dictionary.dict8.indexOf(w0);
-      const idx1 = dictionary.dict8.indexOf(w1);
-      if (idx0 !== -1 && idx1 !== -1 && dictionary.dict_sha256) {
-        const miniHash = parseInt(dictionary.dict_sha256.slice(0, 1), 16) & 0x0F;
-        const expected = (miniHash << 4) | (miniHash ^ 0x0A);
-        const actual = ((idx0 & 0x0F) << 4) | (idx1 & 0x0F);
-        if (actual === expected) {
-          return { name: "words", plugin: false };
-        }
+  try {
+    const detected = await invoke("detect_obfuscation", { text });
+    return detected ? { name: detected, plugin: false } : null;
+  } catch {
+    // Non-Tauri fallback (e.g. unit tests with synthetic dictionary)
+  }
+
+  const model = dict.getCachedDictionary();
+  if (model?.vocab && Array.isArray(model.vocab) && text.includes(" ")) {
+    const words = text
+      .trim()
+      .split(/\s+/)
+      .map((w) => w.replace(/[^а-яА-ЯёЁa-zA-Z]/g, "").toLowerCase().replace(/ё/g, "е"))
+      .filter(Boolean);
+    if (words.length >= 3) {
+      const vocabSet = model._vocabSet || (model._vocabSet = new Set(model.vocab));
+      if (words.every((w) => vocabSet.has(w))) {
+        return { name: "words", plugin: false };
       }
     }
   }

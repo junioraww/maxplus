@@ -9,7 +9,7 @@ use crate::crypto::emoji::{derive_call_fingerprint, generate_fingerprint};
 use crate::crypto::media::{
     decrypt_media_bytes_v2, encrypt_media_bytes_v2, MediaDescriptor, MediaEncryptAuth,
 };
-use crate::crypto::obfuscation::{DictionaryData, RussianObfuscator, WordsObfuscator};
+use crate::crypto::obfuscation::{MarkovModel, MarkovObfuscator, RussianObfuscator};
 use crate::crypto::protocol::{
     pack_message_v2, unpack_message_v2, PayloadData, PROTOCOL_VERSION_V2, V2SessionHeader,
 };
@@ -130,7 +130,7 @@ fn archive_current_session(settings: &mut Value, until_timestamp: i64) {
 }
 
 
-static DICTIONARY_CACHE: LazyLock<RwLock<Option<Arc<DictionaryData>>>> =
+static DICTIONARY_CACHE: LazyLock<RwLock<Option<Arc<MarkovModel>>>> =
     LazyLock::new(|| RwLock::new(None));
 
 struct StoredPqCallKey {
@@ -156,7 +156,7 @@ fn decode_hex_32(hex_str: &str) -> Option<[u8; 32]> {
 
 fn decode_obfuscated_packet(
     raw_text: &str,
-    dict_opt: Option<&DictionaryData>,
+    dict_opt: Option<&MarkovModel>,
 ) -> Option<(Option<String>, Vec<u8>)> {
     if RussianObfuscator::detect(raw_text) {
         if let Ok(b) = RussianObfuscator::deobfuscate(raw_text) {
@@ -164,11 +164,9 @@ fn decode_obfuscated_packet(
         }
     }
 
-    if let Some(dict) = dict_opt {
-        if WordsObfuscator::detect(raw_text, dict) {
-            if let Ok(b) = WordsObfuscator::deobfuscate(raw_text, dict) {
-                return Some((Some("words".into()), b));
-            }
+    if let Some(model) = dict_opt {
+        if let Ok(b) = MarkovObfuscator::deobfuscate(raw_text, model) {
+            return Some((Some("words".into()), b));
         }
     }
 
@@ -277,7 +275,7 @@ fn prune_msg_keys_map(map: &mut serde_json::Map<String, Value>) {
     }
 }
 
-pub fn load_dictionary_data_at(root: &std::path::Path) -> Option<Arc<DictionaryData>> {
+pub fn load_dictionary_data_at(root: &std::path::Path) -> Option<Arc<MarkovModel>> {
     if let Ok(guard) = DICTIONARY_CACHE.read() {
         if let Some(ref d) = *guard {
             return Some(Arc::clone(d));
@@ -287,7 +285,7 @@ pub fn load_dictionary_data_at(root: &std::path::Path) -> Option<Arc<DictionaryD
     let dict_path = root.join("data").join("dictionary");
     let stored: Value = Storage::new(None).load(&dict_path)?;
     let data_val = stored.get("data")?;
-    let mut parsed: DictionaryData = serde_json::from_value(data_val.clone()).ok()?;
+    let mut parsed: MarkovModel = serde_json::from_value(data_val.clone()).ok()?;
     parsed.init_maps();
     let arc_data = Arc::new(parsed);
 
@@ -298,15 +296,9 @@ pub fn load_dictionary_data_at(root: &std::path::Path) -> Option<Arc<DictionaryD
     Some(arc_data)
 }
 
-pub fn load_dictionary_data(app: &AppHandle) -> Option<Arc<DictionaryData>> {
+pub fn load_dictionary_data(app: &AppHandle) -> Option<Arc<MarkovModel>> {
     let root = app.path().app_data_dir().ok()?;
     load_dictionary_data_at(&root)
-}
-
-pub fn invalidate_dictionary_cache() {
-    if let Ok(mut guard) = DICTIONARY_CACHE.write() {
-        *guard = None;
-    }
 }
 
 fn resolve_key_in_active_session(
@@ -865,11 +857,9 @@ pub async fn encrypt_message(
                 }
                 let dict = load_dictionary_data(&app)
                     .ok_or_else(|| "Dictionary not loaded. Please download dictionary in settings.".to_string())?;
-                let worded = WordsObfuscator::obfuscate(&packed, &dict)?;
-                if worded.chars().count() > 3600 {
-                    Ok(RussianObfuscator::obfuscate(&packed))
-                } else {
-                    Ok(worded)
+                match MarkovObfuscator::obfuscate(&packed, &dict) {
+                    Ok(worded) if worded.chars().count() <= 3600 => Ok(worded),
+                    _ => Ok(RussianObfuscator::obfuscate(&packed)),
                 }
             }
             _ => Ok(STANDARD.encode(&packed)),
@@ -888,7 +878,7 @@ fn encode_handshake_output(
     }
     if target_obf == "words" && packed.len() <= 600 {
         if let Some(dict) = load_dictionary_data(app) {
-            return WordsObfuscator::obfuscate(packed, &dict);
+            return MarkovObfuscator::obfuscate(packed, &dict);
         }
     }
     Ok(RussianObfuscator::obfuscate(packed))
@@ -1228,7 +1218,11 @@ pub async fn make_dictionary(app: AppHandle, text: Value) -> Result<Value, Strin
         _ => return Err("Invalid dictionary text input".into()),
     };
 
-    let dict = WordsObfuscator::build_dictionary(&text_str)?;
+    let dict = MarkovObfuscator::build_model(&text_str)?;
+    let summary = json!({
+        "model_sha256": dict.model_sha256,
+        "vocab_len": dict.vocab.len(),
+    });
     let val = serde_json::to_value(&dict).map_err(|e| e.to_string())?;
 
     let path = app
@@ -1241,11 +1235,81 @@ pub async fn make_dictionary(app: AppHandle, text: Value) -> Result<Value, Strin
     let mut store = Storage::new(None)
         .load(&path)
         .unwrap_or_else(|| json!({ "url": null, "data": null }));
-    store["data"] = val.clone();
+    store["data"] = val;
     Storage::new(None).save(&path, &store)?;
-    invalidate_dictionary_cache();
 
-    Ok(val)
+    if let Ok(mut guard) = DICTIONARY_CACHE.write() {
+        *guard = Some(Arc::new(dict));
+    }
+
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn get_dictionary_summary(app: AppHandle) -> Result<Value, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("data")
+        .join("dictionary");
+
+    let url = Storage::new(None)
+        .load(&path)
+        .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string()));
+
+    let model = load_dictionary_data(&app);
+    Ok(json!({
+        "url": url,
+        "model_sha256": model.as_ref().map(|m| m.model_sha256.clone()),
+        "vocab_len": model.as_ref().map(|m| m.vocab.len()).unwrap_or(0),
+    }))
+}
+
+#[tauri::command]
+pub async fn set_dictionary_url(app: AppHandle, url: Option<String>) -> Result<(), String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("data")
+        .join("dictionary");
+
+    let mut store = Storage::new(None)
+        .load(&path)
+        .unwrap_or_else(|| json!({ "url": null, "data": null }));
+    store["url"] = json!(url);
+    Storage::new(None).save(&path, &store)
+}
+
+#[tauri::command]
+pub async fn detect_obfuscation(app: AppHandle, text: String) -> Result<Option<String>, String> {
+    if RussianObfuscator::detect(&text) {
+        return Ok(Some("ru".into()));
+    }
+    if let Some(model) = load_dictionary_data(&app) {
+        if MarkovObfuscator::detect(&text, &model) {
+            return Ok(Some("words".into()));
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub async fn preview_markov_dictionary(
+    app: AppHandle,
+    sample_text: Option<String>,
+) -> Result<String, String> {
+    let model = load_dictionary_data(&app)
+        .ok_or_else(|| "Словарь не загружен".to_string())?;
+    let sample = sample_text
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Привет! Это тестовое сообщение.".to_string());
+    let compact = crate::crypto::protocol::encode_compact_text(&sample);
+    if compact.len() > 0x0FFF {
+        return Err("Текст для превью слишком длинный (максимум ~4000 символов)".into());
+    }
+    MarkovObfuscator::obfuscate(&compact, &model)
 }
 
 fn get_media_auth<'a>(
