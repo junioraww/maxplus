@@ -146,7 +146,7 @@ class MediaPipelineHost {
     this.#rawVideoTrack = videoTrack;
     this.#rawAudioTrack = audioTrack;
     this._restartVideoPipeline();
-    this._restartAudioPipeline();
+    return this._restartAudioPipeline();
   }
 
   _cancelFrameLoop() {
@@ -448,7 +448,9 @@ class MediaPipelineHost {
       let currentNode = this.#audioSource;
       for (const plugin of this.#audioPlugins) {
         if (plugin.processAudio) {
-          currentNode = plugin.processAudio(this.#audioContext, currentNode) || currentNode;
+          try {
+            currentNode = plugin.processAudio(this.#audioContext, currentNode) || currentNode;
+          } catch {}
         }
       }
       currentNode.connect(this.#audioDestination);

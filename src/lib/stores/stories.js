@@ -238,11 +238,15 @@ export async function ensureStoryOwnersLoaded(api, previews) {
   }
 }
 
+let feedLoadGen = 0;
+
 export async function refreshStoriesFeed(api) {
   if (!api || typeof api.getStoriesFeed !== "function") return;
+  const gen = ++feedLoadGen;
   isFeedLoading.set(true);
   try {
     const response = await api.getStoriesFeed("0", 30, 10);
+    if (gen !== feedLoadGen) return;
     const valid = normalizeValidPreviews(response?.storiesPreviews);
     const nextCursor = response?.cursor ? String(response.cursor) : null;
     storiesFeedCursor.set(nextCursor);
@@ -264,7 +268,9 @@ export async function refreshStoriesFeed(api) {
   } catch (err) {
     console.warn("[stories] refreshStoriesFeed failed:", err);
   } finally {
-    isFeedLoading.set(false);
+    if (gen === feedLoadGen) {
+      isFeedLoading.set(false);
+    }
   }
 }
 
@@ -274,9 +280,11 @@ export async function loadMoreStoriesFeed(api) {
   const cursor = get(storiesFeedCursor);
   if (!cursor || cursor === "0") return;
 
+  const gen = feedLoadGen;
   isFeedLoading.set(true);
   try {
     const response = await api.getStoriesFeed(cursor, 30, 5);
+    if (gen !== feedLoadGen) return;
     const valid = normalizeValidPreviews(response?.storiesPreviews);
     const nextCursor = response?.cursor ? String(response.cursor) : null;
     storiesFeedCursor.set(nextCursor);
@@ -301,7 +309,9 @@ export async function loadMoreStoriesFeed(api) {
   } catch (err) {
     console.warn("[stories] loadMoreStoriesFeed failed:", err);
   } finally {
-    isFeedLoading.set(false);
+    if (gen === feedLoadGen) {
+      isFeedLoading.set(false);
+    }
   }
 }
 

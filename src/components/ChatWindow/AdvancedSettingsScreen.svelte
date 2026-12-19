@@ -8,9 +8,25 @@
   import { HANDSHAKE_MODES, resolveHandshakeMode } from "$lib/crypto/transports";
   import { openSheet } from "$lib/services/layerManager";
   import { openSettingsPage } from "$lib/stores/session";
-  import { dict } from "$lib/crypto/text-codec";
   import { showAlert } from "$lib/utils/alert";
   import QrExchangeModal from "$components/ChatWindow/QrExchangeModal.svelte";
+  import CryptoSlotsSheet from "$components/ChatWindow/CryptoSlotsSheet.svelte";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
+  import { getMountStore } from "$lib/plugins/mount-registry";
+  import {
+    CryptoPluginRegistry,
+    obfuscatorsStore,
+    ciphersStore,
+  } from "$lib/crypto/plugins";
+  import {
+    resolveChatCryptoConfig,
+  } from "$lib/crypto/messages";
+  import { ensureBuiltinCryptoPlugins } from "$lib/crypto/builtinPlugins";
+
+  const pluginEncryptionMounts = getMountStore("advanced-settings:encryption");
+  const pluginObfuscationMounts = getMountStore("advanced-settings:obfuscation");
+
+  ensureBuiltinCryptoPlugins();
 
   export let chat = null;
   export let userId = null;
@@ -61,6 +77,7 @@
 
   let unregisterBack = null;
   onMount(() => {
+    CryptoPluginRegistry.loadUiPrefs().catch(() => {});
     if (!setBackHandler) {
       unregisterBack = registerBackHandler(handleBack);
     }
@@ -69,6 +86,14 @@
       if (toastTimer) clearTimeout(toastTimer);
     };
   });
+
+  function openCryptoSlotsSheet() {
+    openSheet(CryptoSlotsSheet, {}, {
+      dim: true,
+      dimOpacity: 0.6,
+      canSwipe: true,
+    });
+  }
 
   let switchingEnc = false;
 
@@ -130,32 +155,50 @@
     if (!$chatSettings) return;
     const pwd = e.target.value;
     if (pwd.length && !$chatSettings.obfuscation && !$chatSettings.obfs) {
-      $chatSettings.obfuscation = "ru";
-      $chatSettings.obfs = "ru";
+      const fallbackObf = CryptoPluginRegistry.hasObfuscator("ru")
+        ? "ru"
+        : (CryptoPluginRegistry.listObfuscators({ includeNone: false })[0]?.id || "none");
+      $chatSettings.obfuscation = fallbackObf;
+      $chatSettings.obfs = fallbackObf;
     }
     $chatSettings.password = pwd;
   }
 
-  $: isE2eActive = Boolean(
-    $chatSettings?.session?.shared_secret ||
-    $chatSettings?.session?.fingerprint ||
-    $chatSettings?.keys?.current ||
-    $chatSettings?.password
-  );
-  $: activeObf = $chatSettings?.obfuscation ?? $chatSettings?.obfs ?? (isE2eActive ? "ru" : "none");
+  $: cryptoConfig = ($obfuscatorsStore, $ciphersStore, resolveChatCryptoConfig($chatSettings));
+  $: activeObf = cryptoConfig.obf;
+  $: activeCipher = cryptoConfig.cipherId;
+  $: visibleObfuscators = $obfuscatorsStore.filter((o) => !o.hidden || o.id === activeObf);
+  $: visibleCiphers = $ciphersStore.filter((c) => !c.hidden || c.id === activeCipher);
 
-  async function setObfuscation(val) {
-    if (!$chatSettings) return;
-    if (val === "words") {
-      const d = await dict.getSummary().catch(() => null);
-      if (!d?.vocab_len) {
-        showAlert("Словарь не установлен. Загрузите или выберите словарь в настройках.");
-        openSettingsPage("dictionary");
-        return;
-      }
+  async function setObfuscation(item) {
+    if (!$chatSettings || !item) return;
+    const val = typeof item === "string" ? item : item.id;
+    const meta = typeof item === "string" ? CryptoPluginRegistry.getObfuscatorMeta(val) : item;
+    if (typeof meta?.beforeSelect === "function") {
+      const ok = await meta.beforeSelect({
+        showAlert,
+        openSettingsPage,
+        chatId: effectiveChatId,
+      });
+      if (ok === false) return;
     }
     $chatSettings.obfuscation = val;
     $chatSettings.obfs = val;
+  }
+
+  async function setCipher(item) {
+    if (!$chatSettings || !item) return;
+    const val = typeof item === "string" ? item : item.id;
+    const meta = typeof item === "string" ? CryptoPluginRegistry.getCipherMeta(val) : item;
+    if (typeof meta?.beforeSelect === "function") {
+      const ok = await meta.beforeSelect({
+        showAlert,
+        openSettingsPage,
+        chatId: effectiveChatId,
+      });
+      if (ok === false) return;
+    }
+    $chatSettings.cipher = val;
   }
 
   function swapReader() {
@@ -250,35 +293,67 @@
             <span class="mask-icon" style="-webkit-mask-image: url('/icons/stories/eye.svg'); mask-image: url('/icons/stories/eye.svg'); width: 18px; height: 18px;"></span>
           </button>
         </div>
+
+        {#if visibleCiphers.length > 1 || cryptoConfig.cipherMissing}
+          <div class="advanced-subcaption">Алгоритм шифрования</div>
+          {#if cryptoConfig.cipherMissing}
+            <div class="missing-codec-banner">
+              <span>Выбранный алгоритм «{activeCipher}» недоступен (плагин отключен или удалён).</span>
+              <button type="button" class="missing-reset-btn" on:click={() => setCipher("v1")}>Сбросить</button>
+            </div>
+          {/if}
+          <div class="advanced-segmented-row wrap-grid">
+            {#each visibleCiphers as c (c.id)}
+              <button
+                type="button"
+                class="seg-btn"
+                class:active={activeCipher === c.id}
+                title={c.description || c.label}
+                on:click={() => setCipher(c)}
+              >
+                <span>{c.label}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#each $pluginEncryptionMounts as item (item.id)}
+          <PluginMountSlot {item} context={{ chat: getTargetChat(), chatId: effectiveChatId, chatSettings: $chatSettings }} />
+        {/each}
       </div>
 
       <div class="advanced-card">
-        <div class="advanced-card-caption">Маскировка сообщений</div>
-        <div class="advanced-segmented-row">
-          <button
-            type="button"
-            class="seg-btn"
-            class:active={activeObf === "none"}
-            on:click={() => setObfuscation("none")}
-          >
-            <span>Без маскировки</span>
+        <div class="advanced-card-header-row">
+          <div class="advanced-card-caption">Маскировка сообщений</div>
+          <button type="button" class="slots-manage-btn" on:click={openCryptoSlotsSheet}>
+            Настроить слоты
           </button>
-          <button
-            type="button"
-            class="seg-btn"
-            class:active={activeObf === "ru"}
-            on:click={() => setObfuscation("ru")}
-          >
-            <span>Русский</span>
-          </button>
-          <button
-            type="button"
-            class="seg-btn"
-            class:active={activeObf === "words"}
-            on:click={() => setObfuscation("words")}
-          >
-            <span>Книжные слова</span>
-          </button>
+        </div>
+        {#if cryptoConfig.obfMissing}
+          <div class="missing-codec-banner">
+            <span>Выбранная маскировка «{activeObf}» недоступна (плагин отключен или удалён).</span>
+            <button type="button" class="missing-reset-btn" on:click={() => setObfuscation("ru")}>Сбросить на Русский</button>
+          </div>
+        {/if}
+        <div class="advanced-segmented-row wrap-grid">
+          {#each visibleObfuscators as obfItem (obfItem.id)}
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={activeObf === obfItem.id}
+              title={obfItem.description || obfItem.label}
+              on:click={() => setObfuscation(obfItem)}
+            >
+              <span>{obfItem.label}</span>
+            </button>
+          {/each}
+          {#each $pluginObfuscationMounts as item (item.id)}
+            <PluginMountSlot
+              {item}
+              context={{ chat: getTargetChat(), chatId: effectiveChatId, chatSettings: $chatSettings }}
+              className="plugin-obf-slot"
+            />
+          {/each}
         </div>
       </div>
 
@@ -585,9 +660,82 @@
     padding: 6px 16px 8px 16px;
   }
 
+  .advanced-segmented-row.wrap-grid {
+    flex-wrap: wrap;
+  }
+
+  .advanced-segmented-row.wrap-grid .seg-btn,
+  .advanced-segmented-row.wrap-grid :global(.plugin-obf-slot) {
+    flex: 1 1 calc(33.333% - 8px);
+    min-width: 84px;
+  }
+
+  .advanced-segmented-row.wrap-grid :global(.plugin-obf-slot) {
+    display: flex;
+  }
+
+  .advanced-segmented-row.wrap-grid :global(.plugin-obf-slot > *) {
+    flex: 1;
+    width: 100%;
+  }
+
   .advanced-segmented-row.transport-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .advanced-card-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-right: 12px;
+  }
+
+  .slots-manage-btn {
+    background: transparent;
+    border: none;
+    color: var(--accent-primary);
+    font-size: var(--font-size-caption-dynamic, 12px);
+    font-weight: 500;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 8px;
+  }
+
+  .slots-manage-btn:hover {
+    background: var(--bg-hover);
+  }
+
+  .advanced-subcaption {
+    font-size: var(--font-size-caption-dynamic, 12px);
+    font-weight: 500;
+    color: var(--text-secondary);
+    padding: 6px 16px 2px 16px;
+  }
+
+  .missing-codec-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 4px 16px 6px 16px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--status-warning-subtle);
+    color: var(--status-warning);
+    font-size: var(--font-size-caption-dynamic, 12px);
+  }
+
+  .missing-reset-btn {
+    flex-shrink: 0;
+    border: 1px solid var(--status-warning);
+    background: transparent;
+    color: var(--status-warning);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: var(--font-size-caption-dynamic, 12px);
+    font-weight: 600;
+    cursor: pointer;
   }
 
   .seg-btn {

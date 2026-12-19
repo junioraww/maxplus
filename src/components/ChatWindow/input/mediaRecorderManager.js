@@ -250,7 +250,7 @@ export class MediaRecorderSession {
         videoPreviewEl.play().catch(() => {});
         mediaPipeline.setActiveVideoElement?.(videoPreviewEl);
       }
-      mediaPipeline.setSourceTracks(
+      await mediaPipeline.setSourceTracks(
         this.mediaStream.getVideoTracks()[0] || null,
         this.mediaStream.getAudioTracks()[0] || null
       );
@@ -601,7 +601,7 @@ export class MediaRecorderSession {
       if (newTrack) {
         this.mediaStream.addTrack(newTrack);
       }
-      mediaPipeline.setSourceTracks(
+      await mediaPipeline.setSourceTracks(
         this.mediaStream.getVideoTracks()[0] || null,
         this.mediaStream.getAudioTracks()[0] || null
       );

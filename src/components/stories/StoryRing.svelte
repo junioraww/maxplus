@@ -82,7 +82,7 @@
     {:else if preview?.owner}
       <Avatar
         size={hasStory ? size - (strokeWidth + 2) * 2 : size}
-        chatId={ownerType !== 0 ? preview.owner.ownerId : undefined}
+        chat={ownerType !== 0 ? { id: preview.owner.ownerId } : {}}
         contactId={ownerType === 0 ? preview.owner.ownerId : undefined}
         userId={ownerType === 0 ? preview.owner.ownerId : undefined}
         enableStoryRing={false}

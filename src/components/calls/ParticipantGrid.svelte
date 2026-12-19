@@ -56,6 +56,7 @@
     avatar: $currentUserDetails?.baseRawUrl || $currentUserDetails?.baseUrl || $currentUserDetails?.photo || null,
     muted: $activeCall.muted,
     video: localVideo,
+    screenOn: Boolean($activeCall.screenOn),
     stream: localStream,
     isSelf: true,
   };
@@ -103,6 +104,7 @@
         {#if !p.isSelf && isLinux}
           <canvas
             class="tile-video"
+            class:tile-video--screen={Boolean(p.screenOn)}
             use:canvasVideo
           ></canvas>
         {:else}

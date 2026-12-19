@@ -73,9 +73,14 @@ export async function fetchSenderDisplayName(senderId, fallbackName = '') {
 }
 
 export function getMediaIdentifier(messageId, attach, fallbackType = 'voice') {
-  if (messageId != null && messageId !== '') return String(messageId);
+  const rawId = attach?.fileId ?? attach?.audioId ?? attach?.videoId ?? attach?.id ?? attach?.video_id ?? attach?.token ?? attach?.videoToken ?? attach?.localPath;
+  if (messageId != null && messageId !== '') {
+    if (fallbackType === 'audio_file' && rawId != null && rawId !== '') {
+      return `${messageId}:${rawId}`;
+    }
+    return String(messageId);
+  }
   if (!attach) return fallbackType;
-  const rawId = attach.audioId ?? attach.videoId ?? attach.id ?? attach.video_id ?? attach.token ?? attach.videoToken ?? attach.localPath;
   return rawId ? String(rawId) : fallbackType;
 }
 
@@ -303,7 +308,7 @@ export function getMasterMediaCurrentTime() {
   if (state.type === 'video_note' && globalVideoElement && typeof globalVideoElement.currentTime === 'number') {
     return globalVideoElement.currentTime;
   }
-  if (state.type === 'voice' && globalAudioElement && typeof globalAudioElement.currentTime === 'number') {
+  if ((state.type === 'voice' || state.type === 'audio_file') && globalAudioElement && typeof globalAudioElement.currentTime === 'number') {
     return globalAudioElement.currentTime;
   }
   return state.currentTime || 0;
@@ -737,6 +742,19 @@ export async function resolvePlayableUrl(attach, chatId, messageId) {
 
     const mediaType = isVideoNote ? 'video_note' : 'voice';
 
+    if (attach.fileId != null && chatId != null && messageId != null && (attach._type === 'FILE' || attach.type === 'FILE' || (!vId && !token))) {
+      try {
+        const api = await getApiInstance();
+        const res = await api.getFileById(chatId, messageId, attach.fileId);
+        const url = res?.url || res?.fileUrl || res?.baseUrl || null;
+        if (url) {
+          const playable = toPlayableUrl(url);
+          resolvedUrlCache.set(mediaKey, playable);
+          return playable;
+        }
+      } catch {}
+    }
+
     if ((vId || token) && chatId != null && messageId != null) {
       try {
         const api = await getApiInstance();
@@ -798,7 +816,7 @@ function parseMediaItems(messages, chatId) {
   const items = [];
   for (const m of messages) {
     if (!m) continue;
-    if (m.type === 'voice' || m.type === 'video_note') {
+    if (m.type === 'voice' || m.type === 'video_note' || m.type === 'audio_file') {
       items.push(m);
       continue;
     }

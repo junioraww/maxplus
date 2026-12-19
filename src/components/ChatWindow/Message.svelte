@@ -659,8 +659,11 @@
                   изм.
                 </button>
               {/if}
+              {#if decoded?.cipher && decoded.cipher !== "v1" && decoded.cipher !== "v2" && !isE2eDisable}
+                <span class="obf-type" title="Алгоритм: {CryptoPluginRegistry.getCipherMeta(decoded.cipher)?.label || decoded.cipher}">{decoded.cipher}</span>
+              {/if}
               {#if decoded?.obf && !isE2eDisable}
-                <span class="obf-type" title="Шифрование: {decoded.obf}">{decoded.obf}</span>
+                <span class="obf-type" title="Шифрование: {CryptoPluginRegistry.getObfuscatorMeta(decoded.obf)?.label || decoded.obf}">{decoded.obf}</span>
               {/if}
               <span class="timestamp"
                 >{new Date(msg.time).toLocaleTimeString("ru-RU", {

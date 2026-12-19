@@ -1,5 +1,5 @@
 <script>
-  import { onMount, onDestroy, createEventDispatcher } from "svelte";
+  import { onMount, onDestroy, createEventDispatcher, tick } from "svelte";
   import { horizontalWheel } from "$lib/utils/horizontalWheel";
   import {
     sortedStoriesFeed,
@@ -7,7 +7,8 @@
     openStoriesViewer,
     refreshStoriesFeed,
     loadMoreStoriesFeed,
-    hasMoreStories
+    hasMoreStories,
+    isFeedLoading
   } from "$lib/stores/stories";
   import API, { currentUser } from "$lib/stores/api";
   import StoryRing from "./StoryRing.svelte";
@@ -22,6 +23,19 @@
   let velocity = 0;
   let springRaf = null;
   let isAnimating = false;
+  let scrollRowEl = null;
+
+  async function checkFillMore() {
+    await tick();
+    if (!scrollRowEl || !$hasMoreStories || $isFeedLoading || trayHeight <= 0.5) return;
+    if (scrollRowEl.scrollWidth <= scrollRowEl.clientWidth + 4) {
+      loadMoreStoriesFeed($API);
+    }
+  }
+
+  $: if ($sortedStoriesFeed && $hasMoreStories && !$isFeedLoading && trayHeight > 0.5) {
+    checkFillMore();
+  }
 
   const dispatch = createEventDispatcher();
 
@@ -182,12 +196,13 @@
   class:is-collapsed={trayHeight <= 0.5}
   style="height: {Math.max(0, trayHeight)}px;"
   aria-hidden={trayHeight <= 0.5}
+  inert={trayHeight <= 0.5}
 >
   <div
     class="stories-tray-content"
     style="opacity: {contentOpacity}; transform: translate3d(0, {contentTranslateY}px, 0);"
   >
-    <div class="stories-scroll-row" use:horizontalWheel on:scroll={handleTrayScroll}>
+    <div class="stories-scroll-row" bind:this={scrollRowEl} use:horizontalWheel on:scroll={handleTrayScroll}>
       <div class="story-item-col" on:click={handleSelfClick} role="button" tabindex="0">
         <div class="ring-container self-ring-wrap">
           <StoryRing
