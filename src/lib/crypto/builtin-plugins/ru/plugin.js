@@ -1,5 +1,5 @@
 import { instantiateWasmBytes, createWasmCodecBridge } from "$lib/plugins/wasm";
-import manifest from "./manifest.json";
+import manifest from "./manifest.json" with { type: "json" };
 
 let bridgePromise = null;
 

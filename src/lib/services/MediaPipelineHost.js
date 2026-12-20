@@ -361,6 +361,8 @@ class MediaPipelineHost {
             dims.sx, dims.sy, dims.sw, dims.sh,
             0, 0, dims.width, dims.height
           );
+          this.#snapshotCanvas.videoWidth = dims.width;
+          this.#snapshotCanvas.videoHeight = dims.height;
           source = this.#snapshotCanvas;
         }
         let frameHandled = false;
@@ -438,7 +440,9 @@ class MediaPipelineHost {
       }
       for (const plugin of this.#audioPlugins) {
         if (plugin.prepareAudio) {
-          await plugin.prepareAudio(this.#audioContext).catch(() => {});
+          try {
+            await plugin.prepareAudio(this.#audioContext);
+          } catch {}
         }
       }
       if (seq !== this.#audioRestartSeq || !this.#rawAudioTrack || !this.#activeAudioEffects) return;

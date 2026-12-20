@@ -4,6 +4,28 @@
 const LINUX_GST_FIX_SO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libmaxplus_gst_fix.so"));
 
 #[cfg(target_os = "linux")]
+fn can_dlopen_shared(path: &std::path::Path) -> bool {
+    extern "C" {
+        fn dlopen(filename: *const std::os::raw::c_char, flags: std::os::raw::c_int) -> *mut std::os::raw::c_void;
+        fn dlclose(handle: *mut std::os::raw::c_void) -> std::os::raw::c_int;
+    }
+    let Some(s) = path.to_str() else {
+        return false;
+    };
+    let Ok(cstr) = std::ffi::CString::new(s) else {
+        return false;
+    };
+    unsafe {
+        let handle = dlopen(cstr.as_ptr(), 1);
+        if handle.is_null() {
+            return false;
+        }
+        dlclose(handle);
+        true
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn setup_linux_gst_preload() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
@@ -73,6 +95,10 @@ fn setup_linux_gst_preload() {
                 continue;
             }
         } else if std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).is_err() {
+            continue;
+        }
+
+        if !can_dlopen_shared(&target) {
             continue;
         }
 

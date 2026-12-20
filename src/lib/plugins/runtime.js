@@ -13,6 +13,31 @@ const MAXPLUS_API_BASE = 'https://maxplus.dev';
 
 const activePlugins = new Map();
 const loadingContexts = new Map();
+const unloadingPromises = new Map();
+const installQueues = new Map();
+const latestPluginOp = new Map();
+const latestPluginOpKind = new Map();
+let nextPluginOpSeq = 0;
+
+function recordPluginOp(pluginId, kind) {
+  const opSeq = ++nextPluginOpSeq;
+  latestPluginOp.set(pluginId, opSeq);
+  latestPluginOpKind.set(pluginId, kind);
+  return opSeq;
+}
+
+function withPluginInstallLock(pluginId, fn) {
+  const prev = installQueues.get(pluginId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  const cleanup = () => {
+    if (installQueues.get(pluginId) === next) {
+      installQueues.delete(pluginId);
+    }
+  };
+  next.then(cleanup, cleanup);
+  installQueues.set(pluginId, next);
+  return next;
+}
 
 function resolveModuleGraph(files, entryName) {
   const createdUrls = [];
@@ -142,6 +167,7 @@ async function computeHash(arrayBuffer) {
 }
 
 export async function loadPlugin(pluginId) {
+  await unloadingPromises.get(pluginId)?.catch(() => {});
   const state = get(pluginStore);
   const entry = state.plugins.get(pluginId);
   if (!entry || activePlugins.has(pluginId)) return;
@@ -161,7 +187,9 @@ export async function loadPlugin(pluginId) {
   }
 
   const ctx = buildPluginContext(manifest, pluginId, files);
-  const loadingState = { ctx, cancelled: false };
+  let resolveCancel;
+  const cancelPromise = new Promise((resolve) => { resolveCancel = resolve; });
+  const loadingState = { ctx, cancelled: false, cancel: () => resolveCancel() };
   loadingContexts.set(pluginId, loadingState);
 
   const styles = manifest.styles || [];
@@ -188,10 +216,40 @@ export async function loadPlugin(pluginId) {
 
   let cleanup = null;
   try {
-    const mod = await import(/* @vite-ignore */ entryUrl);
-    const setup = mod.setup || mod.default;
-    if (typeof setup === 'function' && !loadingState.cancelled) {
-      cleanup = await setup(ctx);
+    let importCancelled = false;
+    const importPromise = import(/* @vite-ignore */ entryUrl);
+    const mod = await Promise.race([
+      importPromise,
+      cancelPromise.then(() => {
+        importCancelled = true;
+        return null;
+      }),
+    ]);
+    if (importCancelled || loadingState.cancelled || !mod) {
+      importPromise.catch(() => {});
+    } else {
+      const setup = mod.setup || mod.default;
+      if (typeof setup === 'function' && !loadingState.cancelled) {
+        let raceWinner = null;
+        const setupPromise = Promise.resolve(setup(ctx));
+        cleanup = await Promise.race([
+          setupPromise.then((fn) => {
+            if (raceWinner === null) raceWinner = 'setup';
+            return fn;
+          }),
+          cancelPromise.then(() => {
+            if (raceWinner === null) raceWinner = 'cancel';
+            return null;
+          }),
+        ]);
+        if (raceWinner === 'cancel') {
+          setupPromise.then((lateCleanup) => {
+            if (typeof lateCleanup === 'function') {
+              try { Promise.resolve(lateCleanup()).catch(() => {}); } catch {}
+            }
+          }).catch(() => {});
+        }
+      }
     }
   } catch (e) {
     console.error(`[plugins] failed to run ${pluginId}:`, e);
@@ -202,7 +260,7 @@ export async function loadPlugin(pluginId) {
       loadingContexts.delete(pluginId);
     }
     ctx._cleanup();
-    return;
+    return { ok: false, reason: 'error' };
   }
 
   if (loadingContexts.get(pluginId) === loadingState) {
@@ -217,98 +275,224 @@ export async function loadPlugin(pluginId) {
       try { URL.revokeObjectURL(u); } catch {}
     }
     ctx._cleanup();
-    return;
+    return { ok: false, reason: 'cancelled' };
   }
 
   activePlugins.set(pluginId, { ctx, cleanup, blobUrls: createdUrls });
+  return { ok: true };
+}
+
+function abortPendingLoad(pluginId) {
+  const pending = loadingContexts.get(pluginId);
+  if (!pending) return;
+  pending.cancelled = true;
+  pending.cancel?.();
+  pending.ctx._cleanup();
+  loadingContexts.delete(pluginId);
+}
+
+async function restorePreviousPlugin(pluginId, prevEntry) {
+  await unloadPlugin(pluginId);
+  const opKind = latestPluginOpKind.get(pluginId);
+  if (opKind === 'uninstall') {
+    return null;
+  }
+
+  let bgReloadErr = null;
+  try {
+    if (prevEntry) {
+      const entryToRestore = opKind === 'disable' ? { ...prevEntry, enabled: false } : prevEntry;
+      try {
+        await pluginStore.install(entryToRestore);
+      } catch (err) {
+        if (err?.saved) {
+          bgReloadErr = err;
+        } else {
+          return err;
+        }
+      }
+      if (entryToRestore.enabled) {
+        const res = await loadPlugin(pluginId);
+        if (!res?.ok) {
+          const loadErr = new Error(`Не удалось восстановить прежнюю версию плагина "${pluginId}"`);
+          return bgReloadErr ? new Error(`${loadErr.message} (${bgReloadErr.message})`) : loadErr;
+        }
+      }
+    } else {
+      await pluginStore.uninstall(pluginId);
+    }
+    return bgReloadErr;
+  } catch (err) {
+    return err;
+  }
 }
 
 export async function unloadPlugin(pluginId) {
-  const pending = loadingContexts.get(pluginId);
-  if (pending) {
-    pending.cancelled = true;
-    pending.ctx._cleanup();
-    loadingContexts.delete(pluginId);
-  }
+  abortPendingLoad(pluginId);
+  const inflight = unloadingPromises.get(pluginId);
+  if (inflight) return inflight;
   const active = activePlugins.get(pluginId);
   if (!active) return;
 
-  try {
-    if (typeof active.cleanup === 'function') await active.cleanup();
-  } catch (e) {
-    console.error(`[plugins] cleanup error for ${pluginId}:`, e);
-  }
-
-  if (Array.isArray(active.blobUrls)) {
-    for (const u of active.blobUrls) {
-      try { URL.revokeObjectURL(u); } catch {}
+  const p = (async () => {
+    try {
+      if (typeof active.cleanup === 'function') await active.cleanup();
+    } catch (e) {
+      console.error(`[plugins] cleanup error for ${pluginId}:`, e);
     }
-  }
 
-  active.ctx._cleanup();
-  activePlugins.delete(pluginId);
+    if (Array.isArray(active.blobUrls)) {
+      for (const u of active.blobUrls) {
+        try { URL.revokeObjectURL(u); } catch {}
+      }
+    }
+
+    active.ctx._cleanup();
+    activePlugins.delete(pluginId);
+  })().finally(() => {
+    if (unloadingPromises.get(pluginId) === p) {
+      unloadingPromises.delete(pluginId);
+    }
+  });
+  unloadingPromises.set(pluginId, p);
+  return p;
 }
 
 export async function enablePlugin(pluginId) {
-  await pluginStore.setEnabled(pluginId, true);
-  await loadPlugin(pluginId);
+  const opSeq = recordPluginOp(pluginId, 'enable');
+  abortPendingLoad(pluginId);
+  return withPluginInstallLock(pluginId, async () => {
+    if (latestPluginOp.get(pluginId) !== opSeq) return;
+    await pluginStore.setEnabled(pluginId, true);
+    if (latestPluginOp.get(pluginId) !== opSeq) return;
+    await loadPlugin(pluginId);
+  });
 }
 
 export async function disablePlugin(pluginId) {
+  const opSeq = recordPluginOp(pluginId, 'disable');
   await pluginStore.setEnabled(pluginId, false);
   await unloadPlugin(pluginId);
+  return withPluginInstallLock(pluginId, async () => {
+    if (latestPluginOp.get(pluginId) !== opSeq) return;
+    await pluginStore.setEnabled(pluginId, false);
+    await unloadPlugin(pluginId);
+  });
 }
 
 export async function installPlugin(arrayBuffer, options = {}) {
   const hash = await computeHash(arrayBuffer);
   const { manifest, files } = await parseMxp(arrayBuffer);
-
-  const state = get(pluginStore);
-  if (state.plugins.has(manifest.id)) {
-    await unloadPlugin(manifest.id);
-  }
+  const opSeq = recordPluginOp(manifest.id, 'install');
 
   let verificationStatus = 'unverified_plugin';
   try {
-    const res = await fetch(`${MAXPLUS_API_BASE}/api/plugins/verify-hash`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        plugin_id: manifest.id,
-        version: manifest.version,
-        hash,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.found && data.verified) verificationStatus = 'verified';
-      else if (data.found && !data.verified) verificationStatus = 'unverified_version';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`${MAXPLUS_API_BASE}/api/plugins/verify-hash`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          plugin_id: manifest.id,
+          version: manifest.version,
+          hash,
+        }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.found && data.verified) verificationStatus = 'verified';
+        else if (data.found && !data.verified) verificationStatus = 'unverified_version';
+      }
+    } finally {
+      clearTimeout(timer);
     }
   } catch {}
 
-  const fileContents = Object.fromEntries(files.entries());
-
-  await pluginStore.install({
-    id: manifest.id,
-    manifest,
-    files: fileContents,
-    enabled: options.enable ?? true,
-    installedAt: Date.now(),
-    verificationStatus,
-    sourceHash: hash,
-  });
-
-  if (options.enable !== false) {
-    await loadPlugin(manifest.id);
+  if (latestPluginOp.get(manifest.id) !== opSeq) {
+    throw new Error(`Установка плагина "${manifest.id}" отменена`);
   }
 
-  return { manifest, verificationStatus };
+  return withPluginInstallLock(manifest.id, async () => {
+    if (latestPluginOp.get(manifest.id) !== opSeq) {
+      throw new Error(`Установка плагина "${manifest.id}" отменена`);
+    }
+
+    const prevEntry = get(pluginStore).plugins.get(manifest.id) || null;
+    if (prevEntry) {
+      await unloadPlugin(manifest.id);
+      if (latestPluginOp.get(manifest.id) !== opSeq) {
+        throw new Error(`Установка плагина "${manifest.id}" отменена`);
+      }
+    }
+
+    const fileContents = Object.fromEntries(files.entries());
+    let bgReloadErr = null;
+    try {
+      await pluginStore.install({
+        id: manifest.id,
+        manifest,
+        files: fileContents,
+        enabled: options.enable ?? true,
+        installedAt: Date.now(),
+        verificationStatus,
+        sourceHash: hash,
+      });
+    } catch (err) {
+      if (err?.saved) {
+        bgReloadErr = err;
+      } else {
+        const rollbackErr = await restorePreviousPlugin(manifest.id, prevEntry);
+        if (rollbackErr) {
+          throw new Error(`${err.message} (откат не удался: ${rollbackErr.message})`);
+        }
+        throw err;
+      }
+    }
+
+    if (latestPluginOp.get(manifest.id) !== opSeq) {
+      const rollbackErr = await restorePreviousPlugin(manifest.id, prevEntry);
+      if (rollbackErr) {
+        throw new Error(`Установка плагина "${manifest.id}" отменена (откат не удался: ${rollbackErr.message})`);
+      }
+      throw new Error(`Установка плагина "${manifest.id}" отменена`);
+    }
+
+    if (options.enable !== false) {
+      const res = await loadPlugin(manifest.id);
+      if (latestPluginOp.get(manifest.id) !== opSeq || res?.reason === 'cancelled') {
+        const rollbackErr = await restorePreviousPlugin(manifest.id, prevEntry);
+        if (rollbackErr) {
+          throw new Error(`Установка плагина "${manifest.id}" отменена (откат не удался: ${rollbackErr.message})`);
+        }
+        throw new Error(`Установка плагина "${manifest.id}" отменена`);
+      }
+      if (!res?.ok) {
+        const rollbackErr = await restorePreviousPlugin(manifest.id, prevEntry);
+        if (rollbackErr) {
+          throw new Error(`Не удалось активировать плагин "${manifest.id}" (${rollbackErr.message})`);
+        }
+        throw new Error(`Не удалось активировать плагин "${manifest.id}"`);
+      }
+    }
+
+    if (bgReloadErr) {
+      throw bgReloadErr;
+    }
+
+    return { manifest, verificationStatus };
+  });
 }
 
 export async function uninstallPlugin(pluginId) {
-  await unloadPlugin(pluginId);
-  await pluginStore.uninstall(pluginId);
-  await invoke('plugin_storage_clear', { pluginId });
+  recordPluginOp(pluginId, 'uninstall');
+  abortPendingLoad(pluginId);
+  return withPluginInstallLock(pluginId, async () => {
+    await unloadPlugin(pluginId);
+    await pluginStore.uninstall(pluginId);
+    await invoke('plugin_storage_clear', { pluginId });
+  });
 }
 
 export async function unloadAllPlugins() {

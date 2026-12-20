@@ -832,6 +832,8 @@
       { encrypted: isChatEncryptedOrObf() }
     );
     const rawDraftText = newMessage;
+    const rawDraftElements = formattedPayload.elements;
+    const rawDraftAttaches = [...attaches];
     newMessage = "";
     previousMessageText = "";
     composerFormat.clear();
@@ -1152,8 +1154,13 @@
         );
       }
     } catch (e) {
-      if (!newMessage && rawDraftText) newMessage = rawDraftText;
-      if (!attaches.length && _attaches.length) attaches = _attaches;
+      if (!newMessage && rawDraftText) {
+        newMessage = rawDraftText;
+        previousMessageText = rawDraftText;
+        composerFormat.importData(rawDraftText, rawDraftElements);
+        formatRevision++;
+      }
+      if (!attaches.length && rawDraftAttaches.length) attaches = rawDraftAttaches;
       if (!replyTo && _replyTo) replyTo = _replyTo;
       console.error(e);
     } finally {

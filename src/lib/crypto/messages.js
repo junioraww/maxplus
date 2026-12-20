@@ -292,7 +292,7 @@ export async function batchDecrypt(account, chatId, messages, password = null) {
                 handshake_data: null,
                 error: null,
               };
-            } else if (!pluginMatch.builtin) {
+            } else if (!pluginMatch.meta?.builtin) {
               rustDecrypted[msgId] = makeDecryptedErrorDto(msg.text, pluginMatch.name, "Invalid UTF-8 payload");
             }
           }
@@ -311,7 +311,7 @@ export async function batchDecrypt(account, chatId, messages, password = null) {
         };
       }
     } catch (e) {
-      if (!pluginMatch.builtin) {
+      if (!pluginMatch.meta?.builtin) {
         rustDecrypted[msgId] = makeDecryptedErrorDto(msg.text, pluginMatch.name, e);
       }
     }

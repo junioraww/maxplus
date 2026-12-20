@@ -13,9 +13,9 @@ RepoType: git
 Repo: https://github.com/junioraww/maxplus.git
 
 Builds:
-  - versionName: 0.2.0-beta.4
-    versionCode: 20004
-    commit: v0.2.0-beta.4
+  - versionName: 0.2.0-rc.1
+    versionCode: 20061
+    commit: v0.2.0-rc.1
     subdir: src-tauri/gen/android/app
     sudo:
       - apt-get update
@@ -55,5 +55,5 @@ MaintainerNotes: |
 AutoUpdateMode: Version v%v
 UpdateCheckMode: Tags
 UpdateCheckData: src-tauri/tauri.conf.json|"versionCode":\s*(\d+)|.|"version":\s*"([^"]+)"
-CurrentVersion: 0.2.0-beta.4
-CurrentVersionCode: 20004
+CurrentVersion: 0.2.0-rc.1
+CurrentVersionCode: 20061

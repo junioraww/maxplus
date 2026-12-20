@@ -13,7 +13,9 @@ function isLocalHttpUrl(rawUrl) {
     return (
       host === "127.0.0.1" ||
       host === "localhost" ||
+      host === "tauri.localhost" ||
       host === "asset.localhost" ||
+      host === "ipc.localhost" ||
       host === "::1" ||
       host === "[::1]"
     );

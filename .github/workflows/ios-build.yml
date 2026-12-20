@@ -63,9 +63,12 @@ jobs:
       - name: Fix Swift Package dependencies
         run: |
           cargo fetch --manifest-path src-tauri/Cargo.toml
-          find ~/.cargo/registry/src -name "Package.resolved" -delete 2>/dev/null || true
+          find ~/.cargo/registry/src ~/.cargo/git/checkouts -name "Package.resolved" -delete 2>/dev/null || true
+          rm -rf src-tauri/target/*/debug/build/*/out/swift-rs src-tauri/target/*/release/build/*/out/swift-rs
 
       - name: Build iOS
+        env:
+          CARGO_BUILD_JOBS: "2"
         run: bun tauri ios build --ci --target aarch64 --no-sign
 
       - name: Upload Artifact

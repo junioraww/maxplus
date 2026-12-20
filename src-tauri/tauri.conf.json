@@ -82,7 +82,7 @@
       "icons/icon.ico"
     ],
     "android": {
-      "versionCode": 20004
+      "versionCode": 20061
     },
     "iOS": {
       "minimumSystemVersion": "15.0"

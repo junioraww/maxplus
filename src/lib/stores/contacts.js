@@ -20,7 +20,7 @@ export const getContact = contactId => {
   getCurrentAccount().then(async account => {
     try {
       const cached = await invoke("get_contact", { account: +account.id, contactId: cid });
-      if (cached) store.set(cached);
+      if (cached && get(store) === undefined) store.set(cached);
     } catch {}
 
     let initial = true;

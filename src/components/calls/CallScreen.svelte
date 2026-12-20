@@ -1679,8 +1679,11 @@
 
   .controls-inner {
     display: flex;
-    justify-content: center;
+    justify-content: flex-start;
     align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
     gap: clamp(6px, 1.5vw, 10px);
     padding: 8px;
     margin: 0 auto;

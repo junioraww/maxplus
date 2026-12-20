@@ -8,7 +8,9 @@
     refreshStoriesFeed,
     loadMoreStoriesFeed,
     hasMoreStories,
-    isFeedLoading
+    isFeedLoading,
+    storiesFeedCursor,
+    storiesFeedGeneration
   } from "$lib/stores/stories";
   import API, { currentUser } from "$lib/stores/api";
   import StoryRing from "./StoryRing.svelte";
@@ -24,12 +26,30 @@
   let springRaf = null;
   let isAnimating = false;
   let scrollRowEl = null;
+  let lastFillAttemptKey = "";
+  let fillRetryCount = 0;
+  let fillRetryTimer = null;
 
   async function checkFillMore() {
     await tick();
     if (!scrollRowEl || !$hasMoreStories || $isFeedLoading || trayHeight <= 0.5) return;
+    const key = `${$storiesFeedGeneration}:${$storiesFeedCursor}`;
+    if (lastFillAttemptKey === key) return;
     if (scrollRowEl.scrollWidth <= scrollRowEl.clientWidth + 4) {
-      loadMoreStoriesFeed($API);
+      lastFillAttemptKey = key;
+      const ok = await loadMoreStoriesFeed($API);
+      if (ok) {
+        fillRetryCount = 0;
+      } else if (fillRetryCount < 2) {
+        fillRetryCount += 1;
+        clearTimeout(fillRetryTimer);
+        fillRetryTimer = setTimeout(() => {
+          if (lastFillAttemptKey === key) {
+            lastFillAttemptKey = "";
+            checkFillMore();
+          }
+        }, 2000);
+      }
     }
   }
 
@@ -44,6 +64,7 @@
   });
 
   onDestroy(() => {
+    clearTimeout(fillRetryTimer);
     stopSpring();
   });
 
@@ -133,7 +154,9 @@
 
   $: myId = Number($currentUser);
   $: selfPreview = $selfStoryPreview;
-  $: otherPreviews = $sortedStoriesFeed.filter((p) => Number(p.owner?.ownerId) !== myId);
+  $: otherPreviews = $sortedStoriesFeed.filter(
+    (p) => !(Number(p.owner?.type ?? 0) === 0 && Number(p.owner?.ownerId) === myId)
+  );
   $: hasStories = otherPreviews.length > 0 || (selfPreview && (selfPreview.totalCount || 0) > 0);
 
   function handleSelfClick() {
@@ -223,7 +246,7 @@
         <span class="owner-name-label">Вы</span>
       </div>
 
-      {#each otherPreviews as preview (preview.owner?.ownerId)}
+      {#each otherPreviews as preview (`${Number(preview.owner?.type ?? 0)}:${Number(preview.owner?.ownerId)}`)}
         <StoriesTrayItem {preview} onOwnerClick={handleOwnerClick} />
       {/each}
     </div>

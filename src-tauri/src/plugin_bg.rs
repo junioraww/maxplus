@@ -210,7 +210,7 @@ fn parse_semver(raw: &str) -> Option<Semver> {
     })
 }
 
-fn satisfies_app_version(app_ver: &str, min_ver: Option<&str>, max_ver: Option<&str>) -> bool {
+pub(crate) fn satisfies_app_version(app_ver: &str, min_ver: Option<&str>, max_ver: Option<&str>) -> bool {
     let Some(cur) = parse_semver(app_ver) else {
         return true;
     };

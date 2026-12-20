@@ -326,24 +326,30 @@
     }
   }
 
-  function onSheetPointerUp(e, layer) {
+  function onSheetPointerEnd(e, layer, allowClose = true) {
     try {
       if (e.currentTarget?.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
     } catch {}
 
-    if (activeSheetLayerId !== layer.id || !isDraggingSheet || isFinishingSheet) {
+    if (isFinishingSheet) return;
+    if (activeSheetLayerId !== layer.id || !isDraggingSheet) {
       activeSheetLayerId = null;
       isDraggingSheet = false;
       sheetCurrentDy = 0;
       return;
     }
 
-    const dt = Math.max(1, Date.now() - sheetStartTime);
-    const velocity = sheetCurrentDy / dt;
-    const threshold = layer.type === "viewer" ? Math.min((typeof window !== "undefined" ? window.innerHeight : 700) * 0.22, 150) : 82;
-    const shouldClose = sheetCurrentDy >= threshold || (velocity > 0.42 && sheetCurrentDy >= 25);
+    let shouldClose = false;
+    if (allowClose) {
+      const dt = Math.max(1, Date.now() - sheetStartTime);
+      const velocity = sheetCurrentDy / dt;
+      const threshold = layer.type === "viewer" ? Math.min((typeof window !== "undefined" ? window.innerHeight : 700) * 0.22, 150) : 82;
+      shouldClose = sheetCurrentDy >= threshold || (velocity > 0.42 && sheetCurrentDy >= 25);
+    }
+
+    const duration = layer.type === "viewer" && !shouldClose ? 245 : 210;
     const targetDy = shouldClose ? (typeof window !== "undefined" ? window.innerHeight : 600) : 0;
 
     isFinishingSheet = true;
@@ -357,7 +363,7 @@
         isDraggingSheet = false;
         isFinishingSheet = false;
         sheetCurrentDy = 0;
-      }, layer.type === "viewer" && !shouldClose ? 245 : 210);
+      }, duration);
     });
   }
 
@@ -486,8 +492,8 @@
             on:pointerdown={(e) => onSheetPointerDown(e, layer)}
             on:touchmove={(e) => onSheetTouchMove(e, layer)}
             on:pointermove={(e) => onSheetPointerMove(e, layer)}
-            on:pointerup={(e) => onSheetPointerUp(e, layer)}
-            on:pointercancel={(e) => onSheetPointerUp(e, layer)}
+            on:pointerup={(e) => onSheetPointerEnd(e, layer, true)}
+            on:pointercancel={(e) => onSheetPointerEnd(e, layer, false)}
             on:animationend={(e) => {
               markEntered(layer.id);
               onTransitionEnd(e, layer);
@@ -615,8 +621,8 @@
           on:pointerdown={(e) => onSheetPointerDown(e, layer)}
           on:touchmove={(e) => onSheetTouchMove(e, layer)}
           on:pointermove={(e) => onSheetPointerMove(e, layer)}
-          on:pointerup={(e) => onSheetPointerUp(e, layer)}
-          on:pointercancel={(e) => onSheetPointerUp(e, layer)}
+          on:pointerup={(e) => onSheetPointerEnd(e, layer, true)}
+          on:pointercancel={(e) => onSheetPointerEnd(e, layer, false)}
           on:transitionend={(e) => onTransitionEnd(e, layer)}
           on:animationend={(e) => onTransitionEnd(e, layer)}
         >

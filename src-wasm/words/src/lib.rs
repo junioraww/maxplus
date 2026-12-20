@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 
+#[link(wasm_import_module = "env")]
 extern "C" {
     fn random_bytes(ptr: *mut u8, len: usize);
 }
@@ -81,19 +81,22 @@ impl MarkovModel {
     }
 }
 
-static MODEL: Mutex<Option<MarkovModel>> = Mutex::new(None);
+struct SingleThreadModel(std::cell::UnsafeCell<Option<MarkovModel>>);
+unsafe impl Sync for SingleThreadModel {}
+
+static MODEL: SingleThreadModel = SingleThreadModel(std::cell::UnsafeCell::new(None));
 
 fn with_model<F, R>(f: F) -> Option<R>
 where
     F: FnOnce(&MarkovModel) -> R,
 {
-    let guard = MODEL.lock().ok()?;
-    guard.as_ref().map(f)
+    let model_ref = unsafe { &*MODEL.0.get() };
+    model_ref.as_ref().map(f)
 }
 
 fn set_global_model(model: MarkovModel) {
-    if let Ok(mut guard) = MODEL.lock() {
-        *guard = Some(model);
+    unsafe {
+        *MODEL.0.get() = Some(model);
     }
 }
 
@@ -107,9 +110,9 @@ const MAX_TOTAL_FREQ: u64 = 60_000;
 
 fn normalize_word(s: &str) -> String {
     let filtered: String = s
+        .to_lowercase()
         .chars()
         .filter(|c| c.is_alphabetic() || *c == '-')
-        .flat_map(|c| c.to_lowercase())
         .map(|c| if c == 'ё' { 'е' } else { c })
         .collect();
     filtered.trim_matches('-').to_string()
@@ -179,7 +182,14 @@ fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
         None => String::new(),
-        Some(f) => f.to_uppercase().collect::<String>() + chars.as_str(),
+        Some(f) => {
+            let cap = f.to_uppercase().collect::<String>() + chars.as_str();
+            if normalize_word(&cap) == s {
+                cap
+            } else {
+                s.to_string()
+            }
+        }
     }
 }
 
@@ -348,29 +358,26 @@ fn build_model(text: &str) -> Result<MarkovModel, String> {
         vocab_map,
     };
 
-    let mut w0: Option<u32> = None;
-    let mut w1: Option<u32> = None;
-    let mut dead_steps = 0usize;
-    let mut found_branch = false;
     let max_probe = model.vocab.len().saturating_mul(2).max(64);
-    for _ in 0..max_probe {
-        let cands = model.candidates_for(w0, w1);
-        if cands.len() >= 2 {
-            found_branch = true;
-            break;
+    for &(start_w, _) in model.unigram.iter().take(16) {
+        let mut w0: Option<u32> = None;
+        let mut w1: Option<u32> = Some(start_w);
+        let mut found_branch = false;
+        for _ in 0..max_probe {
+            let cands = model.candidates_for(w0, w1);
+            if cands.len() >= 2 {
+                found_branch = true;
+                break;
+            }
+            let Some(&(next_w, _)) = cands.first() else {
+                break;
+            };
+            w0 = w1;
+            w1 = Some(next_w);
         }
-        let Some(&(next_w, _)) = cands.first() else {
-            break;
-        };
-        w0 = w1;
-        w1 = Some(next_w);
-        dead_steps += 1;
-        if dead_steps > max_probe {
-            break;
+        if !found_branch {
+            return Err("Dictionary transitions cannot encode data".into());
         }
-    }
-    if !found_branch {
-        return Err("Dictionary transitions cannot encode data".into());
     }
 
     Ok(model)
@@ -423,7 +430,7 @@ fn markov_obfuscate(bytes: &[u8], model: &MarkovModel) -> Result<Vec<u8>, ()> {
     let mut w0: Option<u32> = None;
     let mut w1: Option<u32> = None;
     let mut out_ids: Vec<u32> = Vec::new();
-    let max_steps = frame.len() * 32 + 256;
+    let max_steps = frame.len() * 256 + 1024;
 
     while reader.bit_pos < target_bits && out_ids.len() < max_steps {
         let cands = model.candidates_for(w0, w1);

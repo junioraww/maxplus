@@ -1,10 +1,23 @@
 import { instantiateWasmBytes, createWasmCodecBridge } from "$lib/plugins/wasm";
 import { dict } from "$lib/crypto/text-codec";
-import manifest from "./manifest.json";
+import manifest from "./manifest.json" with { type: "json" };
 
 let wasmPromise = null;
 let loadedDictSha = null;
 let dictInitPromise = null;
+let wasmModelQueue = Promise.resolve();
+
+function withWasmModelLock(fn) {
+  const next = wasmModelQueue.catch(() => {}).then(fn);
+  const cleanup = () => {
+    if (wasmModelQueue === next) {
+      wasmModelQueue = Promise.resolve();
+    }
+  };
+  next.then(cleanup, cleanup);
+  wasmModelQueue = next;
+  return next;
+}
 
 async function fetchWasmBytes() {
   const url = new URL("./codec.wasm", import.meta.url);
@@ -95,9 +108,9 @@ export function detectMarkovHeuristic(text) {
     .split(/\s+/)
     .map((w) =>
       w
-        .replace(/[^а-яА-ЯёЁa-zA-Z-]/g, "")
-        .replace(/^-+|-+$/g, "")
         .toLowerCase()
+        .replace(/[^\p{Alphabetic}-]/gu, "")
+        .replace(/^-+|-+$/g, "")
         .replace(/ё/g, "е")
     )
     .filter(Boolean);
@@ -108,47 +121,51 @@ export function detectMarkovHeuristic(text) {
 }
 
 export async function buildMarkovModelWithWasm(corpusText) {
-  const { exports, bridge } = await getWasm();
-  const bytes = bridge.encoder.encode(String(corpusText ?? ""));
-  const [ptr, len] = bridge.writeBytes(bytes);
-  try {
-    if (typeof exports.build_model_bin === "function") {
-      const combined = bridge.readPacked(exports.build_model_bin(ptr, len));
-      if (!combined || combined.length < 4) {
+  return withWasmModelLock(async () => {
+    const { exports, bridge } = await getWasm();
+    const bytes = bridge.encoder.encode(String(corpusText ?? ""));
+    const [ptr, len] = bridge.writeBytes(bytes);
+    try {
+      if (typeof exports.build_model_bin === "function") {
+        const combined = bridge.readPacked(exports.build_model_bin(ptr, len));
+        if (!combined || combined.length < 4) {
+          throw new Error("Не удалось построить словарь (слишком маленький корпус текста)");
+        }
+        const view = new DataView(combined.buffer, combined.byteOffset, combined.byteLength);
+        const metaLen = view.getUint32(0, true);
+        const metaBytes = combined.subarray(4, 4 + metaLen);
+        const binBytes = combined.subarray(4 + metaLen);
+        const meta = JSON.parse(bridge.decoder.decode(metaBytes));
+        loadedDictSha = meta.model_sha256 || null;
+        return {
+          format: "mwbm-lz4-b64",
+          model_sha256: meta.model_sha256,
+          vocab: meta.vocab,
+          bin_b64: toBase64(binBytes),
+        };
+      }
+
+      const outBytes = bridge.readPacked(exports.build_model_json(ptr, len));
+      if (!outBytes) {
         throw new Error("Не удалось построить словарь (слишком маленький корпус текста)");
       }
-      const view = new DataView(combined.buffer, combined.byteOffset, combined.byteLength);
-      const metaLen = view.getUint32(0, true);
-      const metaBytes = combined.subarray(4, 4 + metaLen);
-      const binBytes = combined.subarray(4 + metaLen);
-      const meta = JSON.parse(bridge.decoder.decode(metaBytes));
-      loadedDictSha = meta.model_sha256 || null;
-      return {
-        format: "mwbm-lz4-b64",
-        model_sha256: meta.model_sha256,
-        vocab: meta.vocab,
-        bin_b64: toBase64(binBytes),
-      };
+      const model = JSON.parse(bridge.decoder.decode(outBytes));
+      loadedDictSha = model.model_sha256 || null;
+      return model;
+    } finally {
+      exports.dealloc?.(ptr, len);
     }
-
-    const outBytes = bridge.readPacked(exports.build_model_json(ptr, len));
-    if (!outBytes) {
-      throw new Error("Не удалось построить словарь (слишком маленький корпус текста)");
-    }
-    const model = JSON.parse(bridge.decoder.decode(outBytes));
-    loadedDictSha = model.model_sha256 || null;
-    return model;
-  } finally {
-    exports.dealloc?.(ptr, len);
-  }
+  });
 }
 
 export async function obfuscateWithMarkovWasm(bytesOrText) {
-  const loaded = await ensureDictLoadedInWasm();
-  if (!loaded) {
-    throw new Error("Dictionary not loaded. Please download dictionary in settings.");
-  }
-  return loaded.bridge.callObfuscate(bytesOrText);
+  return withWasmModelLock(async () => {
+    const loaded = await ensureDictLoadedInWasm();
+    if (!loaded) {
+      throw new Error("Dictionary not loaded. Please download dictionary in settings.");
+    }
+    return loaded.bridge.callObfuscate(bytesOrText);
+  });
 }
 
 export function createWordsBuiltinPlugin() {
@@ -184,11 +201,13 @@ export function createWordsBuiltinPlugin() {
       return obfuscateWithMarkovWasm(bytesOrText);
     },
     async deobfuscate(text) {
-      const loaded = await ensureDictLoadedInWasm();
-      if (!loaded) {
-        throw new Error("Dictionary not loaded");
-      }
-      return loaded.bridge.callDeobfuscate(text);
+      return withWasmModelLock(async () => {
+        const loaded = await ensureDictLoadedInWasm();
+        if (!loaded) {
+          throw new Error("Dictionary not loaded");
+        }
+        return loaded.bridge.callDeobfuscate(text);
+      });
     },
   };
 }
