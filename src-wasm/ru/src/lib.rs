@@ -1,5 +1,6 @@
 use sha2::{Digest, Sha256};
 
+#[link(wasm_import_module = "env")]
 extern "C" {
     fn random_bytes(ptr: *mut u8, len: usize);
 }

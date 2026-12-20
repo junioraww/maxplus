@@ -263,6 +263,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
               if (!granted.has('api:intercept') && !granted.has('api:call')) {
                 check('api:intercept', 'ctx.api.intercept()');
               }
+              if (disposed) return;
               registerIncomingOpcodeHook(pluginId, opcodeOrList, handler);
             };
           }
@@ -271,6 +272,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
               if (!granted.has('api:intercept') && !granted.has('api:call')) {
                 check('api:intercept', 'ctx.api.interceptOutgoing()');
               }
+              if (disposed) return;
               registerOutgoingCommandHook(pluginId, targetCmdOrOpcode, handler);
             };
           }
@@ -315,6 +317,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
 
     mount(mountPoint, html, options = {}) {
       check('ui:mount', 'ctx.mount()');
+      if (disposed) return null;
       const handle = registerMount(mountPoint, { html, pluginId, options });
       mountHandles.push(handle);
       return handle;
@@ -329,6 +332,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
 
     injectCSS(css) {
       check('ui:style', 'ctx.injectCSS()');
+      if (disposed) return null;
       const el = injectCSS(css, pluginId);
       styleHandles.push(el);
       return el;
@@ -343,6 +347,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
 
     on(event, cb) {
       check('events', 'ctx.on()');
+      if (disposed) return;
       pluginOn(event, cb);
       eventBindings.push({ event, cb });
     },
@@ -500,6 +505,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
         },
         registerMessageCard(cardId, handler) {
           checkPortal('ctx.ui.registerMessageCard()');
+          if (disposed) return null;
           const fullId = `${pluginId}:${cardId}`;
           CryptoPluginRegistry.registerMessageCard(fullId, handler);
           messageCardIds.add(fullId);
@@ -512,6 +518,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
         },
         registerPanelTab(opts = {}) {
           checkPortal('ctx.ui.registerPanelTab()');
+          if (disposed) return null;
           const rawId = `${pluginId}.${opts.id || 'tab'}`;
           const fullId = registerPluginPanelItem({
             id: rawId,
@@ -532,6 +539,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
         },
         registerAttachAction(opts = {}) {
           checkPortal('ctx.ui.registerAttachAction()');
+          if (disposed) return null;
           const handle = registerMount('attach:action', {
             html: opts.iconSvg || '',
             pluginId,
@@ -613,7 +621,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
             return CryptoPluginRegistry.unregisterObfuscator(namespaced);
           }
           const meta = CryptoPluginRegistry.getObfuscatorMeta(rawId);
-          if (meta?.native) {
+          if ((meta?.native || meta?.builtin) && meta.id === rawId) {
             if (!removedBuiltinObfuscators.has(rawId)) {
               removedBuiltinObfuscators.set(rawId, meta.handler);
             }
@@ -649,7 +657,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
             return CryptoPluginRegistry.unregisterCipher(namespaced);
           }
           const meta = CryptoPluginRegistry.getCipherMeta(rawId);
-          if (meta?.native) {
+          if ((meta?.native || meta?.builtin) && meta.id === rawId) {
             if (!removedBuiltinCiphers.has(rawId)) {
               removedBuiltinCiphers.set(rawId, meta.handler);
             }
@@ -736,12 +744,14 @@ export function buildPluginContext(manifest, pluginId, files = null) {
       check('media', 'ctx.media');
       return {
         registerVideoProcessor(processor) {
+          if (disposed) return null;
           return mediaPipeline.installVideoPlugin({ id: pluginId, ...processor });
         },
         unregisterVideoProcessor() {
           return mediaPipeline.removeVideoPlugin(pluginId);
         },
         registerAudioProcessor(processor) {
+          if (disposed) return null;
           return mediaPipeline.installAudioPlugin({ id: pluginId, ...processor });
         },
         unregisterAudioProcessor() {
@@ -757,18 +767,21 @@ export function buildPluginContext(manifest, pluginId, files = null) {
           return mediaPipeline.listAudioPlugins();
         },
         registerMask(mask) {
+          if (disposed) return null;
           return mediaPipeline.registerMask({ ...mask, pluginId });
         },
         unregisterMask(maskId) {
           return mediaPipeline.unregisterMask(maskId);
         },
         registerBackground(bg) {
+          if (disposed) return null;
           return mediaPipeline.registerBackground({ ...bg, pluginId });
         },
         unregisterBackground(bgId) {
           return mediaPipeline.unregisterBackground(bgId);
         },
         registerVoiceFilter(vf) {
+          if (disposed) return null;
           return mediaPipeline.registerVoiceFilter({ ...vf, pluginId });
         },
         unregisterVoiceFilter(vfId) {
@@ -828,6 +841,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
 
     camouflage: {
       registerApp(app) {
+        if (disposed) return;
         registerCamouflagePluginApp(app);
       },
       unregisterApp(appId) {
@@ -856,7 +870,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
       }
       obfuscatorIds.clear();
       for (const [builtinId, handler] of removedBuiltinObfuscators.entries()) {
-        if (!CryptoPluginRegistry.hasObfuscator(builtinId)) {
+        if (!CryptoPluginRegistry.hasExactObfuscator(builtinId)) {
           CryptoPluginRegistry.registerObfuscator(builtinId, handler);
         }
       }
@@ -866,7 +880,7 @@ export function buildPluginContext(manifest, pluginId, files = null) {
       }
       cipherIds.clear();
       for (const [builtinId, handler] of removedBuiltinCiphers.entries()) {
-        if (!CryptoPluginRegistry.hasCipher(builtinId)) {
+        if (!CryptoPluginRegistry.hasExactCipher(builtinId)) {
           CryptoPluginRegistry.registerCipher(builtinId, handler);
         }
       }

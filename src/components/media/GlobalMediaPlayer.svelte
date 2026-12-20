@@ -29,7 +29,13 @@
     const chatId = e?.detail?.chatId;
     if (chatId != null && chatId !== '') {
       const numeric = Number(chatId);
-      openChat(Number.isFinite(numeric) ? numeric : chatId);
+      const targetChatId = Number.isFinite(numeric) ? numeric : chatId;
+      const messageId = e?.detail?.messageId;
+      if (messageId != null && messageId !== '') {
+        openChat(targetChatId, { messageId });
+      } else {
+        openChat(targetChatId);
+      }
     }
   }
 

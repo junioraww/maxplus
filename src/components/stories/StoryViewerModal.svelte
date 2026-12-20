@@ -176,7 +176,8 @@
       const idx = stories.findIndex((s) => Number(s.id) === Number(initialStoryId));
       currentIndex = idx !== -1 ? idx : 0;
     } else {
-      const lastId = get(lastViewedStories)?.[Number(oid)];
+      const viewedMap = get(lastViewedStories) || {};
+      const lastId = viewedMap[`${oType}:${oid}`] ?? viewedMap[Number(oid)];
       const lastIdx = lastId ? stories.findIndex((s) => Number(s.id) === Number(lastId)) : -1;
       currentIndex = lastIdx >= 0 && lastIdx + 1 < stories.length ? lastIdx + 1 : 0;
     }

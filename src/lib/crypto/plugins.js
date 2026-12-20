@@ -21,6 +21,8 @@ const DEFAULT_UI_PREFS = {
 const uiPrefsStore = writable({ ...DEFAULT_UI_PREFS });
 let prefsLoaded = false;
 let prefsLoadPromise = null;
+let uiPrefsResetSeq = 0;
+const pendingPrefUpdaters = [];
 
 function bumpObfuscators() {
   obfuscatorsVersion.update((v) => v + 1);
@@ -69,7 +71,11 @@ function updateUiPrefs(updater) {
     next = normalizeUiPrefs(updater(cur || DEFAULT_UI_PREFS));
     return next;
   });
-  persistUiPrefs(next);
+  if (prefsLoaded) {
+    persistUiPrefs(next);
+  } else {
+    pendingPrefUpdaters.push(updater);
+  }
   return next;
 }
 
@@ -113,9 +119,9 @@ function normalizeObfuscatorEntry(name, handler) {
       ? handler.detectPriority
       : defaultDetectPriority,
     pluginId: handler?.pluginId || null,
-    beforeSelect: typeof handler?.beforeSelect === "function" ? handler.beforeSelect : null,
+    beforeSelect: typeof handler?.beforeSelect === "function" ? handler.beforeSelect.bind(handler) : null,
     prepare: typeof handler?.prepare === "function" ? handler.prepare.bind(handler) : null,
-    quickCheck: typeof handler?.quickCheck === "function" ? handler.quickCheck : null,
+    quickCheck: typeof handler?.quickCheck === "function" ? handler.quickCheck.bind(handler) : null,
     detect: typeof handler?.detect === "function" ? handler.detect.bind(handler) : null,
     obfuscate: typeof handler?.obfuscate === "function" ? handler.obfuscate.bind(handler) : null,
     deobfuscate: typeof handler?.deobfuscate === "function" ? handler.deobfuscate.bind(handler) : null,
@@ -137,7 +143,7 @@ function normalizeCipherEntry(cipherId, handler) {
     supportsSession: Boolean(handler?.supportsSession),
     supportsPassword: Boolean(handler?.supportsPassword),
     supportsMedia: Boolean(handler?.supportsMedia),
-    beforeSelect: typeof handler?.beforeSelect === "function" ? handler.beforeSelect : null,
+    beforeSelect: typeof handler?.beforeSelect === "function" ? handler.beforeSelect.bind(handler) : null,
     encrypt: typeof handler?.encrypt === "function" ? handler.encrypt.bind(handler) : null,
     decrypt: typeof handler?.decrypt === "function" ? handler.decrypt.bind(handler) : null,
     handler,
@@ -164,23 +170,27 @@ export const cryptoUiPrefsStore = {
   subscribe: uiPrefsStore.subscribe,
 };
 
-function resolveCipherEntry(cipherId) {
-  if (!cipherId) return null;
-  const direct = ciphers.get(cipherId);
-  if (direct) return direct;
-  const key = String(cipherId);
+function resolveMapKey(map, id) {
+  if (!id) return null;
+  if (map.has(id)) return id;
+  const key = String(id);
   if (!key.includes(":")) {
     const suffix = `:${key}`;
     let match = null;
-    for (const entry of ciphers.values()) {
-      if (entry.id.endsWith(suffix)) {
-        if (match) return null;
-        match = entry;
+    for (const candidate of map.keys()) {
+      if (candidate.endsWith(suffix)) {
+        if (match !== null) return null;
+        match = candidate;
       }
     }
     return match;
   }
   return null;
+}
+
+function resolveRegistryEntry(map, id) {
+  const resolvedKey = resolveMapKey(map, id);
+  return resolvedKey !== null ? map.get(resolvedKey) : null;
 }
 
 export const CryptoPluginRegistry = {
@@ -192,11 +202,25 @@ export const CryptoPluginRegistry = {
         prefsLoaded = true;
         return get(uiPrefsStore);
       }
-      const raw = await invoke("common_store_load", { store: CRYPTO_UI_PREFS_STORE });
-      if (raw) {
-        uiPrefsStore.set(normalizeUiPrefs(raw));
+      const startResetSeq = uiPrefsResetSeq;
+      let loadedRaw = null;
+      try {
+        loadedRaw = await invoke("common_store_load", { store: CRYPTO_UI_PREFS_STORE });
+      } catch {
+        loadedRaw = null;
       }
+      const queued = pendingPrefUpdaters.splice(0, pendingPrefUpdaters.length);
       prefsLoaded = true;
+      if (uiPrefsResetSeq === startResetSeq) {
+        let next = loadedRaw ? normalizeUiPrefs(loadedRaw) : normalizeUiPrefs(get(uiPrefsStore));
+        for (const updater of queued) {
+          next = normalizeUiPrefs(updater(next));
+        }
+        uiPrefsStore.set(next);
+      }
+      if (queued.length > 0) {
+        persistUiPrefs(get(uiPrefsStore));
+      }
       return get(uiPrefsStore);
     })().finally(() => {
       prefsLoadPromise = null;
@@ -241,6 +265,8 @@ export const CryptoPluginRegistry = {
   },
 
   resetUiPrefs() {
+    uiPrefsResetSeq += 1;
+    pendingPrefUpdaters.length = 0;
     const next = { ...DEFAULT_UI_PREFS };
     uiPrefsStore.set(next);
     persistUiPrefs(next);
@@ -259,12 +285,15 @@ export const CryptoPluginRegistry = {
     return deleted;
   },
   getObfuscator(name) {
-    return obfuscators.get(name)?.handler;
+    return resolveRegistryEntry(obfuscators, name)?.handler;
   },
   getObfuscatorMeta(name) {
-    return obfuscators.get(name) || null;
+    return resolveRegistryEntry(obfuscators, name) || null;
   },
   hasObfuscator(name) {
+    return Boolean(resolveRegistryEntry(obfuscators, name));
+  },
+  hasExactObfuscator(name) {
     return obfuscators.has(name);
   },
   listObfuscators({ includeHidden = false, includeNone = true } = {}) {
@@ -291,13 +320,16 @@ export const CryptoPluginRegistry = {
     return deleted;
   },
   getCipher(cipherId) {
-    return resolveCipherEntry(cipherId)?.handler;
+    return resolveRegistryEntry(ciphers, cipherId)?.handler;
   },
   getCipherMeta(cipherId) {
-    return resolveCipherEntry(cipherId) || null;
+    return resolveRegistryEntry(ciphers, cipherId) || null;
   },
   hasCipher(cipherId) {
-    return Boolean(resolveCipherEntry(cipherId));
+    return Boolean(resolveRegistryEntry(ciphers, cipherId));
+  },
+  hasExactCipher(cipherId) {
+    return ciphers.has(cipherId);
   },
   listCiphers({ includeHidden = false } = {}) {
     const all = get(ciphersStore);
@@ -314,7 +346,8 @@ export const CryptoPluginRegistry = {
     extensions.delete(typeId);
   },
   getExtension(typeId) {
-    return extensions.get(typeId);
+    const resolvedKey = resolveMapKey(extensions, typeId);
+    return resolvedKey !== null ? extensions.get(resolvedKey) : undefined;
   },
 
   findObfuscator(text, { onlyNonNative = false } = {}) {

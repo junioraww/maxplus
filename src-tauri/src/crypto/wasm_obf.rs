@@ -268,30 +268,10 @@ static WASM_OBF_CACHE: LazyLock<Mutex<WasmObfCache>> = LazyLock::new(|| {
     })
 });
 
-fn parse_semver_tuple(v: &str) -> Option<(u64, u64, u64)> {
-    let base = v.split(['-', '+']).next()?.trim();
-    let mut parts = base.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
-    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
-    Some((major, minor, patch))
-}
-
 fn satisfies_app_version(manifest: &serde_json::Value) -> bool {
-    let Some(cur) = parse_semver_tuple(env!("CARGO_PKG_VERSION")) else {
-        return true;
-    };
-    if let Some(min_v) = manifest.get("minAppVersion").and_then(|v| v.as_str()).and_then(parse_semver_tuple) {
-        if cur < min_v {
-            return false;
-        }
-    }
-    if let Some(max_v) = manifest.get("maxAppVersion").and_then(|v| v.as_str()).and_then(parse_semver_tuple) {
-        if cur > max_v {
-            return false;
-        }
-    }
-    true
+    let min_v = manifest.get("minAppVersion").and_then(|v| v.as_str());
+    let max_v = manifest.get("maxAppVersion").and_then(|v| v.as_str());
+    crate::plugin_bg::satisfies_app_version(env!("CARGO_PKG_VERSION"), min_v, max_v)
 }
 
 fn ensure_instances(cache: &mut WasmObfCache, root: &Path) {

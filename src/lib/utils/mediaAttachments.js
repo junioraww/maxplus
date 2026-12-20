@@ -605,7 +605,7 @@ export async function prepareAndUploadAttachForChat({
     throw new Error("Выбранный алгоритм шифрования не поддерживает шифрование вложений");
   }
 
-  if (isE2eActive) {
+  if (isE2eActive || (isActive && (!cipherId || cipherId === "v1"))) {
     const account = await getCurrentAccount();
     const { uploadAttach, mediaDescriptor } = await encryptMediaAttachment({
       account: Number(account?.id || 0),

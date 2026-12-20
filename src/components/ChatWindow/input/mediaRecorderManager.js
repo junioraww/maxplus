@@ -466,7 +466,10 @@ export class MediaRecorderSession {
   }
 
   async stop(videoPreviewEl) {
-    if (!this.isRecording) return null;
+    if (!this.isRecording) {
+      this.cancel(videoPreviewEl);
+      return null;
+    }
     const finalElapsed = this.elapsedMs;
     this.isRecording = false;
     if (this.recordTimer) clearInterval(this.recordTimer);
@@ -541,7 +544,10 @@ export class MediaRecorderSession {
   }
 
   async stopForReview(videoPreviewEl) {
-    if (!this.isRecording) return null;
+    if (!this.isRecording) {
+      this.cancel(videoPreviewEl);
+      return null;
+    }
     const finalElapsed = this.elapsedMs;
     this.isRecording = false;
     if (this.recordTimer) clearInterval(this.recordTimer);

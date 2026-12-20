@@ -1,4 +1,5 @@
 <script>
+  import { tick } from "svelte";
   import BottomSheet from "$components/main/BottomSheet.svelte";
   import Switch from "$components/common/Switch.svelte";
   import {
@@ -63,7 +64,7 @@
     };
   }
 
-  function onDragMove(e) {
+  async function onDragMove(e) {
     if (!dragState || e.pointerId !== dragState.pointerId) return;
     const listEl = dragState.kind === "obf" ? obfListEl : cipherListEl;
     if (!listEl) return;
@@ -92,6 +93,7 @@
     }
 
     if (targetIdx !== dragState.activeIdx) {
+      const oldTop = curEl.offsetTop;
       const ids = list.map((x) => x.id);
       const [moved] = ids.splice(dragState.activeIdx, 1);
       ids.splice(targetIdx, 0, moved);
@@ -100,13 +102,17 @@
       } else {
         CryptoPluginRegistry.setCipherOrder(ids);
       }
-      const oldTop = curEl.offsetTop;
-      const newTop = rows[targetIdx].offsetTop;
-      dragState = {
-        ...dragState,
-        activeIdx: targetIdx,
-        startY: dragState.startY + (newTop - oldTop),
-      };
+      await tick();
+      const updatedRows = Array.from(listEl.querySelectorAll("[data-slot-row]"));
+      const movedEl = updatedRows.find((el) => el.dataset.slotId === String(moved)) || updatedRows[targetIdx];
+      const newTop = movedEl ? movedEl.offsetTop : oldTop;
+      if (dragState) {
+        dragState = {
+          ...dragState,
+          activeIdx: targetIdx,
+          startY: dragState.startY + (newTop - oldTop),
+        };
+      }
     }
   }
 
@@ -152,6 +158,7 @@
             {@const isDragging = dragState?.kind === "obf" && dragState?.activeIdx === idx}
             <div
               data-slot-row
+              data-slot-id={item.id}
               class="slot-row"
               class:dragging={isDragging}
               style={isDragging ? `transform: translateY(${getDragOffset("obf", idx)}px);` : ""}
@@ -192,6 +199,7 @@
             {@const isDragging = dragState?.kind === "cipher" && dragState?.activeIdx === idx}
             <div
               data-slot-row
+              data-slot-id={item.id}
               class="slot-row"
               class:dragging={isDragging}
               style={isDragging ? `transform: translateY(${getDragOffset("cipher", idx)}px);` : ""}

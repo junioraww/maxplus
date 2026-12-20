@@ -338,7 +338,11 @@ export function isTrackMuted(id) {
 }
 
 export function setTrackSpeed(id, newSpeed) {
-  const finalSpeed = snapSpeed(newSpeed);
+  const state = get(activeMedia);
+  let finalSpeed = snapSpeed(newSpeed);
+  if (state?.useNativePlayback && finalSpeed > 2.5) {
+    finalSpeed = 2.5;
+  }
   trackSettings.update(map => ({
     ...map,
     [id]: {
@@ -350,7 +354,6 @@ export function setTrackSpeed(id, newSpeed) {
   }));
   globalSpeed.set(finalSpeed);
 
-  const state = get(activeMedia);
   if (state && (state.id === id || !id)) {
     if (state.useNativePlayback) {
       nativeSetSpeed(finalSpeed);
@@ -437,6 +440,7 @@ export function toggleMediaMute() {
 }
 
 export function stopCurrentMedia() {
+  pendingLaunchSeq = 0;
   stopVideoRenderLoop();
   nativeStop();
 
@@ -461,10 +465,20 @@ export function stopCurrentMedia() {
 }
 
 export function pauseCurrentMedia() {
+  pendingLaunchSeq = 0;
   stopVideoRenderLoop();
   const state = get(activeMedia);
   if (state?.useNativePlayback) {
-    nativePause();
+    const launchSeq = state._launchSeq;
+    const wasPlaying = !!state.isPlaying;
+    const cmdSeq = ++nativeCommandSeq;
+    activeMedia.update((s) => (s ? { ...s, isPlaying: false } : null));
+    Promise.resolve(nativePause()).then((res) => {
+      if (res && res.ok === false && cmdSeq === nativeCommandSeq) {
+        activeMedia.update((s) => (s && s._launchSeq === launchSeq ? { ...s, isPlaying: wasPlaying } : s));
+      }
+    });
+    return;
   } else {
     if (globalAudioElement) {
       try { globalAudioElement.pause(); } catch {}
@@ -494,8 +508,14 @@ export function resumeCurrentMedia() {
   const vol = muted ? 0 : getTrackVolume(state.id);
 
   if (state.useNativePlayback) {
-    nativeResume();
+    const launchSeq = state._launchSeq;
+    const cmdSeq = ++nativeCommandSeq;
     activeMedia.update((s) => (s ? { ...s, isPlaying: true } : null));
+    Promise.resolve(nativeResume()).then((res) => {
+      if (res && res.ok === false && cmdSeq === nativeCommandSeq) {
+        activeMedia.update((s) => (s && s._launchSeq === launchSeq ? { ...s, isPlaying: false } : s));
+      }
+    });
     return;
   }
 
@@ -532,6 +552,10 @@ export function resumeCurrentMedia() {
 export function togglePlayPause() {
   const state = get(activeMedia);
   if (!state) return;
+  if (state.loadFailed) {
+    playMedia(state, { forceReload: true });
+    return;
+  }
   if (state.isPlaying) {
     pauseCurrentMedia();
   } else {
@@ -711,9 +735,11 @@ export async function resolvePlayableUrl(attach, chatId, messageId) {
   }
 
   const isVideoNote = (attach.videoType === 1 || attach.isNote || attach._type === 'VIDEO' || attach.type === 'VIDEO');
-  const vId = attach.videoId ?? attach.audioId ?? attach.id ?? attach.video_id ?? 0;
+  const isFileAttach = (attach._type === 'FILE' || attach.type === 'FILE' || attach.fileId != null);
+  const vId = attach.fileId ?? attach.videoId ?? attach.audioId ?? attach.id ?? attach.video_id ?? 0;
   const token = attach.videoToken ?? attach.token ?? null;
-  const mediaKey = `${isVideoNote ? 'video_note' : 'voice'}_${chatId ?? 0}_${messageId ?? 0}_${vId || '0'}`;
+  const mediaKind = isVideoNote ? 'video_note' : (isFileAttach ? 'file' : 'voice');
+  const mediaKey = `${mediaKind}_${chatId ?? 0}_${messageId ?? 0}_${vId || '0'}`;
 
   if (resolvedUrlCache.has(mediaKey)) {
     return resolvedUrlCache.get(mediaKey);
@@ -849,6 +875,7 @@ function parseMediaItems(messages, chatId) {
           fileName: attach.name || 'Аудиозапись',
           title: cleanTitle,
           artist: initialSender,
+          artistIsSenderFallback: true,
           attach,
         });
       } else if (isVoice) {
@@ -944,7 +971,12 @@ export async function preloadTrack(item) {
   } catch {}
 }
 
+let playlistGen = 0;
+
 export function buildChatPlaylist(chatId, currentMessageId, initialMessages = [], forcedIndex = -1) {
+  const expectedPlaylistGen = (forcedIndex < 0 || get(mediaPlaylist)?.chatId !== chatId)
+    ? ++playlistGen
+    : playlistGen;
   if (!initialMessages || initialMessages.length === 0) {
     initialMessages = get(activeChatMessages) || [];
   }
@@ -973,9 +1005,10 @@ export function buildChatPlaylist(chatId, currentMessageId, initialMessages = []
   if (forcedIndex >= 0 && forcedIndex < combined.length) {
     targetIdx = forcedIndex;
   } else {
-    targetIdx = combined.findIndex(
-      i => (currentMessageId != null && String(i.messageId) === String(currentMessageId)) || (cur && isSameMedia(i, cur))
-    );
+    targetIdx = cur ? combined.findIndex(i => isSameMedia(i, cur)) : -1;
+    if (targetIdx < 0 && currentMessageId != null) {
+      targetIdx = combined.findIndex(i => String(i.messageId) === String(currentMessageId));
+    }
     if (targetIdx < 0) {
       const prevPl = get(mediaPlaylist);
       if (prevPl?.currentIndex >= 0 && (prevPl.chatId === chatId || chatId == null)) {
@@ -1000,7 +1033,8 @@ export function buildChatPlaylist(chatId, currentMessageId, initialMessages = []
       try {
         const api = await getApiInstance();
         if (api && api.getChatMedia) {
-          const resp = await api.getChatMedia(chatId, currentMessageId, ['AUDIO', 'VIDEO'], 50, 50);
+          const resp = await api.getChatMedia(chatId, currentMessageId, ['AUDIO', 'VIDEO', 'FILE'], 50, 50);
+          if (playlistGen !== expectedPlaylistGen || get(mediaPlaylist)?.chatId !== chatId) return;
           const list = (resp && Array.isArray(resp.messages)) ? resp.messages : (Array.isArray(resp) ? resp : []);
           if (list.length > 0) {
             const remote = parseMediaItems(list, chatId);
@@ -1017,13 +1051,23 @@ export function buildChatPlaylist(chatId, currentMessageId, initialMessages = []
               merged.sort((a, b) => (a.time || 0) - (b.time || 0));
               const activeNow = get(activeMedia);
               const newIdx = activeNow ? merged.findIndex(i => isSameMedia(i, activeNow)) : targetIdx;
-              mediaPlaylist.set({
+              const finalIdx = newIdx >= 0 ? newIdx : targetIdx;
+              const nextPl = {
                 chatId,
                 items: merged,
-                currentIndex: newIdx >= 0 ? newIdx : targetIdx,
-              });
-              if (newIdx >= 0 && newIdx + 1 < merged.length) {
-                preloadTrack(merged[newIdx + 1]);
+                currentIndex: finalIdx,
+              };
+              mediaPlaylist.set(nextPl);
+              if (activeNow && finalIdx >= 0 && finalIdx < merged.length && isSameMedia(activeNow, merged[finalIdx])) {
+                const updatedMeta = buildTrackNotificationMeta(activeNow, nextPl);
+                nativeUpdateMetadata({
+                  id: String(activeNow.id),
+                  hasPrev: updatedMeta.hasPrev,
+                  hasNext: updatedMeta.hasNext,
+                });
+              }
+              if (finalIdx >= 0 && finalIdx + 1 < merged.length) {
+                preloadTrack(merged[finalIdx + 1]);
               }
             }
           }
@@ -1035,13 +1079,20 @@ export function buildChatPlaylist(chatId, currentMessageId, initialMessages = []
   return combined;
 }
 
+let nextPlaybackLaunchSeq = 0;
+let pendingLaunchSeq = 0;
+let nativeCommandSeq = 0;
+
 export async function playMedia(track, playlistContext = {}) {
   ensureNativeListeners();
   const current = get(activeMedia);
-  if (current && isSameMedia(current, track) && !playlistContext.forceReload) {
+  if (current && isSameMedia(current, track) && !playlistContext.forceReload && !current.loadFailed) {
     togglePlayPause();
     return;
   }
+
+  const launchSeq = ++nextPlaybackLaunchSeq;
+  pendingLaunchSeq = launchSeq;
 
   stopVideoRenderLoop();
   if (globalAudioElement) {
@@ -1060,10 +1111,12 @@ export async function playMedia(track, playlistContext = {}) {
     playUrl = await resolvePlayableUrl(track.attach, track.chatId, track.messageId);
   }
 
-  const speed = getTrackSpeed(track.id);
+  const rawSpeed = getTrackSpeed(track.id);
   const muted = isTrackMuted(track.id);
   const vol = muted ? 0 : getTrackVolume(track.id);
   const useNativePlayback = await isMobileNativeAudioSupported(track.type);
+  if (pendingLaunchSeq !== launchSeq) return;
+  const speed = useNativePlayback ? Math.min(2.5, rawSpeed) : rawSpeed;
 
   const targetElement = track.type === 'video_note' ? globalVideoElement : globalAudioElement;
   const otherElement = track.type === 'video_note' ? globalAudioElement : globalVideoElement;
@@ -1092,7 +1145,13 @@ export async function playMedia(track, playlistContext = {}) {
     duration: track.duration || 0,
     isGlobalPlayback: !!track.isGlobalPlayback,
     useNativePlayback,
+    _launchSeq: launchSeq,
+    loadFailed: false,
   };
+
+  if (!useNativePlayback && current?.useNativePlayback) {
+    nativeStop().catch(() => {});
+  }
 
   activeMedia.set(newState);
 
@@ -1112,6 +1171,12 @@ export async function playMedia(track, playlistContext = {}) {
   const pl = get(mediaPlaylist);
   const meta = buildTrackNotificationMeta(newState, pl);
 
+  if (useNativePlayback && !playUrl) {
+    nativeStop().catch(() => {});
+    activeMedia.update((s) => (s && s._launchSeq === launchSeq ? { ...s, isPlaying: false, loadFailed: true } : s));
+    return;
+  }
+
   nativeLoadAndPlay({
     id: String(track.id),
     url: playUrl || null,
@@ -1126,19 +1191,32 @@ export async function playMedia(track, playlistContext = {}) {
     messageId: track.messageId != null ? String(track.messageId) : null,
     senderId: track.senderId != null ? String(track.senderId) : null,
     mode: useNativePlayback ? 'native' : 'metadataOnly',
+  }).then((res) => {
+    if (useNativePlayback && res && res.ok === false) {
+      activeMedia.update((s) => (s && s._launchSeq === launchSeq ? { ...s, isPlaying: false, loadFailed: true } : s));
+    }
   });
 
   resolveTrackArtworkUrl(newState).then((artUrl) => {
-    if (artUrl) {
+    if (artUrl && get(activeMedia)?._launchSeq === launchSeq) {
       nativeUpdateMetadata({ id: String(track.id), artworkUrl: artUrl });
     }
   });
 
   if (track.senderId && (!resolvedSender || resolvedSender === 'Собеседник')) {
     fetchSenderDisplayName(track.senderId, track.senderName).then((name) => {
-      if (name) {
-        activeMedia.update((s) => (s && s.id === track.id ? { ...s, senderName: name } : s));
-        const updatedMeta = buildTrackNotificationMeta({ ...newState, senderName: name }, get(mediaPlaylist));
+      if (name && get(activeMedia)?._launchSeq === launchSeq) {
+        activeMedia.update((s) => (
+          s && s._launchSeq === launchSeq
+            ? { ...s, senderName: name, ...(s.artistIsSenderFallback ? { artist: name } : {}) }
+            : s
+        ));
+        const updatedTrack = {
+          ...newState,
+          senderName: name,
+          ...(newState.artistIsSenderFallback ? { artist: name } : {}),
+        };
+        const updatedMeta = buildTrackNotificationMeta(updatedTrack, get(mediaPlaylist));
         nativeUpdateMetadata({
           id: String(track.id),
           title: updatedMeta.title,

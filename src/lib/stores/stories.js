@@ -1,14 +1,35 @@
 import { writable, derived, get } from "svelte/store";
 import { invoke } from "$lib/utils/invoke";
 import { openScreen, openViewer, dismissLayer } from "$lib/services/layerManager";
-import { getContact, getContactDirect, updateContact } from "$lib/stores/contacts";
+import { getContact, updateContact } from "$lib/stores/contacts";
 import { getChat } from "$lib/stores/messages";
 
 const STORE_KEY = "stories_cache";
 
+let accountEpoch = 0;
+let feedLoadGen = 0;
+export const storiesFeedGeneration = writable(0);
+
 export const storiesCurrentUserId = writable(null);
 export function setStoriesCurrentUserId(id) {
-  storiesCurrentUserId.set(id != null ? Number(id) : null);
+  const nextId = id != null ? Number(id) : null;
+  const prevId = get(storiesCurrentUserId);
+  storiesCurrentUserId.set(nextId);
+  if (prevId !== nextId) {
+    accountEpoch += 1;
+    feedLoadGen += 1;
+    storiesFeedGeneration.set(feedLoadGen);
+    requestedOwnerKeys.clear();
+    storiesPreviews.set([]);
+    peerStoriesCache.set({});
+    lastViewedStories.set({});
+    storiesFeedCursor.set(null);
+    hasMoreStories.set(false);
+    isFeedLoading.set(false);
+    if (nextId != null) {
+      loadStoriesCacheFromDisk().catch(() => {});
+    }
+  }
 }
 
 export const storiesPreviews = writable([]);
@@ -95,11 +116,13 @@ function normalizeMs(t) {
 }
 
 export async function loadStoriesCacheFromDisk() {
+  const expectedAcc = get(storiesCurrentUserId);
+  const expectedEpoch = accountEpoch;
   try {
     const raw = await invoke("common_store_load", { store: STORE_KEY }).catch(() => null);
-    if (!raw) return;
+    if (!raw || get(storiesCurrentUserId) !== expectedAcc || accountEpoch !== expectedEpoch) return;
     const now = Date.now();
-    if (Array.isArray(raw.previews)) {
+    if (Array.isArray(raw.previews) && get(storiesPreviews).length === 0) {
       const validPreviews = raw.previews.filter((p) => {
         if (!p?.owner?.ownerId || (p.totalCount || 0) <= 0) return false;
         const exp = normalizeMs(p.lastStoryExpirationTime);
@@ -108,10 +131,10 @@ export async function loadStoriesCacheFromDisk() {
       storiesPreviews.set(validPreviews);
     }
     if (raw.peers && typeof raw.peers === "object") {
-      peerStoriesCache.set(raw.peers);
+      peerStoriesCache.update((cur) => ({ ...raw.peers, ...cur }));
     }
     if (raw.lastViewed && typeof raw.lastViewed === "object") {
-      lastViewedStories.set(raw.lastViewed);
+      lastViewedStories.update((cur) => ({ ...raw.lastViewed, ...cur }));
     }
   } catch (_) {}
 }
@@ -130,13 +153,16 @@ async function persistStoriesCacheToDisk() {
 export function updateStoryPreviewFromPush(preview) {
   if (!preview?.owner?.ownerId) return;
   const ownerId = Number(preview.owner.ownerId);
+  const ownerType = Number(preview.owner?.type ?? 0);
   const now = Date.now();
   const exp = normalizeMs(preview.lastStoryExpirationTime);
 
   storiesPreviews.update((list) => {
     const isExpired = exp !== 0 && exp <= now;
     const isEmpty = (preview.totalCount || 0) <= 0 || isExpired;
-    const idx = list.findIndex((p) => Number(p.owner?.ownerId) === ownerId);
+    const idx = list.findIndex(
+      (p) => Number(p.owner?.type ?? 0) === ownerType && Number(p.owner?.ownerId) === ownerId
+    );
 
     if (isEmpty) {
       if (idx !== -1) list.splice(idx, 1);
@@ -169,8 +195,9 @@ function cachePeerStoriesList(peerStories) {
     const next = { ...cache };
     for (const peer of peerStories) {
       const pid = Number(peer?.owner?.ownerId);
+      const oType = Number(peer?.owner?.type ?? 0);
       if (pid && Array.isArray(peer.stories)) {
-        next[pid] = peer.stories;
+        next[`${oType}:${pid}`] = peer.stories;
       }
     }
     return next;
@@ -179,6 +206,7 @@ function cachePeerStoriesList(peerStories) {
 
 export async function ensureStoryOwnersLoaded(api, previews) {
   if (!api || !Array.isArray(previews) || previews.length === 0) return;
+  const expectedEpoch = accountEpoch;
   const missingUsers = [];
   const missingChats = [];
 
@@ -190,7 +218,7 @@ export async function ensureStoryOwnersLoaded(api, previews) {
     if (requestedOwnerKeys.has(key)) continue;
 
     if (ownerType === 0) {
-      const existing = get(getContact(ownerId)) || (await getContactDirect(ownerId).catch(() => null));
+      const existing = get(getContact(ownerId));
       if (!existing || (!existing.names?.length && !existing.firstName && !existing.name)) {
         requestedOwnerKeys.add(key);
         missingUsers.push(ownerId);
@@ -207,10 +235,18 @@ export async function ensureStoryOwnersLoaded(api, previews) {
   if (missingUsers.length > 0 && typeof api.fetchContacts === "function") {
     try {
       const res = await api.fetchContacts(missingUsers);
+      if (accountEpoch !== expectedEpoch) return;
       const list = res?.contacts || res?.users || (Array.isArray(res) ? res : []);
+      const resolvedIds = new Set();
       for (const c of list) {
         if (c && c.id != null) {
+          resolvedIds.add(Number(c.id));
           await updateContact(c).catch(() => {});
+        }
+      }
+      for (const id of missingUsers) {
+        if (!resolvedIds.has(Number(id))) {
+          requestedOwnerKeys.delete(`0:${id}`);
         }
       }
     } catch (err) {
@@ -222,10 +258,19 @@ export async function ensureStoryOwnersLoaded(api, previews) {
   if (missingChats.length > 0 && typeof api.getChats === "function") {
     try {
       const res = await api.getChats(missingChats);
+      if (accountEpoch !== expectedEpoch) return;
       const list = res?.chats || (Array.isArray(res) ? res : []);
+      const resolvedIds = new Set();
       for (const c of list) {
         if (c && c.id != null) {
+          resolvedIds.add(Number(c.id));
           getChat(c.id)?.chatInfo?.set?.(c);
+        }
+      }
+      for (const id of missingChats) {
+        if (!resolvedIds.has(Number(id))) {
+          requestedOwnerKeys.delete(`1:${id}`);
+          requestedOwnerKeys.delete(`2:${id}`);
         }
       }
     } catch (err) {
@@ -238,15 +283,17 @@ export async function ensureStoryOwnersLoaded(api, previews) {
   }
 }
 
-let feedLoadGen = 0;
-
 export async function refreshStoriesFeed(api) {
   if (!api || typeof api.getStoriesFeed !== "function") return;
   const gen = ++feedLoadGen;
+  storiesFeedGeneration.set(gen);
   isFeedLoading.set(true);
   try {
     const response = await api.getStoriesFeed("0", 30, 10);
     if (gen !== feedLoadGen) return;
+    if (!response || response.error || (response.storiesPreviews == null && response.cursor == null)) {
+      return;
+    }
     const valid = normalizeValidPreviews(response?.storiesPreviews);
     const nextCursor = response?.cursor ? String(response.cursor) : null;
     storiesFeedCursor.set(nextCursor);
@@ -284,7 +331,10 @@ export async function loadMoreStoriesFeed(api) {
   isFeedLoading.set(true);
   try {
     const response = await api.getStoriesFeed(cursor, 30, 5);
-    if (gen !== feedLoadGen) return;
+    if (gen !== feedLoadGen) return false;
+    if (!response || response.error || (response.storiesPreviews == null && response.cursor == null)) {
+      return false;
+    }
     const valid = normalizeValidPreviews(response?.storiesPreviews);
     const nextCursor = response?.cursor ? String(response.cursor) : null;
     storiesFeedCursor.set(nextCursor);
@@ -306,8 +356,10 @@ export async function loadMoreStoriesFeed(api) {
       persistStoriesCacheToDisk();
       ensureStoryOwnersLoaded(api, valid).catch(() => {});
     }
+    return true;
   } catch (err) {
     console.warn("[stories] loadMoreStoriesFeed failed:", err);
+    return false;
   } finally {
     if (gen === feedLoadGen) {
       isFeedLoading.set(false);
@@ -317,20 +369,24 @@ export async function loadMoreStoriesFeed(api) {
 
 export async function fetchStoriesForOwner(api, ownerId, ownerType = 0) {
   const oId = Number(ownerId);
+  const expectedEpoch = accountEpoch;
+  const cacheKey = `${Number(ownerType ?? 0)}:${oId}`;
   if (!oId || !api || typeof api.getStoriesByOwners !== "function") {
-    return get(peerStoriesCache)[oId] || [];
+    return get(peerStoriesCache)[cacheKey] || get(peerStoriesCache)[oId] || [];
   }
 
   try {
     const response = await api.getStoriesByOwners([{ ownerId: oId, type: ownerType }]);
+    if (accountEpoch !== expectedEpoch) return [];
     const peerStories = response?.peerStories || [];
     let resultStories = [];
 
     for (const peer of peerStories) {
       const pid = Number(peer.owner?.ownerId);
+      const pType = Number(peer.owner?.type ?? ownerType ?? 0);
       if (peer.stories) {
-        peerStoriesCache.update((cache) => ({ ...cache, [pid]: peer.stories }));
-        if (pid === oId) {
+        peerStoriesCache.update((cache) => ({ ...cache, [`${pType}:${pid}`]: peer.stories }));
+        if (pid === oId && pType === Number(ownerType ?? 0)) {
           resultStories = peer.stories;
         }
       }
@@ -343,23 +399,28 @@ export async function fetchStoriesForOwner(api, ownerId, ownerType = 0) {
     }
 
     persistStoriesCacheToDisk();
-    return resultStories.length > 0 ? resultStories : (get(peerStoriesCache)[oId] || []);
+    if (resultStories.length > 0) return resultStories;
+    const cached = get(peerStoriesCache);
+    return cached[cacheKey] || cached[oId] || [];
   } catch (_) {
-    return get(peerStoriesCache)[oId] || [];
+    if (accountEpoch !== expectedEpoch) return [];
+    const cached = get(peerStoriesCache);
+    return cached[cacheKey] || cached[oId] || [];
   }
 }
 
 export function addStoryLocally(ownerId, storyItem) {
   const oId = Number(ownerId);
   if (!oId || !storyItem) return;
+  const cacheKey = `0:${oId}`;
 
   peerStoriesCache.update((cache) => {
-    const list = cache[oId] || [];
-    return { ...cache, [oId]: [storyItem, ...list.filter((s) => Number(s.id) !== Number(storyItem.id))] };
+    const list = cache[cacheKey] || cache[oId] || [];
+    return { ...cache, [cacheKey]: [storyItem, ...list.filter((s) => Number(s.id) !== Number(storyItem.id))] };
   });
 
   storiesPreviews.update((list) => {
-    const idx = list.findIndex((p) => Number(p.owner?.ownerId) === oId);
+    const idx = list.findIndex((p) => Number(p.owner?.type ?? 0) === 0 && Number(p.owner?.ownerId) === oId);
     if (idx !== -1) {
       const prev = list[idx];
       list[idx] = {
@@ -391,16 +452,17 @@ export function removeStoryLocally(ownerId, storyId) {
   const oId = Number(ownerId);
   const sId = Number(storyId);
   if (!oId || !sId) return;
+  const cacheKey = `0:${oId}`;
 
   peerStoriesCache.update((cache) => {
-    const list = cache[oId] || [];
-    return { ...cache, [oId]: list.filter((s) => Number(s.id) !== sId) };
+    const list = cache[cacheKey] || cache[oId] || [];
+    return { ...cache, [cacheKey]: list.filter((s) => Number(s.id) !== sId) };
   });
 
   storiesPreviews.update((list) => {
     return list
       .map((p) => {
-        if (Number(p.owner?.ownerId) === oId) {
+        if (Number(p.owner?.type ?? 0) === 0 && Number(p.owner?.ownerId) === oId) {
           const newTotal = Math.max(0, (p.totalCount || 1) - 1);
           if (newTotal === 0) return null;
           return {
@@ -420,13 +482,14 @@ export function removeStoryLocally(ownerId, storyId) {
 export async function markStoryAsRead(api, ownerId, storyId, ownerType = 0) {
   const oId = Number(ownerId);
   const sId = Number(storyId);
+  const oType = Number(ownerType ?? 0);
   if (!oId || !sId) return;
 
-  lastViewedStories.update((map) => ({ ...map, [oId]: sId }));
+  lastViewedStories.update((map) => ({ ...map, [`${oType}:${oId}`]: sId }));
 
   storiesPreviews.update((list) => {
     return list.map((p) => {
-      if (Number(p.owner?.ownerId) === oId) {
+      if (Number(p.owner?.type ?? 0) === oType && Number(p.owner?.ownerId) === oId) {
         const nextRead = Math.min(p.totalCount, (p.readCount || 0) + 1);
         return { ...p, readCount: nextRead };
       }
@@ -469,7 +532,7 @@ export const selfStoryPreview = derived(
   ([$previews, $myId]) => {
     const me = Number($myId);
     if (!me) return null;
-    return $previews.find((p) => Number(p.owner?.ownerId) === me) || null;
+    return $previews.find((p) => Number(p.owner?.type ?? 0) === 0 && Number(p.owner?.ownerId) === me) || null;
   }
 );
 

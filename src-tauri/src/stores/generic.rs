@@ -121,7 +121,14 @@ fn common_store_path(app: &AppHandle, store: &str) -> Result<PathBuf, String> {
         "plugin_meta" => Ok(app_dir.join("data").join("common").join("plugin_meta")),
         "plugin_settings" => Ok(app_dir.join("data").join("common").join("plugin_settings")),
         "app_version_tracker" => Ok(app_dir.join("data").join("common").join("app_version_tracker")),
-        "stories_cache" => Ok(app_dir.join("data").join("common").join("stories_cache")),
+        "stories_cache" => {
+            let acc = load_accounts(app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
+            if acc > 0 {
+                Ok(Paths::new(app, acc).root.join("stories_cache"))
+            } else {
+                Ok(app_dir.join("data").join("common").join("stories_cache"))
+            }
+        }
         "camouflage" => Ok(app_dir.join("data").join("common").join("camouflage")),
         "safe_avatar_map" => Ok(app_dir.join("data").join("common").join("safe_avatar_map")),
         "chat_backgrounds" => Ok(app_dir.join("data").join("common").join("chat_backgrounds")),
@@ -142,6 +149,14 @@ pub async fn common_store_load(
     app: AppHandle,
     store: String,
 ) -> Result<Option<Value>, String> {
+    let pre_acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
+    let pre_path = if !GLOBAL_SETTINGS_KEYS.contains(&store.as_str())
+        && !ACCOUNT_SETTINGS_KEYS.contains(&store.as_str())
+    {
+        Some(common_store_path(&app, &store)?)
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
         let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         if GLOBAL_SETTINGS_KEYS.contains(&store.as_str()) {
@@ -153,10 +168,9 @@ pub async fn common_store_load(
         }
 
         if ACCOUNT_SETTINGS_KEYS.contains(&store.as_str()) {
-            let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
-            if acc > 0 {
-                if let Ok(key) = check_account_encryption(&app, acc) {
-                    let acc_path = Paths::from_root(&app_dir, acc).account_settings();
+            if pre_acc > 0 {
+                if let Ok(key) = check_account_encryption(&app, pre_acc) {
+                    let acc_path = Paths::from_root(&app_dir, pre_acc).account_settings();
                     let _guard = SETTINGS_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(acc_val) = Storage::new(key).load(acc_path) {
                         if let Some(v) = acc_val.get(&store) {
@@ -174,10 +188,9 @@ pub async fn common_store_load(
             return Ok(load_legacy_common_key(&app_dir, &store));
         }
 
-        let path = common_store_path(&app, &store)?;
-        let key = if store == "chat_drafts" {
-            let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
-            if acc > 0 { crypto_key(&app, acc) } else { None }
+        let path = pre_path.ok_or_else(|| format!("Unknown common store: {store}"))?;
+        let key = if store == "chat_drafts" && pre_acc > 0 {
+            crypto_key(&app, pre_acc)
         } else {
             None
         };
@@ -193,6 +206,14 @@ pub async fn common_store_save(
     store: String,
     data: Value,
 ) -> Result<(), String> {
+    let pre_acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
+    let pre_path = if !GLOBAL_SETTINGS_KEYS.contains(&store.as_str())
+        && !ACCOUNT_SETTINGS_KEYS.contains(&store.as_str())
+    {
+        Some(common_store_path(&app, &store)?)
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
         let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         if GLOBAL_SETTINGS_KEYS.contains(&store.as_str()) {
@@ -202,10 +223,9 @@ pub async fn common_store_save(
         }
 
         if ACCOUNT_SETTINGS_KEYS.contains(&store.as_str()) {
-            let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
-            if acc > 0 {
-                let key = check_account_encryption(&app, acc)?;
-                return update_account_settings_root(&app_dir, acc, key, |obj| {
+            if pre_acc > 0 {
+                let key = check_account_encryption(&app, pre_acc)?;
+                return update_account_settings_root(&app_dir, pre_acc, key, |obj| {
                     obj.insert(store.clone(), data);
                 });
             }
@@ -214,10 +234,9 @@ pub async fn common_store_save(
             });
         }
 
-        let path = common_store_path(&app, &store)?;
-        let key = if store == "chat_drafts" {
-            let acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
-            if acc > 0 { crypto_key(&app, acc) } else { None }
+        let path = pre_path.ok_or_else(|| format!("Unknown common store: {store}"))?;
+        let key = if store == "chat_drafts" && pre_acc > 0 {
+            crypto_key(&app, pre_acc)
         } else {
             None
         };
