@@ -2762,6 +2762,12 @@ class MaxCallSession {
           }
         }
 
+        const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+        mediaPipeline.setOutputProfile?.(
+          isMobile
+            ? { maxLongEdge: 640, maxShortEdge: 480, fps: 24 }
+            : { maxLongEdge: 1280, maxShortEdge: 720, fps: 30 }
+        );
         const rawVideoTrack = this.#cameraStream.getVideoTracks()[0];
         mediaPipeline.setSourceTracks(rawVideoTrack, this.#localStream?.getAudioTracks()[0] || null);
         const track = mediaPipeline.getProcessedVideoTrack() || rawVideoTrack;
@@ -2927,6 +2933,12 @@ class MaxCallSession {
       this.#cameraStream = newStream;
       this.#cameraFacing = effectiveFacing;
 
+      const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+      mediaPipeline.setOutputProfile?.(
+        isMobile
+          ? { maxLongEdge: 640, maxShortEdge: 480, fps: 24 }
+          : { maxLongEdge: 1280, maxShortEdge: 720, fps: 30 }
+      );
       const rawVideoTrack = newStream.getVideoTracks()[0];
       mediaPipeline.setSourceTracks(rawVideoTrack, this.#localStream?.getAudioTracks()[0] || null);
       const track = mediaPipeline.getProcessedVideoTrack() || rawVideoTrack;
@@ -3198,6 +3210,7 @@ class MaxCallSession {
     this.#participantStreams.clear();
     this.#attachedCanvases.clear();
     this.#signalQueue = Promise.resolve();
+    try { mediaPipeline.clearOutputProfile?.(); } catch {}
     try { mediaPipeline.clearSourceTracks(); } catch {}
     try { this.#voiceChannel?.close(); } catch {}
     try { this.#sfuCommandChannel?.close(); } catch {}

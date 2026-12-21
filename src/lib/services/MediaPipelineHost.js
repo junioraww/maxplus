@@ -366,12 +366,14 @@ class MediaPipelineHost {
           source = this.#snapshotCanvas;
         }
         let frameHandled = false;
+        let frameUnchanged = false;
         for (const plugin of this.#videoPlugins) {
           if (plugin.processVideoFrame) {
             try {
               const res = await plugin.processVideoFrame(source, this.#canvas, this.#ctx);
               if (res === true || res?.handled) {
                 frameHandled = true;
+                if (res?.unchanged) frameUnchanged = true;
               } else if (res && res !== source) {
                 source = res;
               }
@@ -379,13 +381,14 @@ class MediaPipelineHost {
           }
         }
         if (!frameHandled && source && source !== this.#canvas) {
+          frameUnchanged = false;
           if (source instanceof HTMLVideoElement || source instanceof HTMLCanvasElement || source instanceof ImageBitmap) {
             try {
               this.#ctx.drawImage(source, 0, 0, this.#canvas.width, this.#canvas.height);
             } catch {}
           }
         }
-        if (this.#outputCanvas) {
+        if (this.#outputCanvas && !frameUnchanged) {
           if (this.#outputCanvas.width !== this.#canvas.width || this.#outputCanvas.height !== this.#canvas.height) {
             this.#outputCanvas.width = this.#canvas.width;
             this.#outputCanvas.height = this.#canvas.height;

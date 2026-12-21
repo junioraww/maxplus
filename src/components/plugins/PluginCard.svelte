@@ -96,8 +96,12 @@
     if (!updateInfo || updating) return;
     updating = true;
     try {
-      await applyPluginUpdate(updateInfo);
-      showAlert(`Плагин "${plugin.manifest.name}" успешно обновлен до v${updateInfo.target_version}`);
+      const res = await applyPluginUpdate(updateInfo);
+      if (res?.backgroundReloadError) {
+        showAlert(`Плагин "${plugin.manifest.name}" обновлен до v${updateInfo.target_version}, но фоновая часть не перезагрузилась: ${res.backgroundReloadError.message}`);
+      } else {
+        showAlert(`Плагин "${plugin.manifest.name}" успешно обновлен до v${updateInfo.target_version}`);
+      }
     } catch (err) {
       showAlert(err?.message || "Ошибка обновления плагина");
     } finally {

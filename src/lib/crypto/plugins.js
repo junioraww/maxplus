@@ -65,6 +65,14 @@ function persistUiPrefs(prefs) {
   return persistQueue;
 }
 
+function hasVisibleAfterHide(map, hiddenIds, keyToHide) {
+  if (map.size === 0) return true;
+  for (const id of map.keys()) {
+    if (id !== keyToHide && !hiddenIds.has(id)) return true;
+  }
+  return false;
+}
+
 function updateUiPrefs(updater) {
   let next;
   uiPrefsStore.update((cur) => {
@@ -207,7 +215,10 @@ export const CryptoPluginRegistry = {
       try {
         loadedRaw = await invoke("common_store_load", { store: CRYPTO_UI_PREFS_STORE });
       } catch {
-        loadedRaw = null;
+        return get(uiPrefsStore);
+      }
+      if (loadedRaw !== null && loadedRaw !== undefined && typeof loadedRaw !== "object") {
+        return get(uiPrefsStore);
       }
       const queued = pendingPrefUpdaters.splice(0, pendingPrefUpdaters.length);
       prefsLoaded = true;
@@ -233,8 +244,12 @@ export const CryptoPluginRegistry = {
     if (!key) return;
     updateUiPrefs((cur) => {
       const set = new Set(cur.hiddenObfuscators || []);
-      if (hidden) set.add(key);
-      else set.delete(key);
+      if (hidden) {
+        if (!hasVisibleAfterHide(obfuscators, set, key)) return cur;
+        set.add(key);
+      } else {
+        set.delete(key);
+      }
       return { ...cur, hiddenObfuscators: Array.from(set) };
     });
   },
@@ -244,8 +259,12 @@ export const CryptoPluginRegistry = {
     if (!key) return;
     updateUiPrefs((cur) => {
       const set = new Set(cur.hiddenCiphers || []);
-      if (hidden) set.add(key);
-      else set.delete(key);
+      if (hidden) {
+        if (!hasVisibleAfterHide(ciphers, set, key)) return cur;
+        set.add(key);
+      } else {
+        set.delete(key);
+      }
       return { ...cur, hiddenCiphers: Array.from(set) };
     });
   },
