@@ -384,6 +384,7 @@ export async function installPlugin(arrayBuffer, options = {}) {
   const hash = await computeHash(arrayBuffer);
   const { manifest, files } = await parseMxp(arrayBuffer);
   const opSeq = recordPluginOp(manifest.id, 'install');
+  abortPendingLoad(manifest.id);
 
   let verificationStatus = 'unverified_plugin';
   try {
@@ -477,11 +478,7 @@ export async function installPlugin(arrayBuffer, options = {}) {
       }
     }
 
-    if (bgReloadErr) {
-      throw bgReloadErr;
-    }
-
-    return { manifest, verificationStatus };
+    return { manifest, verificationStatus, backgroundReloadError: bgReloadErr };
   });
 }
 

@@ -42,8 +42,12 @@
     if (isInstalling || !isCompatible || !modalData?.arrayBuffer) return;
     isInstalling = true;
     try {
-      await installPlugin(modalData.arrayBuffer);
-      showAlert("Плагин установлен");
+      const res = await installPlugin(modalData.arrayBuffer);
+      if (res?.backgroundReloadError) {
+        showAlert(`Плагин установлен, но фоновая часть не перезагрузилась: ${res.backgroundReloadError.message}`);
+      } else {
+        showAlert("Плагин установлен");
+      }
       if (typeof close === "function") {
         close(true);
       } else if (typeof onClose === "function") {

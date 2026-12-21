@@ -101,7 +101,7 @@ struct BgDispatchMsg {
 
 #[derive(Default)]
 struct BgWorkerQueue {
-    pending_reload: Option<(PathBuf, Vec<mpsc::Sender<()>>)>,
+    pending_reload: Option<(PathBuf, Vec<mpsc::Sender<Result<(), String>>>)>,
     messages: VecDeque<BgDispatchMsg>,
 }
 
@@ -725,19 +725,27 @@ fn reload_loaded_plugins(
     tokio_handle: &tokio::runtime::Handle,
     dispatch_state: &Arc<Mutex<ActiveDispatchState>>,
     deadline: &Arc<Mutex<Option<Instant>>>,
-) {
+) -> Result<(), String> {
     loaded.clear();
     let specs = load_bg_plugin_specs(root);
     HAS_BG_PLUGINS.store(if specs.is_empty() { 1 } else { 2 }, Ordering::SeqCst);
+    let mut errors = Vec::new();
     for spec in specs {
-        if let Ok(p) = build_loaded_plugin(
+        let plugin_id = spec.id.clone();
+        match build_loaded_plugin(
             spec,
             tokio_handle.clone(),
             dispatch_state.clone(),
             deadline.clone(),
         ) {
-            loaded.push(p);
+            Ok(p) => loaded.push(p),
+            Err(err) => errors.push(format!("{plugin_id}: {err}")),
         }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Failed to load background plugin(s): {}", errors.join("; ")))
     }
 }
 
@@ -760,7 +768,7 @@ fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> SharedWorkerQu
 
             loop {
                 enum NextWork {
-                    Reload(PathBuf, Vec<mpsc::Sender<()>>),
+                    Reload(PathBuf, Vec<mpsc::Sender<Result<(), String>>>),
                     Dispatch(BgDispatchMsg),
                 }
 
@@ -788,9 +796,9 @@ fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> SharedWorkerQu
                                 client: None,
                             };
                         }
-                        reload_loaded_plugins(&root, &mut loaded, &tokio_handle, &dispatch_state, &deadline);
+                        let reload_res = reload_loaded_plugins(&root, &mut loaded, &tokio_handle, &dispatch_state, &deadline);
                         for tx in acks {
-                            let _ = tx.send(());
+                            let _ = tx.send(reload_res.clone());
                         }
                     }
                     NextWork::Dispatch(msg) => {
@@ -803,7 +811,7 @@ fn ensure_worker_started(tokio_handle: tokio::runtime::Handle) -> SharedWorkerQu
                                     client: None,
                                 };
                             }
-                            reload_loaded_plugins(
+                            let _ = reload_loaded_plugins(
                                 &msg.root,
                                 &mut loaded,
                                 &tokio_handle,
@@ -886,7 +894,7 @@ pub fn reload_plugins(root: PathBuf, handle: tokio::runtime::Handle) -> Result<(
         return Ok(());
     }
     let queue = ensure_worker_started(handle);
-    let (ack_tx, ack_rx) = mpsc::channel::<()>();
+    let (ack_tx, ack_rx) = mpsc::channel::<Result<(), String>>();
     {
         let (lock, cv) = &*queue;
         let mut q = lock.lock().map_err(|_| "Background plugin queue poisoned".to_string())?;
@@ -902,7 +910,7 @@ pub fn reload_plugins(root: PathBuf, handle: tokio::runtime::Handle) -> Result<(
     }
     ack_rx
         .recv_timeout(RELOAD_CONFIRM_TIMEOUT)
-        .map_err(|e| format!("Timed out waiting for background plugin reload: {e}"))
+        .map_err(|e| format!("Timed out waiting for background plugin reload: {e}"))?
 }
 
 pub fn dispatch_incoming_message(

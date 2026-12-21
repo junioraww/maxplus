@@ -128,8 +128,9 @@ export async function applyPluginUpdate(updateInfo) {
   const existing = currentStore.plugins.get(updateInfo.id);
   const wasEnabled = existing?.enabled ?? true;
 
-  await installPlugin(arrayBuffer, { enable: wasEnabled });
+  const res = await installPlugin(arrayBuffer, { enable: wasEnabled });
   pluginSettingsStore.removeUpdate(updateInfo.id);
+  return res;
 }
 
 export async function updateAllAvailablePlugins() {

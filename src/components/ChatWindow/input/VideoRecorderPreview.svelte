@@ -12,40 +12,25 @@
   let effectsCircleCanvasEl = null;
   let isEffectsActive = false;
   let unsubEffects = null;
-  let previewAnimId = null;
+
+  $: if (isEffectsActive && effectsCircleCanvasEl) {
+    mediaPipeline.setOutputCanvas?.(effectsCircleCanvasEl);
+  } else {
+    mediaPipeline.setOutputCanvas?.(null);
+  }
 
   onMount(() => {
     isEffectsActive = mediaPipeline.hasActiveVideoEffects?.() || false;
     unsubEffects = mediaPipeline.addEffectsChangeListener?.((active) => {
       isEffectsActive = active;
     });
-
-    const drawCircleLoop = () => {
-      if (isEffectsActive && effectsCircleCanvasEl) {
-        const src = mediaPipeline.getProcessedCanvas?.();
-        if (src && src.width > 0 && src.height > 0) {
-          const ctx = effectsCircleCanvasEl.getContext('2d');
-          if (ctx) {
-            const size = Math.min(src.width, src.height);
-            const sx = Math.floor((src.width - size) / 2);
-            const sy = Math.floor((src.height - size) / 2);
-            ctx.drawImage(src, sx, sy, size, size, 0, 0, 480, 480);
-          }
-        }
-      }
-      previewAnimId = requestAnimationFrame(drawCircleLoop);
-    };
-    previewAnimId = requestAnimationFrame(drawCircleLoop);
   });
 
   onDestroy(() => {
+    mediaPipeline.setOutputCanvas?.(null);
     if (unsubEffects) {
       unsubEffects();
       unsubEffects = null;
-    }
-    if (previewAnimId) {
-      cancelAnimationFrame(previewAnimId);
-      previewAnimId = null;
     }
     if (videoPreviewEl && videoPreviewEl.srcObject) {
       try {
