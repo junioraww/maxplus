@@ -915,6 +915,7 @@
   }
 
   onDestroy(() => {
+    isDestroyed = true;
     if (typeof window !== "undefined") {
       window.removeEventListener("e2e-call-handshake", handleCallHandshakeEvent);
       window.removeEventListener("maxplus:refresh-chat", handleRefreshChatEvent);
@@ -1308,12 +1309,29 @@
     listen("app-resumed", () => {
       syncMissedMessages(false);
     }).then((fn) => {
-      unlistenAppResumed = fn;
+      if (isDestroyed) {
+        fn();
+      } else {
+        unlistenAppResumed = fn;
+      }
     }).catch(() => {});
   });
 
+  let isDestroyed = false;
   let unlistenAppResumed = null;
   let syncingMissed = false;
+
+  function syncRecoveredUnread(recoveredMessages) {
+    if (!Array.isArray(recoveredMessages) || recoveredMessages.length === 0) return;
+    const myId = Number($currentUser);
+    const myMark = Number(chat?.participants?.[myId] || 0);
+    for (const m of recoveredMessages) {
+      if (!m || m.deleted) continue;
+      if (Number(m.sender) === myId) continue;
+      if (myMark > 0 && Number(m.time || 0) <= myMark) continue;
+      scrollController?.syncLiveUnread(m, chat?.newMessages);
+    }
+  }
 
   function handleRefreshChatEvent(ev) {
     const targetId = ev?.detail?.chatId;
@@ -1329,7 +1347,8 @@
 
   async function syncMissedMessages(reconnected = false) {
     const activeId = chat?.id ?? chatId;
-    if (syncingMissed || !isMountedReady || !loader || activeId == null) return;
+    if (syncingMissed || isDestroyed || !isMountedReady || !loader || activeId == null) return;
+    if (!loader.all_loaded_newer) return;
     syncingMissed = true;
     try {
       const drift = Number(sessionGet("drift") || 0);
@@ -1357,6 +1376,7 @@
         await tick();
         virtualScroll.applyPendingHeights($messages);
         virtualScroll.computeCumulativeHeights($messages);
+        syncRecoveredUnread(missingFromView);
         if (wasAtBottom) {
           scrollToBottom(scrollElement, true);
         }
@@ -1368,8 +1388,11 @@
         ? ($messages || []).some((m) => String(m.id) === lastId)
         : true;
 
-      if (reconnected || !hasLastInView) {
+      if ((reconnected || !hasLastInView) && loader.all_loaded_newer) {
+        const beforeIds = new Set(($messages || []).map((m) => String(m.id)));
         await loader.loadHistory(true, targetTime, BATCH_SIZE, 0);
+        const newlyAdded = ($messages || []).filter((m) => m?.id != null && !beforeIds.has(String(m.id)));
+        syncRecoveredUnread(newlyAdded);
         await updateVisibleMessages();
         if (wasAtBottom) {
           scrollToBottom(scrollElement, true);

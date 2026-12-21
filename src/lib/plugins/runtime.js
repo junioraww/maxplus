@@ -363,20 +363,33 @@ export async function enablePlugin(pluginId) {
   abortPendingLoad(pluginId);
   return withPluginInstallLock(pluginId, async () => {
     if (latestPluginOp.get(pluginId) !== opSeq) return;
-    await pluginStore.setEnabled(pluginId, true);
+    let bgReloadErr = null;
+    try {
+      await pluginStore.setEnabled(pluginId, true);
+    } catch (err) {
+      if (err?.saved) bgReloadErr = err;
+      else throw err;
+    }
     if (latestPluginOp.get(pluginId) !== opSeq) return;
     await loadPlugin(pluginId);
+    if (bgReloadErr) throw bgReloadErr;
   });
 }
 
 export async function disablePlugin(pluginId) {
   const opSeq = recordPluginOp(pluginId, 'disable');
-  await pluginStore.setEnabled(pluginId, false);
-  await unloadPlugin(pluginId);
+  abortPendingLoad(pluginId);
   return withPluginInstallLock(pluginId, async () => {
     if (latestPluginOp.get(pluginId) !== opSeq) return;
-    await pluginStore.setEnabled(pluginId, false);
+    let bgReloadErr = null;
+    try {
+      await pluginStore.setEnabled(pluginId, false);
+    } catch (err) {
+      if (err?.saved) bgReloadErr = err;
+      else throw err;
+    }
     await unloadPlugin(pluginId);
+    if (bgReloadErr) throw bgReloadErr;
   });
 }
 
@@ -487,8 +500,15 @@ export async function uninstallPlugin(pluginId) {
   abortPendingLoad(pluginId);
   return withPluginInstallLock(pluginId, async () => {
     await unloadPlugin(pluginId);
-    await pluginStore.uninstall(pluginId);
-    await invoke('plugin_storage_clear', { pluginId });
+    let bgReloadErr = null;
+    try {
+      await pluginStore.uninstall(pluginId);
+    } catch (err) {
+      if (err?.saved) bgReloadErr = err;
+      else throw err;
+    }
+    await invoke('plugin_storage_clear', { pluginId }).catch(() => {});
+    if (bgReloadErr) throw bgReloadErr;
   });
 }
 

@@ -9,7 +9,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
   import API, { currentUser, currentUserDetails } from "$lib/stores/api";
-  import { set as sessionSet, openDevicesSettings } from "$lib/stores/session";
+  import { set as sessionSet, openDevicesSettings, showConfirm } from "$lib/stores/session";
   import {
     getAccounts,
     getAccount,
@@ -42,6 +42,7 @@
 
   let accounts = [];
   let loadingAccounts = true;
+  let loggingOutAccountId = null;
 
   onMount(() => {
     clearCachingUtils();
@@ -135,12 +136,56 @@
     await refreshAccounts();
   }
 
+  async function confirmRemoveLockedAccount(account) {
+    const ok = await showConfirm({
+      title: "Аккаунт зашифрован",
+      message: "Чтобы выйти на сервере, сначала разблокируйте аккаунт. Удалить его только с этого устройства?",
+      confirmText: "Удалить с устройства",
+      cancelText: "Отмена",
+      isDangerous: true,
+    });
+    if (ok) {
+      await $API.removeAccountOnly(account).catch(() => {});
+    }
+  }
+
   async function logoutAndRemoveAccount(account) {
     closeMenu();
+    if (!account || loggingOutAccountId === account.id) return;
+    loggingOutAccountId = account.id;
     try {
+      if (account.encryption && !account.unlocked) {
+        await confirmRemoveLockedAccount(account);
+        return;
+      }
+
+      const displayName =
+        account.contact?.names?.[0]?.firstName ||
+        account.meta?.firstName ||
+        "";
+      const ok = await showConfirm({
+        title: "Выйти из профиля?",
+        message: displayName
+          ? `Вы выйдете из аккаунта «${displayName}». Вы сможете снова войти в любой момент.`
+          : "Вы сможете снова войти в аккаунт в любой момент.",
+        confirmText: "Выйти",
+        cancelText: "Отмена",
+        isDangerous: true,
+      });
+      if (!ok) return;
+
       await $API.logoutAccount(account);
-    } catch {}
-    await refreshAccounts();
+    } catch (e) {
+      const msg = e?.message || String(e || "");
+      if (msg.includes("Account is encrypted and locked")) {
+        await confirmRemoveLockedAccount(account);
+      } else {
+        console.error(e);
+      }
+    } finally {
+      loggingOutAccountId = null;
+      await refreshAccounts();
+    }
   }
 
   function addNew() {

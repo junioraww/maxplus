@@ -476,6 +476,7 @@ pub fn resolve_contact_info_internal(
         if let Some((local_id, server_user_id, token, identity)) = creds {
             let data_dir_clone = data_dir.clone();
             let contact_path_clone = contact_path.clone();
+            let root_clone = root.clone();
             let client_proxy = crate::proxy_manager::resolve_account_client_proxy_at(&root, local_id);
             let fetched = std::thread::spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
@@ -529,7 +530,7 @@ pub fn resolve_contact_info_internal(
                         } else if let Ok(resp) = active_client.get_chats(vec![id]).await {
                             if let Some(chats) = resp.payload.get("chats").and_then(|c| c.as_array()) {
                                 if let Some(c) = chats.first() {
-                                    let paths = crate::stores::Paths::from_root(&root, local_id);
+                                    let paths = crate::stores::Paths::from_root(&root_clone, local_id);
                                     let _ = crate::stores::save_chats_at(&paths, key, vec![c.clone()]);
                                     found_name = extract_contact_name(c);
                                     found_url = extract_avatar_url(c);

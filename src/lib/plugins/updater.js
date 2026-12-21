@@ -88,16 +88,24 @@ export async function checkPluginUpdates(options = {}) {
   const settings = get(pluginSettingsStore);
   if (autoApply && settings.autoUpdate && allUpdates.length > 0) {
     const appliedNames = [];
+    const reloadWarnings = [];
     for (const update of allUpdates) {
       try {
-        await applyPluginUpdate(update);
-        appliedNames.push(update.name || update.id);
+        const installRes = await applyPluginUpdate(update);
+        const label = update.name || update.id;
+        appliedNames.push(label);
+        if (installRes?.backgroundReloadError) {
+          reloadWarnings.push(label);
+        }
       } catch (err) {
         console.error('[plugins] auto update failed for', update.id, err);
       }
     }
     if (appliedNames.length > 0 && !silent) {
-      showAlert(`Плагины автоматически обновлены: ${appliedNames.join(', ')}`);
+      const msg = reloadWarnings.length > 0
+        ? `Плагины автоматически обновлены: ${appliedNames.join(', ')} (не перезагружен фон: ${reloadWarnings.join(', ')})`
+        : `Плагины автоматически обновлены: ${appliedNames.join(', ')}`;
+      showAlert(msg);
     }
   }
 
@@ -128,9 +136,9 @@ export async function applyPluginUpdate(updateInfo) {
   const existing = currentStore.plugins.get(updateInfo.id);
   const wasEnabled = existing?.enabled ?? true;
 
-  const res = await installPlugin(arrayBuffer, { enable: wasEnabled });
+  const installed = await installPlugin(arrayBuffer, { enable: wasEnabled });
   pluginSettingsStore.removeUpdate(updateInfo.id);
-  return res;
+  return installed;
 }
 
 export async function updateAllAvailablePlugins() {
@@ -138,16 +146,24 @@ export async function updateAllAvailablePlugins() {
   if (updates.length === 0) return;
 
   const updatedNames = [];
+  const reloadWarnings = [];
   for (const u of updates) {
     try {
-      await applyPluginUpdate(u);
-      updatedNames.push(u.name || u.id);
+      const installRes = await applyPluginUpdate(u);
+      const label = u.name || u.id;
+      updatedNames.push(label);
+      if (installRes?.backgroundReloadError) {
+        reloadWarnings.push(label);
+      }
     } catch (e) {
       console.error('Update failed for', u.id, e);
     }
   }
 
   if (updatedNames.length > 0) {
-    showAlert(`Успешно обновлено: ${updatedNames.join(', ')}`);
+    const msg = reloadWarnings.length > 0
+      ? `Успешно обновлено: ${updatedNames.join(', ')} (не перезагружен фон: ${reloadWarnings.join(', ')})`
+      : `Успешно обновлено: ${updatedNames.join(', ')}`;
+    showAlert(msg);
   }
 }

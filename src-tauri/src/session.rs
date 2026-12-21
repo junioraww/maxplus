@@ -2,9 +2,11 @@ use crate::stores::{
     enrich_chats_with_configs, extract_ddu_from_value, get_contacts_at, get_crypto_key,
     has_message_at, load_chat_configs_at, load_chats_at, load_sync_state_at,
     load_user_settings_at, mark_message_deleted_at, resolve_account_creds_at, resolve_app_root,
-    resolve_chat_muted, save_chats_at, save_contact_at, save_sync_state_at, save_user_settings_at,
+    save_chats_at, save_contact_at, save_sync_state_at, save_user_settings_at,
     update_chat_info_at, update_messages_at, upsert_chat_configs_at, Paths, Storage,
 };
+#[cfg(not(target_os = "android"))]
+use crate::stores::resolve_chat_muted;
 use rumax::{Error, MaxClient, SyncState};
 use serde_json::{json, Map, Value};
 use std::{
@@ -32,6 +34,7 @@ struct SessionRuntime {
     folders: Value,
     server_config: Value,
     last_sync_snapshot: Option<Value>,
+    chat_marker: i64,
     server_time_delta: i64,
     reconnected_while_ui_detached: bool,
     token_invalid: bool,
@@ -66,23 +69,29 @@ pub struct SessionManager {
 
 static SESSION_MANAGER: OnceLock<SessionManager> = OnceLock::new();
 
+impl SessionManager {
+    fn new_instance() -> Self {
+        Self {
+            clients: RwLock::new(HashMap::new()),
+            pre_auth_client: RwLock::new(None),
+            runtimes: TokioRwLock::new(HashMap::new()),
+            active_local_id: TokioRwLock::new(None),
+            account_locks: Mutex::new(HashMap::new()),
+            reconnect_loops: Mutex::new(HashSet::new()),
+            suppress_auto_reconnect: AtomicBool::new(false),
+            ui_attached: AtomicBool::new(false),
+            app_handle: RwLock::new(None),
+            app_dir_override: RwLock::new(None),
+            hooked_opcodes: RwLock::new(HashSet::new()),
+            next_hook_id: AtomicU64::new(1),
+            pending_hooks: Mutex::new(HashMap::new()),
+            reconnect_notify: Notify::new(),
+        }
+    }
+}
+
 pub fn manager() -> &'static SessionManager {
-    SESSION_MANAGER.get_or_init(|| SessionManager {
-        clients: RwLock::new(HashMap::new()),
-        pre_auth_client: RwLock::new(None),
-        runtimes: TokioRwLock::new(HashMap::new()),
-        active_local_id: TokioRwLock::new(None),
-        account_locks: Mutex::new(HashMap::new()),
-        reconnect_loops: Mutex::new(HashSet::new()),
-        suppress_auto_reconnect: AtomicBool::new(false),
-        ui_attached: AtomicBool::new(false),
-        app_handle: RwLock::new(None),
-        app_dir_override: RwLock::new(None),
-        hooked_opcodes: RwLock::new(HashSet::new()),
-        next_hook_id: AtomicU64::new(1),
-        pending_hooks: Mutex::new(HashMap::new()),
-        reconnect_notify: Notify::new(),
-    })
+    SESSION_MANAGER.get_or_init(SessionManager::new_instance)
 }
 
 fn as_i64(v: Option<&Value>) -> Option<i64> {
@@ -1308,6 +1317,7 @@ impl SessionManager {
         let rt = runtimes.entry(local_id).or_insert_with(SessionRuntime::new);
         rt.server_user_id = Some(user_id);
         rt.token_invalid = false;
+        rt.chat_marker = chat_marker;
         rt.server_time_delta = server_time_delta;
         if !ui_attached {
             rt.reconnected_while_ui_detached = true;
@@ -1598,11 +1608,187 @@ impl SessionManager {
         Ok(r.payload)
     }
 
-    pub async fn cmd_logout(&self) -> Result<Value, Value> {
-        let _session_guard = crate::state::shared_session_lock().lock().await;
-        let res = self.active_client().logout().await.map_err(|e| e.to_json())?;
-        self.reset_session_state().await;
-        Ok(res.payload)
+    async fn ephemeral_server_logout(
+        &self,
+        root: &Path,
+        local_id: u64,
+        push_token: Option<&str>,
+    ) -> Result<Value, String> {
+        let (resolved_lid, server_uid, token, identity, _meta) =
+            resolve_account_creds_at(root, Some(local_id))?;
+
+        let client = MaxClient::new();
+        if let Some(uid) = server_uid {
+            client.set_user_id(uid).await;
+        }
+        client.set_token(token).await;
+        client.set_presence(false).await;
+        let proxy = crate::proxy_manager::resolve_account_client_proxy_at(root, resolved_lid);
+        client.set_proxy(proxy).await;
+        if crate::proxy_manager::load_global_network_settings_at(root).vpn_bypass_enabled {
+            let _ = crate::vpn_bypass::apply_physical_network_route();
+        }
+
+        let res = tokio::time::timeout(Duration::from_secs(12), async {
+            client
+                .connect(identity, true)
+                .await
+                .map_err(|e| e.to_string())?;
+            client
+                .login_for_logout()
+                .await
+                .map_err(|e| e.to_string())?;
+            let resp = client
+                .logout_with_push_token(push_token)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok::<Value, String>(resp.payload)
+        })
+        .await;
+
+        client.disconnect().await;
+
+        match res {
+            Ok(inner) => inner,
+            Err(_) => Err("Logout request timed out".to_string()),
+        }
+    }
+
+    pub async fn cmd_logout(&self, account_id: Option<u64>) -> Result<Value, Value> {
+        let root = self.resolve_root();
+        let target_local_id = match account_id.filter(|&id| id != 0) {
+            Some(aid) => {
+                if self.client_for(aid).is_some() {
+                    Some(aid)
+                } else if let Some(ref r) = root {
+                    match resolve_account_creds_at(r, Some(aid)) {
+                        Ok((lid, ..)) => Some(lid),
+                        Err(msg) if msg.contains("encrypted and locked") => {
+                            return Err(json!({
+                                "error": "account.locked",
+                                "message": msg,
+                            }));
+                        }
+                        Err(_) => Some(aid),
+                    }
+                } else {
+                    Some(aid)
+                }
+            }
+            None => {
+                let active = *self.active_local_id.read().await;
+                active.or_else(|| {
+                    root.as_ref().and_then(|r| {
+                        resolve_account_creds_at(r, None)
+                            .ok()
+                            .map(|(lid, ..)| lid)
+                    })
+                })
+            }
+        };
+
+        let active_id = *self.active_local_id.read().await;
+        let targets_active = target_local_id.is_none() || target_local_id == active_id;
+
+        let _session_guard = if targets_active {
+            Some(crate::state::shared_session_lock().lock().await)
+        } else {
+            None
+        };
+        let account_lock = target_local_id.map(|lid| self.account_lock(lid));
+        let _account_guard = match account_lock {
+            Some(ref lock) => Some(lock.lock().await),
+            None => None,
+        };
+
+        let push_token = crate::notifications::get_push_token();
+        let existing_client = match target_local_id {
+            Some(lid) => self.client_for(lid),
+            None => Some(self.active_client()),
+        };
+
+        let mut server_payload: Option<Value> = None;
+        let mut server_err: Option<String> = None;
+
+        if let Some(ref client) = existing_client {
+            if client.is_connected().await && client.is_synced().await {
+                match client.logout_with_push_token(push_token.as_deref()).await {
+                    Ok(resp) => server_payload = Some(resp.payload),
+                    Err(e) => {
+                        server_err = Some(e.to_string());
+                    }
+                }
+            }
+        }
+
+        if server_payload.is_none() && server_err.is_none() {
+            if let (Some(ref r), Some(lid)) = (&root, target_local_id) {
+                match self
+                    .ephemeral_server_logout(r, lid, push_token.as_deref())
+                    .await
+                {
+                    Ok(payload) => server_payload = Some(payload),
+                    Err(e) => server_err = Some(e),
+                }
+            }
+        }
+
+        if let Some(ref err) = server_err {
+            eprintln!(
+                "[Session] server logout failed (continuing local cleanup) for {:?}: {}",
+                target_local_id, err
+            );
+            #[cfg(target_os = "android")]
+            crate::notifications::android_log(
+                5,
+                "MaxPlusBG",
+                &format!(
+                    "server logout failed (continuing local cleanup) for {:?}: {}",
+                    target_local_id, err
+                ),
+            );
+        }
+
+        if let Some(lid) = target_local_id {
+            self.disconnect_account(lid).await;
+            if targets_active {
+                let pre_opt = self
+                    .pre_auth_client
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some(pre) = pre_opt {
+                    pre.disconnect().await;
+                }
+            }
+        } else {
+            self.reset_session_state().await;
+        }
+
+        if let Some(payload) = server_payload {
+            Ok(payload)
+        } else {
+            Ok(json!({
+                "ok": true,
+                "serverLogout": false,
+                "reason": server_err,
+            }))
+        }
+    }
+
+    pub async fn cmd_disconnect_account(&self, account_id: u64) {
+        let local_id = if self.client_for(account_id).is_some() {
+            account_id
+        } else if let Some(root) = self.resolve_root() {
+            resolve_account_creds_at(&root, Some(account_id))
+                .map(|(lid, ..)| lid)
+                .unwrap_or(account_id)
+        } else {
+            account_id
+        };
+        let lock = self.account_lock(local_id);
+        let _guard = lock.lock().await;
+        self.disconnect_account(local_id).await;
     }
 
     pub async fn cmd_disconnect(&self) {
@@ -1687,17 +1873,30 @@ impl SessionManager {
         Ok(resp.payload)
     }
 
-    pub async fn enrich_chats_for_active(&self, root: &Path, chats: Vec<Value>) -> Vec<Value> {
-        let Some(local_id) = (*self.active_local_id.read().await).or_else(|| {
-            resolve_account_creds_at(root, None)
-                .ok()
-                .map(|(lid, _, _, _, _)| lid)
-        }) else {
+    pub async fn enrich_chats_for_account(
+        &self,
+        root: &Path,
+        account_id: Option<u64>,
+        chats: Vec<Value>,
+    ) -> Vec<Value> {
+        let local_id = match account_id {
+            Some(lid) => Some(lid),
+            None => (*self.active_local_id.read().await).or_else(|| {
+                resolve_account_creds_at(root, None)
+                    .ok()
+                    .map(|(lid, _, _, _, _)| lid)
+            }),
+        };
+        let Some(local_id) = local_id else {
             return chats;
         };
         let key = get_crypto_key(local_id);
         let paths = Paths::from_root(root, local_id);
         enrich_chats_with_configs(&paths, key, chats)
+    }
+
+    pub async fn enrich_chats_for_active(&self, root: &Path, chats: Vec<Value>) -> Vec<Value> {
+        self.enrich_chats_for_account(root, None, chats).await
     }
 
     pub async fn take_reconnected_while_detached(&self, local_id: u64) -> bool {
@@ -1738,6 +1937,7 @@ impl SessionManager {
             "serverUserId": rt.and_then(|r| r.server_user_id),
             "profile": profile,
             "chats": load_chats_at(&paths, key),
+            "chatMarker": rt.map(|r| r.chat_marker).unwrap_or(0),
             "contacts": get_contacts_at(&paths, key),
             "folders": folders,
             "serverConfig": server_config,
@@ -1786,6 +1986,51 @@ mod tests {
 
         let state: SyncState = load_sync_state_at(&paths, None).expect("sync state");
         assert_eq!(state.config_hash, Some(json!("hash-v2")));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn cmd_logout_for_inactive_account_preserves_active_account() {
+        let mgr = SessionManager::new_instance();
+        let active_client = MaxClient::new();
+        let inactive_client = MaxClient::new();
+        {
+            let mut map = mgr.clients.write().unwrap();
+            map.insert(101, active_client);
+            map.insert(202, inactive_client);
+        }
+        *mgr.active_local_id.write().await = Some(101);
+
+        let res = mgr.cmd_logout(Some(202)).await.unwrap();
+        assert_eq!(res["ok"], true);
+        assert!(mgr.client_for(101).is_some());
+        assert!(mgr.client_for(202).is_none());
+        assert_eq!(*mgr.active_local_id.read().await, Some(101));
+    }
+
+    #[tokio::test]
+    async fn cmd_logout_returns_account_locked_for_locked_encrypted_account() {
+        let base = std::env::temp_dir().join(format!("maxplus_logout_locked_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        Storage::new(None)
+            .save(
+                base.join("accounts"),
+                &json!({
+                    "accounts": [
+                        { "id": 303, "encryption": { "type": "pin-1" }, "key": null }
+                    ],
+                    "current": 303
+                }),
+            )
+            .unwrap();
+
+        let mgr = SessionManager::new_instance();
+        mgr.set_app_dir(base.to_string_lossy().to_string());
+
+        let err = mgr.cmd_logout(Some(303)).await.unwrap_err();
+        assert_eq!(err["error"], "account.locked");
 
         let _ = std::fs::remove_dir_all(&base);
     }

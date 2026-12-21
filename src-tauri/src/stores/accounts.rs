@@ -220,6 +220,25 @@ pub fn account_delete(app: AppHandle, id: u64) -> Result<(), String> {
         fs::remove_dir_all(path).map_err(|e| e.to_string())?;
     }
 
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::bg_ipc::ipc_call(
+                "disconnect_account",
+                serde_json::json!({ "accountId": id }),
+            )
+            .await;
+        });
+    } else {
+        tauri::async_runtime::spawn(async move {
+            crate::session::manager().cmd_disconnect_account(id).await;
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    tauri::async_runtime::spawn(async move {
+        crate::session::manager().cmd_disconnect_account(id).await;
+    });
+
     Ok(())
 }
 
