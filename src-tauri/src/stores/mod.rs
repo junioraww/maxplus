@@ -15,8 +15,10 @@ pub use accounts::{current_get, get_background_creds, is_account_encrypted_disk,
 pub use messages::clear_local_messages;
 pub use cache::{add_cache_index_alias, get_cached_file_sync, hash, is_file_encrypted, set_cached_file_with_meta};
 pub use chats::{
-    archive_session_into_keys, get_chat_settings_sync, get_contacts_at, load_chats_at,
-    save_chats_at, save_chat_settings_raw_locked, save_contact_at, with_chat_settings_lock,
+    archive_session_into_keys, enrich_chats_with_configs, extract_ddu_from_value,
+    get_chat_settings_sync, get_contacts_at, load_chat_configs_at, load_chats_at,
+    resolve_chat_muted, save_chat_settings_raw_locked, save_chats_at, save_contact_at,
+    update_chat_info_at, upsert_chat_configs_at, with_chat_settings_lock,
 };
 pub use messages::{has_message_at, mark_message_deleted_at, update_messages_at};
 

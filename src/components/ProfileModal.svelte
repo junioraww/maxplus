@@ -119,7 +119,7 @@
       $API.getChat(chatId).then(res => {
         if (res?.chats?.length) {
           fetchedChat = res.chats[0];
-          getChat(chatId).chatInfo.set(res.chats[0]);
+          getChat(chatId).chatInfo.update((prev) => ({ ...(prev || {}), ...res.chats[0] }));
         }
       }).catch(() => {});
     }
@@ -504,8 +504,12 @@
   async function toggleMute() {
     if (!chat) return;
     const nextDDU = muted ? 0 : -1;
-    await $API.setChatMute(chat.id, nextDDU);
-    showToast(muted ? "Уведомления включены" : "Уведомления отключены");
+    try {
+      await $API.setChatMute(chat.id, nextDDU);
+      showToast(muted ? "Уведомления включены" : "Уведомления отключены");
+    } catch (e) {
+      console.error("Failed to toggle mute:", e);
+    }
   }
 
   function handleAction(action) {

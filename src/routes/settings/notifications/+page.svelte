@@ -29,6 +29,7 @@
     setCallVibrationEnabled,
     setNewContactsServer,
     isChatMuted,
+    readDontDisturbUntil,
   } from "$lib/utils/notifications";
 
   $: from = $page.url.searchParams.get("from") || "/?card=settings";
@@ -70,8 +71,11 @@
     activeTab === "chats" ? mutedChats : activeTab === "contacts" ? mutedContacts : mutedItems;
 
   function formatMuteDuration(until) {
-    if (!until || until === -1) return "Навсегда";
-    const date = new Date(Number(until));
+    if (until == null || until === "" || until === -1 || until === "-1") return "Навсегда";
+    let ts = Number(until);
+    if (Number.isNaN(ts) || ts <= 0) return "Навсегда";
+    if (ts < 1e12) ts *= 1000;
+    const date = new Date(ts);
     const now = new Date();
     const isToday = date.toDateString() === now.toDateString();
     const timeStr = date.toLocaleTimeString("ru-RU", {
@@ -237,7 +241,7 @@
             <Avatar size={40} contactId={peerId} chatId={chat.id} />
             <div class="muted-info">
               <div class="muted-title">{getTitle(chat)}</div>
-              <div class="muted-sub">{formatMuteDuration(chat.options?.sound?.dontDisturbUntil)}</div>
+              <div class="muted-sub">{formatMuteDuration(readDontDisturbUntil(chat))}</div>
             </div>
             <button
               type="button"

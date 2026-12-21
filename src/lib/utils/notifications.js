@@ -250,7 +250,7 @@ export async function setNewContactsServer(enabled) {
   }
 }
 
-function readDontDisturbUntil(obj) {
+export function readDontDisturbUntil(obj) {
   if (!obj || typeof obj !== "object") return undefined;
   return (
     obj.dontDisturbUntil ??
