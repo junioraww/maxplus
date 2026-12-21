@@ -341,6 +341,7 @@ pub fn run() {
             commands::fetch_contacts,
             commands::fetch_presence,
             commands::fetch_history,
+            commands::get_chats_list,
             commands::get_by_phone,
             commands::add_contact,
             commands::import_phonebook_contacts,

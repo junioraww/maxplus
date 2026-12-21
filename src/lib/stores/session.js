@@ -8,6 +8,7 @@ const data = writable({
   activeChat: null,
   openedChats: [],
   loaded: false,
+  drift: 0,
 });
 
 export const pendingChatJump = writable(null);
@@ -94,6 +95,10 @@ export async function openChat(rawChatId, jumpTarget = null) {
     data.update(s => ({
       ...s,
       openedChats: [ ...openedChats, chatId ]
+    }));
+  } else if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("maxplus:refresh-chat", {
+      detail: { chatId: String(chatId), reconnected: false }
     }));
   }
 }

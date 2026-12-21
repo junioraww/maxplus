@@ -8,6 +8,7 @@
     afterUpdate,
   } from "svelte";
   import { writable, get } from "svelte/store";
+  import { listen } from "@tauri-apps/api/event";
   import { fly, slide } from "svelte/transition";
   import { registerBackHandler } from "$lib/utils/backButton";
   import { invoke } from "$lib/utils/invoke";
@@ -916,6 +917,12 @@
   onDestroy(() => {
     if (typeof window !== "undefined") {
       window.removeEventListener("e2e-call-handshake", handleCallHandshakeEvent);
+      window.removeEventListener("maxplus:refresh-chat", handleRefreshChatEvent);
+      window.removeEventListener("maxplus:refresh-chats-messages", handleRefreshChatsMessagesEvent);
+    }
+    if (unlistenAppResumed) {
+      unlistenAppResumed();
+      unlistenAppResumed = null;
     }
     window.removeEventListener("mouseup", stopDrag);
     window.removeEventListener("blur", stopDrag);
@@ -1296,11 +1303,88 @@
     window.addEventListener("blur", stopDrag);
     window.addEventListener("focus", handleWindowFocusOrVisible);
     document.addEventListener("visibilitychange", handleWindowFocusOrVisible);
+    window.addEventListener("maxplus:refresh-chat", handleRefreshChatEvent);
+    window.addEventListener("maxplus:refresh-chats-messages", handleRefreshChatsMessagesEvent);
+    listen("app-resumed", () => {
+      syncMissedMessages(false);
+    }).then((fn) => {
+      unlistenAppResumed = fn;
+    }).catch(() => {});
   });
+
+  let unlistenAppResumed = null;
+  let syncingMissed = false;
+
+  function handleRefreshChatEvent(ev) {
+    const targetId = ev?.detail?.chatId;
+    const activeId = chat?.id ?? chatId;
+    if (targetId != null && activeId != null && String(targetId) === String(activeId)) {
+      syncMissedMessages(Boolean(ev?.detail?.reconnected));
+    }
+  }
+
+  function handleRefreshChatsMessagesEvent(ev) {
+    syncMissedMessages(Boolean(ev?.detail?.reconnected));
+  }
+
+  async function syncMissedMessages(reconnected = false) {
+    const activeId = chat?.id ?? chatId;
+    if (syncingMissed || !isMountedReady || !loader || activeId == null) return;
+    syncingMissed = true;
+    try {
+      const drift = Number(sessionGet("drift") || 0);
+      const targetTime = Date.now() + drift;
+      const wasAtBottom = scrollElement
+        ? (scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight) <= 120
+        : false;
+
+      const cached = (await chatCache?.loadMessages(targetTime, BATCH_SIZE)) || [];
+      const existingIds = new Set(($messages || []).map((m) => String(m.id)));
+      const missingFromView = cached.filter((m) => m?.id != null && !existingIds.has(String(m.id)));
+
+      if (missingFromView.length > 0 && loader.all_loaded_newer) {
+        messages.update((curr) => {
+          const map = new Map();
+          for (const m of curr || []) {
+            if (m?.id != null) map.set(String(m.id), m);
+          }
+          for (const m of missingFromView) {
+            if (m?.id != null) map.set(String(m.id), m);
+          }
+          return Array.from(map.values()).sort((a, b) => (a.time || 0) - (b.time || 0));
+        });
+        await loader.decodeMessagesBatch(missingFromView);
+        await tick();
+        virtualScroll.applyPendingHeights($messages);
+        virtualScroll.computeCumulativeHeights($messages);
+        if (wasAtBottom) {
+          scrollToBottom(scrollElement, true);
+        }
+        await updateVisibleMessages();
+      }
+
+      const lastId = chat?.lastMessage?.id != null ? String(chat.lastMessage.id) : null;
+      const hasLastInView = lastId
+        ? ($messages || []).some((m) => String(m.id) === lastId)
+        : true;
+
+      if (reconnected || !hasLastInView) {
+        await loader.loadHistory(true, targetTime, BATCH_SIZE, 0);
+        await updateVisibleMessages();
+        if (wasAtBottom) {
+          scrollToBottom(scrollElement, true);
+        }
+      }
+    } catch {}
+    finally {
+      syncingMissed = false;
+    }
+  }
 
   function handleWindowFocusOrVisible() {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     scrollController?.checkUnreadMessagesOnScroll();
+    syncMissedMessages(false);
   }
 
   let holdSelectTimer = null;

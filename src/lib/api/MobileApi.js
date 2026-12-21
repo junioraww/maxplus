@@ -191,6 +191,9 @@ export default class MobileApi extends BaseAPI {
         const active = chats.filter((c) => isChatInUserList(c, myId));
         currentRealChats.set(active.map((x) => x.id));
       } catch {}
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("maxplus:refresh-chats-messages", { detail: { reconnected: false } }));
+      }
     });
 
     this.unlistenOnline = await listen("session:online", async (event) => {
@@ -205,6 +208,9 @@ export default class MobileApi extends BaseAPI {
         } catch (e) {
           console.error(e);
         }
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("maxplus:refresh-chats-messages", { detail: { reconnected: true } }));
       }
     });
 
@@ -1032,12 +1038,17 @@ export default class MobileApi extends BaseAPI {
     let hasNewCalls = Boolean(snapshot.videoChatHistory);
 
     try {
-      if (snapshot.time) {
+      if (typeof snapshot.serverTimeDelta === "number" && Number.isFinite(snapshot.serverTimeDelta)) {
+        sessionSet("drift", snapshot.serverTimeDelta);
+      } else if (snapshot.time) {
         const offset = Math.ceil(snapshot.time - (Date.now() - rtt / 2));
         sessionSet("drift", offset);
+      } else if (sessionGet("drift") == null) {
+        sessionSet("drift", 0);
       }
 
       const { chats = [], contacts = [], profile, folders, serverConfig: srvCfg, userSettings, presence } = snapshot;
+      this._chatMarker = Number(snapshot.chatMarker || 0);
 
       if (profile?.contact) {
         const fullContact = {
@@ -1243,8 +1254,16 @@ export default class MobileApi extends BaseAPI {
     return res;
   }
 
-  async getMessages(chatId, from_time = Date.now() + sessionGet("drift"), backward = 40, forward = 0) {
+  async getMessages(chatId, from_time = Date.now() + Number(sessionGet("drift") || 0), backward = 40, forward = 0) {
     await this.waitSync();
+
+    let isInteractive = true;
+    try {
+      const account = await getCurrentAccount();
+      if (account?.meta?.presence === false) {
+        isInteractive = false;
+      }
+    } catch {}
 
     const payload = {
       chatId,
@@ -1252,11 +1271,50 @@ export default class MobileApi extends BaseAPI {
         from_time,
         backward,
         forward,
-        interactive: true
+        get_chat: false,
+        get_messages: true,
+        item_type: "REGULAR",
+        interactive: isInteractive
       }
     };
 
     return await invoke("fetch_history", payload);
+  }
+
+  async loadMoreChats(count = 50) {
+    await this.waitSync();
+    if (!this._chatMarker || this._chatMarker <= 0 || this._loadingMoreChats) return [];
+    this._loadingMoreChats = true;
+    try {
+      const res = await invoke("get_chats_list", { marker: Number(this._chatMarker), count: Number(count) });
+      const chats = Array.isArray(res?.chats) ? res.chats : [];
+      this._chatMarker = Number(res?.marker || 0);
+      if (chats.length > 0) {
+        await saveChats(chats).catch(() => {});
+        const myId = get(currentUser);
+        for (const c of chats) {
+          if (c?.id != null) {
+            getChat(c.id).chatInfo.set(c);
+          }
+        }
+        currentRealChats.update((ids) => {
+          const next = new Set((ids || []).map((id) => String(id)));
+          const out = [...(ids || [])];
+          for (const c of chats) {
+            if (c?.id != null && !next.has(String(c.id)) && isChatInUserList(c, myId)) {
+              next.add(String(c.id));
+              out.push(c.id);
+            }
+          }
+          return out;
+        });
+      }
+      return chats;
+    } catch {
+      return [];
+    } finally {
+      this._loadingMoreChats = false;
+    }
   }
 
   async getNewerMessages(chatId, from_time, forward = 40) {

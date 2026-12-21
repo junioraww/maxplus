@@ -54,6 +54,12 @@ pub fn is_daemon_running() -> bool {
 }
 
 pub fn is_background_notifications_enabled() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        if !jni_is_pushless_build() {
+            return false;
+        }
+    }
     BACKGROUND_NOTIFICATIONS_ENABLED.load(Ordering::SeqCst)
 }
 
@@ -326,7 +332,25 @@ pub fn set_app_foreground(in_foreground: bool) {
                         }
                     }
                 } else if in_foreground {
-                    mgr.emit_to_ui("session:foreground", serde_json::json!({}));
+                    let bg_reconnected = if let (Some(lid), Some(root)) =
+                        (mgr.active_local_id_value().await, mgr.resolve_root())
+                    {
+                        if mgr.take_reconnected_while_detached(lid).await {
+                            let snapshot = mgr.build_ui_snapshot(&root, lid).await;
+                            mgr.emit_to_ui(
+                                "session:online",
+                                serde_json::json!({ "reused": true, "snapshot": snapshot }),
+                            );
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if !bg_reconnected {
+                        mgr.emit_to_ui("session:foreground", serde_json::json!({}));
+                    }
                 }
             } else if in_foreground {
                 if is_daemon_running() {

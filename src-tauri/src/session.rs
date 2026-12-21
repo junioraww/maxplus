@@ -32,6 +32,8 @@ struct SessionRuntime {
     folders: Value,
     server_config: Value,
     last_sync_snapshot: Option<Value>,
+    server_time_delta: i64,
+    reconnected_while_ui_detached: bool,
     token_invalid: bool,
 }
 
@@ -948,7 +950,7 @@ impl SessionManager {
                     .get("id")
                     .map(|mid| has_message_at(&paths, key, chat_id, mid, as_i64(msg.get("time"))))
                     .unwrap_or(false);
-                let _ = update_messages_at(&paths, key, chat_id, vec![msg.clone()]);
+                let _ = crate::stores::messages::update_messages_immediate_at(&paths, key, chat_id, vec![msg.clone()]);
                 let info_path = paths.info(chat_id);
                 if !is_edited && !is_comment_push && !info_path.exists() {
                     if let Ok(resp) = client.get_chats(vec![chat_id]).await {
@@ -1128,7 +1130,21 @@ impl SessionManager {
         let paths = Paths::from_root(root, local_id);
 
         let initial_sync_state: SyncState = load_sync_state_at(&paths, key).unwrap_or_default();
-        let (sync_resp, sync2_opt, new_sync_state) = client.sync(Some(initial_sync_state)).await?;
+        let prev_chat_marks: HashMap<i64, (i64, Option<String>)> = load_chats_at(&paths, key)
+            .into_iter()
+            .filter_map(|c| {
+                let cid = as_i64(c.get("id"))?;
+                let evt = as_i64(c.get("lastEventTime")).unwrap_or(0);
+                let lid = id_str(c.get("lastMessage").and_then(|m| m.get("id")));
+                Some((cid, (evt, lid)))
+            })
+            .collect();
+
+        let sync_t0 = chrono::Utc::now().timestamp_millis();
+        let (sync_resp, sync2_opt, mut new_sync_state) =
+            client.sync(Some(initial_sync_state)).await?;
+        let sync_t1 = chrono::Utc::now().timestamp_millis();
+        let sync_local_mid = sync_t0 + (sync_t1 - sync_t0) / 2;
 
         let mut merged = sync_resp.payload;
         if let Some(sync2) = sync2_opt {
@@ -1185,13 +1201,77 @@ impl SessionManager {
 
         let cfg_val = merged.get("config").cloned();
         let mut synced_ids: HashSet<String> = HashSet::new();
-        if let Some(chats_arr) = merged.get("chats").and_then(|v| v.as_array()) {
-            for c in chats_arr {
+        let mut max_chat_event_time: i64 = 0;
+        let mut chats_to_warm: Vec<i64> = Vec::new();
+        let mut record_chat_batch = |batch: &[Value]| {
+            for c in batch {
                 if let Some(id) = id_str(c.get("id")) {
                     synced_ids.insert(id);
                 }
+                if let Some(cid) = as_i64(c.get("id")) {
+                    let evt = as_i64(c.get("lastEventTime")).unwrap_or(0);
+                    if evt > max_chat_event_time {
+                        max_chat_event_time = evt;
+                    }
+                    let last_id = id_str(c.get("lastMessage").and_then(|m| m.get("id")));
+                    let changed = match prev_chat_marks.get(&cid) {
+                        Some((prev_evt, prev_lid)) => evt > *prev_evt || (last_id.is_some() && last_id != *prev_lid),
+                        None => last_id.is_some(),
+                    };
+                    if changed && !chats_to_warm.contains(&cid) {
+                        chats_to_warm.push(cid);
+                    }
+                }
             }
+        };
+
+        if let Some(chats_arr) = merged.get("chats").and_then(|v| v.as_array()) {
+            record_chat_batch(chats_arr);
             let _ = save_chats_at(&paths, key, merge_chat_config(chats_arr.clone(), cfg_val.as_ref()));
+        }
+
+        let mut chat_marker = merged.get("chatMarker").and_then(|v| v.as_i64()).unwrap_or(0);
+        if chat_marker > 0 {
+            for _page in 0..50 {
+                let Ok(page_resp) = client.get_chats_list(chat_marker, 50).await else {
+                    break;
+                };
+                if let Some(page_chats) = page_resp.payload.get("chats").and_then(|v| v.as_array()) {
+                    if !page_chats.is_empty() {
+                        record_chat_batch(page_chats);
+                        let _ = save_chats_at(&paths, key, merge_chat_config(page_chats.clone(), cfg_val.as_ref()));
+                    }
+                }
+                let next_marker = page_resp.payload.get("marker").and_then(|v| v.as_i64()).unwrap_or(0);
+                if next_marker <= 0 || next_marker == chat_marker {
+                    chat_marker = 0;
+                    break;
+                }
+                chat_marker = next_marker;
+            }
+        }
+        if chat_marker == 0 {
+            if max_chat_event_time > new_sync_state.chats_sync {
+                new_sync_state.chats_sync = max_chat_event_time;
+            } else if let Some(t) = merged.get("time").and_then(|v| v.as_i64()) {
+                if t > new_sync_state.chats_sync {
+                    new_sync_state.chats_sync = t;
+                }
+            } else if new_sync_state.chats_sync == 0 {
+                new_sync_state.chats_sync = 1;
+            }
+        }
+
+        let mut warmed_by_login: HashSet<i64> = HashSet::new();
+        if let Some(msgs_obj) = merged.get("messages").and_then(|v| v.as_object()) {
+            for (cid_str, val) in msgs_obj {
+                if let (Ok(cid), Some(arr)) = (cid_str.parse::<i64>(), val.as_array()) {
+                    if !arr.is_empty() {
+                        let _ = update_messages_at(&paths, key, cid, arr.clone());
+                        warmed_by_login.insert(cid);
+                    }
+                }
+            }
         }
         if let Some(ref cfg) = cfg_val {
             apply_config_chats_at(&paths, key, cfg, Some(&synced_ids));
@@ -1217,10 +1297,21 @@ impl SessionManager {
 
         let _ = save_sync_state_at(&paths, key, &new_sync_state);
 
+        let server_time_delta = merged
+            .get("time")
+            .and_then(|v| v.as_i64())
+            .map(|st| st - sync_local_mid)
+            .unwrap_or(0);
+        let ui_attached = self.is_ui_attached();
+
         let mut runtimes = self.runtimes.write().await;
         let rt = runtimes.entry(local_id).or_insert_with(SessionRuntime::new);
         rt.server_user_id = Some(user_id);
         rt.token_invalid = false;
+        rt.server_time_delta = server_time_delta;
+        if !ui_attached {
+            rt.reconnected_while_ui_detached = true;
+        }
         if let Some(presence) = merged.get("presence").and_then(|v| v.as_object()) {
             for (k, v) in presence {
                 rt.presence_map.insert(k.clone(), v.clone());
@@ -1233,6 +1324,39 @@ impl SessionManager {
             rt.server_config = server_cfg;
         }
         rt.last_sync_snapshot = Some(merged.clone());
+        drop(runtimes);
+
+        let warm_targets: Vec<i64> = chats_to_warm
+            .into_iter()
+            .filter(|cid| !warmed_by_login.contains(cid))
+            .take(10)
+            .collect();
+        if !warm_targets.is_empty() {
+            let warm_client = client.clone();
+            let warm_paths = paths.clone();
+            spawn_bg(async move {
+                let from_ts = (chrono::Utc::now().timestamp_millis() + server_time_delta).max(1) as u64;
+                for cid in warm_targets {
+                    if !warm_client.is_connected().await {
+                        break;
+                    }
+                    let mut opts = rumax::models::FetchHistoryOptions::new();
+                    opts.from_time = Some(from_ts);
+                    opts.backward = 40;
+                    opts.forward = 0;
+                    opts.get_chat = false;
+                    opts.get_messages = true;
+                    opts.interactive = presence_val;
+                    if let Ok(resp) = warm_client.fetch_history(cid, Some(opts)).await {
+                        if let Some(msgs) = resp.payload.get("messages").and_then(|v| v.as_array()) {
+                            if !msgs.is_empty() {
+                                let _ = update_messages_at(&warm_paths, key, cid, msgs.clone());
+                            }
+                        }
+                    }
+                }
+            });
+        }
 
         Ok(merged)
     }
@@ -1576,6 +1700,16 @@ impl SessionManager {
         enrich_chats_with_configs(&paths, key, chats)
     }
 
+    pub async fn take_reconnected_while_detached(&self, local_id: u64) -> bool {
+        let mut runtimes = self.runtimes.write().await;
+        if let Some(rt) = runtimes.get_mut(&local_id) {
+            let was = rt.reconnected_while_ui_detached;
+            rt.reconnected_while_ui_detached = false;
+            return was;
+        }
+        false
+    }
+
     pub async fn build_ui_snapshot(&self, root: &PathBuf, local_id: u64) -> Value {
         let key = get_crypto_key(local_id);
         let paths = Paths::from_root(root, local_id);
@@ -1596,6 +1730,9 @@ impl SessionManager {
             .and_then(|s| s.get("profile").cloned())
             .or_else(|| storage.load(paths.self_contact()).map(|c| json!({ "contact": c })));
 
+        let server_time_delta = rt.map(|r| r.server_time_delta).unwrap_or(0);
+        let estimated_server_time = chrono::Utc::now().timestamp_millis() + server_time_delta;
+
         json!({
             "localAccountId": local_id,
             "serverUserId": rt.and_then(|r| r.server_user_id),
@@ -1606,7 +1743,8 @@ impl SessionManager {
             "serverConfig": server_config,
             "userSettings": load_user_settings_at(&paths, key),
             "presence": rt.map(|r| Value::Object(r.presence_map.clone())).unwrap_or_else(|| json!({})),
-            "time": last_sync.and_then(|s| s.get("time").cloned()),
+            "serverTimeDelta": server_time_delta,
+            "time": estimated_server_time,
             "videoChatHistory": last_sync.and_then(|s| s.get("videoChatHistory").cloned()),
         })
     }

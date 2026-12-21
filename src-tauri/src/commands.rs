@@ -184,6 +184,7 @@ delegate_cmd!(leave_group(chat_id: i64) => leave_group(chat_id));
 delegate_cmd!(change_group_profile(chat_id: i64, title: Option<String>, description: Option<String>) => change_group_profile(chat_id, title, description));
 delegate_cmd!(set_chat_photo(chat_id: i64, photo_token: String) => set_chat_photo(chat_id, photo_token));
 delegate_cmd!(fetch_history(chat_id: i64, options: Option<FetchHistoryOptions>) => fetch_history(chat_id, options));
+delegate_cmd!(get_chats_list(marker: i64, count: Option<i64>) => get_chats_list(marker, count.unwrap_or(50)));
 delegate_cmd!(refresh_invite_link(chat_id: i64) => refresh_invite_link(chat_id));
 delegate_cmd!(fetch_group_members(chat_id: i64, count: Option<i64>, marker: Option<i64>) => get_members(chat_id, count.unwrap_or(50), marker));
 delegate_cmd!(search_group_members(chat_id: i64, query: String) => find_members(chat_id, query));
