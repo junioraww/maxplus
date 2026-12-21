@@ -120,11 +120,12 @@ delegate_cmd!(search_chat_messages(chat_id: i64, query: String, count: i32, mark
 #[tauri::command]
 pub async fn get_chats(
     app: AppHandle,
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     chat_ids: Vec<i64>,
 ) -> Result<Value, Value> {
-    let r = state
-        .client()
+    let mgr = crate::session::manager();
+    let (client, captured_local_id) = mgr.active_client_and_local_id();
+    let r = client
         .get_chats(chat_ids)
         .await
         .map_err(|e| e.to_json())?;
@@ -132,8 +133,8 @@ pub async fn get_chats(
     if let Some(chats) = payload.get("chats").and_then(|v| v.as_array()).cloned() {
         if let Ok(dir) = app.path().app_data_dir() {
             let root = crate::stores::resolve_app_root(&dir.to_string_lossy());
-            let enriched = crate::session::manager()
-                .enrich_chats_for_active(&root, chats)
+            let enriched = mgr
+                .enrich_chats_for_account(&root, captured_local_id, chats)
                 .await;
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert("chats".to_string(), Value::Array(enriched));
@@ -486,12 +487,28 @@ pub async fn call_opcode(
 }
 
 #[tauri::command]
-pub async fn logout(_state: State<'_, AppState>) -> Result<Value, Value> {
+pub async fn logout(
+    _state: State<'_, AppState>,
+    account_id: Option<u64>,
+) -> Result<Value, Value> {
     #[cfg(target_os = "android")]
     if crate::bg_ipc::is_ipc_client_active() {
-        return crate::bg_ipc::ipc_call("logout", json!({})).await;
+        return crate::bg_ipc::ipc_call("logout", json!({ "accountId": account_id })).await;
     }
-    crate::session::manager().cmd_logout().await
+    crate::session::manager().cmd_logout(account_id).await
+}
+
+#[tauri::command]
+pub async fn disconnect_account(account_id: u64) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call("disconnect_account", json!({ "accountId": account_id }))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    crate::session::manager().cmd_disconnect_account(account_id).await;
+    Ok(())
 }
 
 #[tauri::command]

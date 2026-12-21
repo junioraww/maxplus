@@ -212,6 +212,11 @@ mod imp {
         }
     }
 
+    fn resolve_bg_account_key(root: &PathBuf, account: u64) -> Result<Option<[u8; 32]>, Value> {
+        crate::stores::accounts::check_account_encryption_at(root, account, None)
+            .map_err(|e| json!({ "error": e }))
+    }
+
     async fn dispatch_bg_command(root: &PathBuf, cmd: &str, args: Value) -> Result<Value, Value> {
         let mgr = crate::session::manager();
 
@@ -310,7 +315,7 @@ mod imp {
                     args.get("chats").cloned().unwrap_or(json!([])),
                 )
                 .map_err(|e| json!({ "error": format!("Invalid chats: {e}") }))?;
-                let key = crate::stores::get_crypto_key(account);
+                let key = resolve_bg_account_key(root, account)?;
                 let paths = crate::stores::Paths::from_root(root, account);
                 tokio::task::spawn_blocking(move || crate::stores::save_chats_at(&paths, key, chats))
                     .await
@@ -323,7 +328,7 @@ mod imp {
                 let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
                 let time = args.get("time").and_then(|v| v.as_i64()).unwrap_or(0);
                 let amount = args.get("amount").and_then(|v| v.as_u64()).unwrap_or(40) as usize;
-                let key = crate::stores::get_crypto_key(account);
+                let key = resolve_bg_account_key(root, account)?;
                 let paths = crate::stores::Paths::from_root(root, account);
                 let msgs = tokio::task::spawn_blocking(move || {
                     crate::stores::messages::load_messages_at(&paths, key, chat_id, time, amount)
@@ -340,7 +345,7 @@ mod imp {
                     args.get("messages").cloned().unwrap_or(json!([])),
                 )
                 .map_err(|e| json!({ "error": format!("Invalid messages: {e}") }))?;
-                let key = crate::stores::get_crypto_key(account);
+                let key = resolve_bg_account_key(root, account)?;
                 let paths = crate::stores::Paths::from_root(root, account);
                 tokio::task::spawn_blocking(move || {
                     crate::stores::messages::update_messages_at(&paths, key, chat_id, messages)
@@ -354,7 +359,7 @@ mod imp {
                 let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
                 let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
                 let message_id = args.get("messageId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let key = crate::stores::get_crypto_key(account);
+                let key = resolve_bg_account_key(root, account)?;
                 let paths = crate::stores::Paths::from_root(root, account);
                 tokio::task::spawn_blocking(move || {
                     crate::stores::messages::mark_message_deleted_at(&paths, key, chat_id, &message_id)
@@ -368,7 +373,7 @@ mod imp {
                 let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
                 let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
                 let message_id = args.get("messageId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let key = crate::stores::get_crypto_key(account);
+                let key = resolve_bg_account_key(root, account)?;
                 let paths = crate::stores::Paths::from_root(root, account);
                 tokio::task::spawn_blocking(move || {
                     crate::stores::messages::remove_message_from_storage_at(&paths, key, chat_id, &message_id)
@@ -407,7 +412,16 @@ mod imp {
                 mgr.active_client().set_token(token).await;
                 Ok(json!("Set"))
             }
-            "logout" => mgr.cmd_logout().await,
+            "logout" => {
+                let account_id = args.get("accountId").and_then(|v| v.as_u64());
+                mgr.cmd_logout(account_id).await
+            }
+            "disconnect_account" => {
+                if let Some(account_id) = args.get("accountId").and_then(|v| v.as_u64()) {
+                    mgr.cmd_disconnect_account(account_id).await;
+                }
+                Ok(Value::Null)
+            }
             "init" => {
                 let identity: rumax::models::Identity = serde_json::from_value(
                     args.get("identity").cloned().unwrap_or(Value::Null),

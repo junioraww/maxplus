@@ -23,6 +23,7 @@ class MediaPipelineHost {
   #activeAudioEffects = false;
   #activePreviewVideo = null;
   #outputCanvas = null;
+  #needsOutputCopy = false;
   #outputProfile = null;
   #snapshotCanvas = null;
   #snapshotCtx = null;
@@ -62,6 +63,9 @@ class MediaPipelineHost {
 
   setOutputCanvas(el) {
     this.#outputCanvas = el;
+    if (el) {
+      this.#needsOutputCopy = true;
+    }
   }
 
   /**
@@ -366,29 +370,31 @@ class MediaPipelineHost {
           source = this.#snapshotCanvas;
         }
         let frameHandled = false;
-        let frameUnchanged = false;
+        let anyHandlerChanged = false;
         for (const plugin of this.#videoPlugins) {
           if (plugin.processVideoFrame) {
             try {
               const res = await plugin.processVideoFrame(source, this.#canvas, this.#ctx);
               if (res === true || res?.handled) {
                 frameHandled = true;
-                if (res?.unchanged) frameUnchanged = true;
+                if (!res?.unchanged) anyHandlerChanged = true;
               } else if (res && res !== source) {
                 source = res;
+                anyHandlerChanged = true;
               }
             } catch {}
           }
         }
         if (!frameHandled && source && source !== this.#canvas) {
-          frameUnchanged = false;
+          anyHandlerChanged = true;
           if (source instanceof HTMLVideoElement || source instanceof HTMLCanvasElement || source instanceof ImageBitmap) {
             try {
               this.#ctx.drawImage(source, 0, 0, this.#canvas.width, this.#canvas.height);
             } catch {}
           }
         }
-        if (this.#outputCanvas && !frameUnchanged) {
+        const frameUnchanged = frameHandled && !anyHandlerChanged;
+        if (this.#outputCanvas && (!frameUnchanged || this.#needsOutputCopy)) {
           if (this.#outputCanvas.width !== this.#canvas.width || this.#outputCanvas.height !== this.#canvas.height) {
             this.#outputCanvas.width = this.#canvas.width;
             this.#outputCanvas.height = this.#canvas.height;
@@ -396,6 +402,7 @@ class MediaPipelineHost {
           const outCtx = this.#outputCanvas.getContext('2d');
           if (outCtx) {
             outCtx.drawImage(this.#canvas, 0, 0);
+            this.#needsOutputCopy = false;
           }
         }
       } finally {

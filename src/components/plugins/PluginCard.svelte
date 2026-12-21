@@ -94,13 +94,15 @@
 
   async function handleUpdateClick() {
     if (!updateInfo || updating) return;
+    const targetUpdate = updateInfo;
+    const pluginName = plugin.manifest?.name || plugin.id;
     updating = true;
     try {
-      const res = await applyPluginUpdate(updateInfo);
+      const res = await applyPluginUpdate(targetUpdate);
       if (res?.backgroundReloadError) {
-        showAlert(`Плагин "${plugin.manifest.name}" обновлен до v${updateInfo.target_version}, но фоновая часть не перезагрузилась: ${res.backgroundReloadError.message}`);
+        showAlert(`Плагин "${pluginName}" обновлен до v${targetUpdate.target_version}, но фоновая часть не перезагрузилась: ${res.backgroundReloadError.message}`);
       } else {
-        showAlert(`Плагин "${plugin.manifest.name}" успешно обновлен до v${updateInfo.target_version}`);
+        showAlert(`Плагин "${pluginName}" успешно обновлен до v${targetUpdate.target_version}`);
       }
     } catch (err) {
       showAlert(err?.message || "Ошибка обновления плагина");

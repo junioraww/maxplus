@@ -934,53 +934,63 @@ export default class MobileApi extends BaseAPI {
 
   async removeAccountOnly(account) {
     const activeUserId = get(currentUser);
-    if (activeUserId && (activeUserId === account?.contact?.id || activeUserId === account?.id)) {
+    const currentAcc = await getCurrentAccount().catch(() => null);
+    const isCurrent =
+      (activeUserId && (activeUserId === account?.contact?.id || activeUserId === account?.id)) ||
+      (currentAcc?.id && currentAcc.id === account?.id);
+
+    await invoke("disconnect_account", { accountId: account.id }).catch(() => {});
+    await removeAccount(account.id);
+
+    if (isCurrent) {
+      await setCurrentAccount(null).catch(() => {});
       this.disconnect();
     }
-    await removeAccount(account.id);
   }
 
   async logoutAccount(account) {
-    const activeUserId = get(currentUser);
-    const isActive = activeUserId && (activeUserId === account?.contact?.id || activeUserId === account?.id);
+    if (account?.encryption && !account?.unlocked) {
+      throw new Error("Account is encrypted and locked");
+    }
 
-    if (isActive) {
-      await setCurrentAccount(null);
-      try {
-        await invoke("logout");
-      } catch (e) {
-        console.error(e);
-      }
-      this.disconnect();
-    } else if (account?.meta?.token && account?.meta?.device) {
-      try {
-        await invoke("init", {
-          token: account.meta.token,
-          identity: account.meta.device,
-        });
-        await invoke("logout");
-      } catch (e) {
-        console.error(e);
-      }
+    const activeUserId = get(currentUser);
+    const currentAcc = await getCurrentAccount().catch(() => null);
+    const isCurrent =
+      (activeUserId && (activeUserId === account?.contact?.id || activeUserId === account?.id)) ||
+      (currentAcc?.id && currentAcc.id === account?.id);
+
+    const res = await invoke("logout", { accountId: account.id });
+    if (res?.error === "account.locked") {
+      throw new Error("Account is encrypted and locked");
     }
 
     await removeAccount(account.id);
+
+    if (isCurrent) {
+      await setCurrentAccount(null).catch(() => {});
+      this.disconnect();
+    }
   }
 
   async logout(userId = get(currentUser), redirect = true) {
-    await setCurrentAccount(null);
+    const currentAcc = await getCurrentAccount().catch(() => null);
+    const wasCurrent = get(currentUser) === userId;
 
     try {
-      await invoke("logout");
+      await invoke("logout", { accountId: currentAcc?.id ?? null });
     } catch (e) {
       console.error(e);
     }
 
-    if (get(currentUser) === userId) this.disconnect();
-
-    if (userId) {
+    if (currentAcc?.id) {
+      await removeAccount(currentAcc.id);
+    } else if (userId) {
       await removeAccountByUserId(userId);
     }
+
+    await setCurrentAccount(null).catch(() => {});
+
+    if (wasCurrent) this.disconnect();
 
     if (redirect) goto("/auth/login");
   }

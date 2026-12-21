@@ -325,6 +325,7 @@ pub fn run() {
             commands::reload_background_plugins,
             commands::call_opcode,
             commands::logout,
+            commands::disconnect_account,
             commands::disconnect,
             commands::send_message,
             commands::add_reaction,

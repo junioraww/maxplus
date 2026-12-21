@@ -101,6 +101,7 @@ pub fn upsert_chat_configs_at(
             let Some(src_obj) = cfg_val.as_object() else {
                 continue;
             };
+            let incoming_ddu = extract_ddu_from_value(cfg_val);
             let entry = current.entry(cid.clone()).or_insert_with(|| json!({}));
             if !entry.is_object() {
                 *entry = json!({});
@@ -108,6 +109,9 @@ pub fn upsert_chat_configs_at(
             if let Some(dst_obj) = entry.as_object_mut() {
                 for (k, v) in src_obj {
                     dst_obj.insert(k.clone(), v.clone());
+                }
+                if let Some(ddu) = incoming_ddu {
+                    dst_obj.insert("dontDisturbUntil".to_string(), ddu);
                 }
             }
         }
@@ -304,6 +308,7 @@ pub fn save_chats_at(
                 .get(&id.to_string())
                 .and_then(extract_ddu_from_value);
             with_chat_info_lock(&path, || {
+                let incoming_ddu = extract_ddu_from_value(&chat);
                 let mut to_save = if let Some(mut existing) = storage.load(&path) {
                     if let Some(existing_obj) = existing.as_object_mut() {
                         if let Some(new_obj) = chat.as_object() {
@@ -320,15 +325,19 @@ pub fn save_chats_at(
                 };
 
                 if let Some(obj) = to_save.as_object_mut() {
-                    let has_top_ddu = obj
-                        .get("dontDisturbUntil")
-                        .map(|v| !v.is_null())
-                        .unwrap_or(false);
-                    if !has_top_ddu {
-                        if let Some(nested) = extract_ddu_from_value(&Value::Object(obj.clone())) {
-                            obj.insert("dontDisturbUntil".to_string(), nested);
-                        } else if let Some(ddu) = cfg_ddu {
-                            obj.insert("dontDisturbUntil".to_string(), ddu);
+                    if let Some(ddu) = incoming_ddu {
+                        obj.insert("dontDisturbUntil".to_string(), ddu);
+                    } else {
+                        let has_top_ddu = obj
+                            .get("dontDisturbUntil")
+                            .map(|v| !v.is_null())
+                            .unwrap_or(false);
+                        if !has_top_ddu {
+                            if let Some(nested) = extract_ddu_from_value(&Value::Object(obj.clone())) {
+                                obj.insert("dontDisturbUntil".to_string(), nested);
+                            } else if let Some(ddu) = cfg_ddu {
+                                obj.insert("dontDisturbUntil".to_string(), ddu);
+                            }
                         }
                     }
                 }
@@ -688,6 +697,40 @@ mod tests {
         let reloaded = load_chats_at(&paths, None);
         assert_eq!(reloaded[0]["dontDisturbUntil"], -1);
         assert_eq!(reloaded[0]["title"], "News Renamed");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn nested_incoming_mute_overrides_stale_top_level_value() {
+        let (base, paths) = temp_paths("nested_override");
+        let mut initial_cfg = Map::new();
+        initial_cfg.insert("-200".to_string(), json!({ "dontDisturbUntil": -1 }));
+        upsert_chat_configs_at(&paths, None, &initial_cfg, false).expect("initial cfg");
+
+        let mut nested_cfg = Map::new();
+        nested_cfg.insert(
+            "-200".to_string(),
+            json!({ "options": { "sound": { "dontDisturbUntil": 0 } } }),
+        );
+        upsert_chat_configs_at(&paths, None, &nested_cfg, false).expect("nested cfg");
+        let configs = load_chat_configs_at(&paths, None);
+        assert_eq!(configs["-200"]["dontDisturbUntil"], 0);
+
+        save_chats_at(
+            &paths,
+            None,
+            vec![json!({ "id": -200i64, "dontDisturbUntil": -1 })],
+        )
+        .expect("initial chat");
+        save_chats_at(
+            &paths,
+            None,
+            vec![json!({ "id": -200i64, "options": { "dontDisturbUntil": 0 } })],
+        )
+        .expect("nested chat update");
+        let chats = load_chats_at(&paths, None);
+        assert_eq!(chats[0]["dontDisturbUntil"], 0);
 
         let _ = std::fs::remove_dir_all(&base);
     }

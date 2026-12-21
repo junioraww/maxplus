@@ -192,7 +192,7 @@
       message: "Вы сможете снова войти в аккаунт в любой момент.",
       confirmText: "Выйти",
       cancelText: "Отмена",
-      confirmDanger: true,
+      isDangerous: true,
     });
     if (!ok) return;
     await $API.logout();
@@ -204,7 +204,7 @@
       message: "Ваш профиль, переписки и контакты будут безвозвратно удалены.",
       confirmText: "Удалить",
       cancelText: "Отмена",
-      confirmDanger: true,
+      isDangerous: true,
     });
     if (!ok) return;
     try {
