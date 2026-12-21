@@ -222,16 +222,15 @@ pub fn merge_single_message(old: &mut Value, message: &Value) {
     }
 }
 
-pub fn load_messages_sync(
-    app: &AppHandle,
-    account: u64,
+pub fn load_messages_at(
+    paths: &Paths,
+    key: Option<[u8; 32]>,
     chat_id: i64,
     time: i64,
     amount: usize,
 ) -> Result<Vec<Value>, String> {
-    let key = crypto_key(app, account);
     let storage = Storage::new(key);
-    let dir = Paths::new(app, account).messages(chat_id);
+    let dir = paths.messages(chat_id);
 
     let mut files = Storage::list(dir);
 
@@ -321,6 +320,18 @@ pub fn load_messages_sync(
     Ok(result)
 }
 
+pub fn load_messages_sync(
+    app: &AppHandle,
+    account: u64,
+    chat_id: i64,
+    time: i64,
+    amount: usize,
+) -> Result<Vec<Value>, String> {
+    let key = crypto_key(app, account);
+    let paths = Paths::new(app, account);
+    load_messages_at(&paths, key, chat_id, time, amount)
+}
+
 #[tauri::command]
 pub async fn load_messages(
     app: AppHandle,
@@ -329,6 +340,16 @@ pub async fn load_messages(
     time: i64,
     amount: usize,
 ) -> Result<Vec<Value>, String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        let res = crate::bg_ipc::ipc_call(
+            "load_messages",
+            json!({ "account": account, "chatId": chat_id, "time": time, "amount": amount }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return serde_json::from_value(res).map_err(|e| e.to_string());
+    }
     tokio::task::spawn_blocking(move || {
         load_messages_sync(&app, account, chat_id, time, amount)
     })
@@ -384,11 +405,38 @@ pub fn has_message_at(
     false
 }
 
+fn persist_chunk(storage: &Storage, path: PathBuf, val: &Value, immediate: bool) {
+    if immediate {
+        let _ = storage.save(path, val);
+    } else {
+        storage.save_coalesced(path, val);
+    }
+}
+
+pub fn update_messages_immediate_at(
+    paths: &Paths,
+    key: Option<[u8; 32]>,
+    chat_id: i64,
+    messages: Vec<Value>,
+) -> Result<(), String> {
+    update_messages_with_mode_at(paths, key, chat_id, messages, true)
+}
+
 pub fn update_messages_at(
     paths: &Paths,
     key: Option<[u8; 32]>,
     chat_id: i64,
     messages: Vec<Value>,
+) -> Result<(), String> {
+    update_messages_with_mode_at(paths, key, chat_id, messages, false)
+}
+
+fn update_messages_with_mode_at(
+    paths: &Paths,
+    key: Option<[u8; 32]>,
+    chat_id: i64,
+    messages: Vec<Value>,
+    immediate: bool,
 ) -> Result<(), String> {
     let storage = Storage::new(key);
     let dir = paths.messages(chat_id);
@@ -455,11 +503,11 @@ pub fn update_messages_at(
                     if let Some(old) = saved.iter_mut().find(|x| x.get("id") == Some(id)) {
                         merge_single_message(old, &message);
                         saved.sort_by_key(|x| x.get("time").and_then(|t| t.as_i64()).unwrap_or(0));
-                        storage.save_coalesced(file.clone(), &Value::Array(saved));
+                        persist_chunk(&storage, file.clone(), &Value::Array(saved), immediate);
                         found = true;
                         break;
                     } else if saved.len() != orig_len {
-                        storage.save_coalesced(file.clone(), &Value::Array(saved));
+                        persist_chunk(&storage, file.clone(), &Value::Array(saved), immediate);
                     }
                 }
             }
@@ -480,11 +528,11 @@ pub fn update_messages_at(
                         if let Some(old) = saved.iter_mut().find(|x| x.get("id") == Some(id)) {
                             merge_single_message(old, &message);
                             saved.sort_by_key(|x| x.get("time").and_then(|t| t.as_i64()).unwrap_or(0));
-                            storage.save_coalesced(file.clone(), &Value::Array(saved));
+                            persist_chunk(&storage, file.clone(), &Value::Array(saved), immediate);
                             found = true;
                             break;
                         } else if saved.len() != orig_len {
-                            storage.save_coalesced(file.clone(), &Value::Array(saved));
+                            persist_chunk(&storage, file.clone(), &Value::Array(saved), immediate);
                         }
                     }
                 }
@@ -516,7 +564,7 @@ pub fn update_messages_at(
                 let take_count = capacity.min(remaining.len());
                 saved.extend_from_slice(&remaining[..take_count]);
                 saved.sort_by_key(|x| x.get("time").and_then(|t| t.as_i64()).unwrap_or(0));
-                storage.save_coalesced(last_file.clone(), &Value::Array(saved));
+                persist_chunk(&storage, last_file.clone(), &Value::Array(saved), immediate);
                 remaining = &remaining[take_count..];
             }
         }
@@ -536,7 +584,7 @@ pub fn update_messages_at(
             let take_count = MAX_CHUNK_MESSAGES.min(remaining.len());
             let chunk_items = &remaining[..take_count];
             let chunk_file = dir.join(format!("1_{}_{:04}", day, next_idx));
-            storage.save_coalesced(chunk_file, &Value::Array(chunk_items.to_vec()));
+            persist_chunk(&storage, chunk_file, &Value::Array(chunk_items.to_vec()), immediate);
             next_idx += 1;
             remaining = &remaining[take_count..];
         }
@@ -563,6 +611,16 @@ pub async fn update_messages(
     chat_id: i64,
     messages: Vec<Value>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call(
+            "update_messages",
+            json!({ "account": account, "chatId": chat_id, "messages": messages }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     tokio::task::spawn_blocking(move || {
         update_messages_sync(&app, account, chat_id, messages)
     })
@@ -605,20 +663,6 @@ where
     Ok(())
 }
 
-fn modify_message_file<F>(
-    app: &AppHandle,
-    account: u64,
-    chat_id: i64,
-    modify: F,
-) -> Result<(), String>
-where
-    F: FnMut(&mut Vec<Value>) -> bool,
-{
-    let key = crypto_key(app, account);
-    let paths = Paths::new(app, account);
-    modify_message_file_at(&paths, key, chat_id, modify)
-}
-
 pub fn mark_message_deleted_at(
     paths: &Paths,
     key: Option<[u8; 32]>,
@@ -658,6 +702,16 @@ pub async fn mark_message_deleted(
     chat_id: i64,
     message_id: String,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call(
+            "mark_message_deleted",
+            json!({ "account": account, "chatId": chat_id, "messageId": message_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     tokio::task::spawn_blocking(move || {
         mark_message_deleted_sync(&app, account, chat_id, &message_id)
     })
@@ -665,13 +719,13 @@ pub async fn mark_message_deleted(
     .map_err(|e| e.to_string())?
 }
 
-pub fn remove_message_from_storage_sync(
-    app: &AppHandle,
-    account: u64,
+pub fn remove_message_from_storage_at(
+    paths: &Paths,
+    key: Option<[u8; 32]>,
     chat_id: i64,
     message_id: &str,
 ) -> Result<(), String> {
-    modify_message_file(app, account, chat_id, |saved| {
+    modify_message_file_at(paths, key, chat_id, |saved| {
         let initial_len = saved.len();
         saved.retain(|msg| {
             let mid = msg.get("id").map(|x| x.to_string().replace('"', ""));
@@ -681,6 +735,17 @@ pub fn remove_message_from_storage_sync(
     })
 }
 
+pub fn remove_message_from_storage_sync(
+    app: &AppHandle,
+    account: u64,
+    chat_id: i64,
+    message_id: &str,
+) -> Result<(), String> {
+    let key = crypto_key(app, account);
+    let paths = Paths::new(app, account);
+    remove_message_from_storage_at(&paths, key, chat_id, message_id)
+}
+
 #[tauri::command]
 pub async fn remove_message_from_storage(
     app: AppHandle,
@@ -688,6 +753,16 @@ pub async fn remove_message_from_storage(
     chat_id: i64,
     message_id: String,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call(
+            "remove_message_from_storage",
+            json!({ "account": account, "chatId": chat_id, "messageId": message_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     tokio::task::spawn_blocking(move || {
         remove_message_from_storage_sync(&app, account, chat_id, &message_id)
     })
@@ -695,15 +770,30 @@ pub async fn remove_message_from_storage(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn clear_local_messages(
-    app: AppHandle,
-    account: u64,
-    chat_id: i64,
-) -> Result<(), String> {
-    let dir = Paths::new(&app, account).messages(chat_id);
+pub fn clear_local_messages_at(paths: &Paths, chat_id: i64) -> Result<(), String> {
+    let dir = paths.messages(chat_id);
     if dir.exists() {
         let _ = fs::remove_dir_all(&dir);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn clear_local_messages(
+    app: AppHandle,
+    account: u64,
+    chat_id: i64,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call(
+            "clear_local_messages",
+            json!({ "account": account, "chatId": chat_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let paths = Paths::new(&app, account);
+    clear_local_messages_at(&paths, chat_id)
 }

@@ -1,4 +1,5 @@
 import { tick } from "svelte";
+import { get as sessionGet } from "$lib/stores/session";
 
 export function isMessageReadOnScreen(rect, containerRect) {
   if (rect.bottom <= containerRect.top) return true;
@@ -546,7 +547,7 @@ export function createChatScrollController(options) {
     const l = loader();
     if (l && !l.all_loaded_newer) {
       l.all_loaded_newer = true;
-      const drift = 0;
+      const drift = Number(sessionGet("drift") || 0);
       await l.loadHistory(true, Date.now() + drift, 40, 0);
       await tick();
     }

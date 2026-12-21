@@ -316,6 +316,7 @@ pub fn crypto_key(app: &AppHandle, account: u64) -> Option<[u8; 32]> {
         .map(|x| x.key)
 }
 
+#[derive(Clone)]
 pub struct Paths {
     pub root: PathBuf,
     pub cache: PathBuf,

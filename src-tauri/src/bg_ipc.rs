@@ -318,6 +318,78 @@ mod imp {
                     .map_err(|e| json!({ "error": e }))?;
                 Ok(Value::Null)
             }
+            "load_messages" => {
+                let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
+                let time = args.get("time").and_then(|v| v.as_i64()).unwrap_or(0);
+                let amount = args.get("amount").and_then(|v| v.as_u64()).unwrap_or(40) as usize;
+                let key = crate::stores::get_crypto_key(account);
+                let paths = crate::stores::Paths::from_root(root, account);
+                let msgs = tokio::task::spawn_blocking(move || {
+                    crate::stores::messages::load_messages_at(&paths, key, chat_id, time, amount)
+                })
+                .await
+                .map_err(|e| json!({ "error": e.to_string() }))?
+                .map_err(|e| json!({ "error": e }))?;
+                Ok(Value::Array(msgs))
+            }
+            "update_messages" => {
+                let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
+                let messages: Vec<Value> = serde_json::from_value(
+                    args.get("messages").cloned().unwrap_or(json!([])),
+                )
+                .map_err(|e| json!({ "error": format!("Invalid messages: {e}") }))?;
+                let key = crate::stores::get_crypto_key(account);
+                let paths = crate::stores::Paths::from_root(root, account);
+                tokio::task::spawn_blocking(move || {
+                    crate::stores::messages::update_messages_at(&paths, key, chat_id, messages)
+                })
+                .await
+                .map_err(|e| json!({ "error": e.to_string() }))?
+                .map_err(|e| json!({ "error": e }))?;
+                Ok(Value::Null)
+            }
+            "mark_message_deleted" => {
+                let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
+                let message_id = args.get("messageId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let key = crate::stores::get_crypto_key(account);
+                let paths = crate::stores::Paths::from_root(root, account);
+                tokio::task::spawn_blocking(move || {
+                    crate::stores::messages::mark_message_deleted_at(&paths, key, chat_id, &message_id)
+                })
+                .await
+                .map_err(|e| json!({ "error": e.to_string() }))?
+                .map_err(|e| json!({ "error": e }))?;
+                Ok(Value::Null)
+            }
+            "remove_message_from_storage" => {
+                let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
+                let message_id = args.get("messageId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let key = crate::stores::get_crypto_key(account);
+                let paths = crate::stores::Paths::from_root(root, account);
+                tokio::task::spawn_blocking(move || {
+                    crate::stores::messages::remove_message_from_storage_at(&paths, key, chat_id, &message_id)
+                })
+                .await
+                .map_err(|e| json!({ "error": e.to_string() }))?
+                .map_err(|e| json!({ "error": e }))?;
+                Ok(Value::Null)
+            }
+            "clear_local_messages" => {
+                let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                let chat_id = args.get("chatId").and_then(|v| v.as_i64()).unwrap_or(0);
+                let paths = crate::stores::Paths::from_root(root, account);
+                tokio::task::spawn_blocking(move || {
+                    crate::stores::messages::clear_local_messages_at(&paths, chat_id)
+                })
+                .await
+                .map_err(|e| json!({ "error": e.to_string() }))?
+                .map_err(|e| json!({ "error": e }))?;
+                Ok(Value::Null)
+            }
             "update_user_settings" => {
                 let settings: HashMap<String, Value> = serde_json::from_value(
                     args.get("settings").cloned().unwrap_or(json!({})),
