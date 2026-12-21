@@ -1,8 +1,9 @@
 use crate::stores::{
-    get_contacts_at, get_crypto_key, has_message_at, load_chats_at, load_sync_state_at,
+    enrich_chats_with_configs, extract_ddu_from_value, get_contacts_at, get_crypto_key,
+    has_message_at, load_chat_configs_at, load_chats_at, load_sync_state_at,
     load_user_settings_at, mark_message_deleted_at, resolve_account_creds_at, resolve_app_root,
-    save_chats_at, save_contact_at, save_sync_state_at, save_user_settings_at, update_messages_at,
-    Paths, Storage,
+    resolve_chat_muted, save_chats_at, save_contact_at, save_sync_state_at, save_user_settings_at,
+    update_chat_info_at, update_messages_at, upsert_chat_configs_at, Paths, Storage,
 };
 use rumax::{Error, MaxClient, SyncState};
 use serde_json::{json, Map, Value};
@@ -121,16 +122,10 @@ pub fn is_notify_when_inactive_at(root: &Path, local_id: u64) -> bool {
 
 #[cfg(not(target_os = "android"))]
 fn is_chat_muted_at(paths: &Paths, key: Option<[u8; 32]>, chat_id: i64) -> bool {
-    let Some(val) = Storage::new(key).load(paths.info(chat_id)) else {
-        return false;
-    };
-    let Some(num) = val.get("dontDisturbUntil").and_then(|v| v.as_i64()) else {
-        return false;
-    };
-    if num == -1 {
-        return true;
-    }
-    num > 0 && num > chrono::Utc::now().timestamp_millis()
+    let info = Storage::new(key).load(paths.info(chat_id));
+    let configs = load_chat_configs_at(paths, key);
+    let cfg = configs.get(&chat_id.to_string());
+    resolve_chat_muted(info.as_ref(), cfg, chrono::Utc::now().timestamp_millis())
 }
 
 fn merge_chat_config(chats: Vec<Value>, config: Option<&Value>) -> Vec<Value> {
@@ -141,14 +136,8 @@ fn merge_chat_config(chats: Vec<Value>, config: Option<&Value>) -> Vec<Value> {
         .into_iter()
         .map(|mut chat| {
             if let Some(chat_cfg) = id_str(chat.get("id")).and_then(|id| config_chats.get(&id)) {
-                let ddu = chat_cfg
-                    .get("dontDisturbUntil")
-                    .or_else(|| chat_cfg.pointer("/chatSettings/dontDisturbUntil"))
-                    .or_else(|| chat_cfg.pointer("/options/sound/dontDisturbUntil"))
-                    .or_else(|| chat.get("dontDisturbUntil"))
-                    .or_else(|| chat.pointer("/chatSettings/dontDisturbUntil"))
-                    .or_else(|| chat.pointer("/options/sound/dontDisturbUntil"))
-                    .cloned();
+                let ddu = extract_ddu_from_value(chat_cfg)
+                    .or_else(|| extract_ddu_from_value(&chat));
                 if let (Some(ddu_val), Some(obj)) = (ddu, chat.as_object_mut()) {
                     obj.insert("dontDisturbUntil".to_string(), ddu_val);
                 }
@@ -158,17 +147,39 @@ fn merge_chat_config(chats: Vec<Value>, config: Option<&Value>) -> Vec<Value> {
         .collect()
 }
 
-fn update_chat_info_at<F>(paths: &Paths, key: Option<[u8; 32]>, chat_id: i64, f: F)
-where
-    F: FnOnce(&mut Map<String, Value>),
-{
-    let storage = Storage::new(key);
-    let info_path = paths.info(chat_id);
-    if let Some(mut chat_obj) = storage.load(&info_path) {
-        if let Some(obj) = chat_obj.as_object_mut() {
-            f(obj);
-            let _ = storage.save(info_path, &chat_obj);
-        }
+fn update_sync_config_hash_at(paths: &Paths, key: Option<[u8; 32]>, hash: &Value) {
+    if hash.is_null() {
+        return;
+    }
+    let mut state: SyncState = load_sync_state_at(paths, key).unwrap_or_default();
+    state.config_hash = Some(hash.clone());
+    let _ = save_sync_state_at(paths, key, &state);
+}
+
+fn apply_config_chats_at(
+    paths: &Paths,
+    key: Option<[u8; 32]>,
+    cfg: &Value,
+    skip_ids: Option<&HashSet<String>>,
+) {
+    let Some(chats_cfg) = cfg.get("chats").and_then(|v| v.as_object()) else {
+        return;
+    };
+    let _ = upsert_chat_configs_at(paths, key, chats_cfg, false);
+    let affected: Vec<Value> = load_chats_at(paths, key)
+        .into_iter()
+        .filter(|c| {
+            id_str(c.get("id"))
+                .map(|id| {
+                    chats_cfg.contains_key(&id)
+                        && !skip_ids.map_or(false, |skip| skip.contains(&id))
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+    if !affected.is_empty() {
+        let updated = merge_chat_config(affected, Some(cfg));
+        let _ = save_chats_at(paths, key, updated);
     }
 }
 
@@ -952,9 +963,10 @@ impl SessionManager {
                         }
                     }
                     if !info_path.exists() {
-                        let _ = Storage::new(key).save(
-                            &info_path,
-                            &json!({ "id": chat_id, "type": "DIALOG" }),
+                        let _ = save_chats_at(
+                            &paths,
+                            key,
+                            vec![json!({ "id": chat_id, "type": "DIALOG" })],
                         );
                     }
                 }
@@ -1018,20 +1030,17 @@ impl SessionManager {
                 }
             }
             134 => {
-                if let Some(cfg) = payload.get("config") {
+                let cfg_opt = payload
+                    .get("config")
+                    .or_else(|| payload.get("chats").map(|_| payload));
+                if let Some(cfg) = cfg_opt {
                     if let Some(user_cfg) = cfg.get("user") {
                         let _ = save_user_settings_at(&paths, key, user_cfg);
                     }
-                    if let Some(chats_cfg) = cfg.get("chats").and_then(|v| v.as_object()) {
-                        let affected: Vec<Value> = load_chats_at(&paths, key)
-                            .into_iter()
-                            .filter(|c| id_str(c.get("id")).map(|id| chats_cfg.contains_key(&id)).unwrap_or(false))
-                            .collect();
-                        let updated = merge_chat_config(affected, Some(cfg));
-                        if !updated.is_empty() {
-                            let _ = save_chats_at(&paths, key, updated);
-                        }
+                    if let Some(hash_val) = cfg.get("hash").or_else(|| payload.get("hash")) {
+                        update_sync_config_hash_at(&paths, key, hash_val);
                     }
+                    apply_config_chats_at(&paths, key, cfg, None);
                 }
             }
             135 => {
@@ -1124,7 +1133,19 @@ impl SessionManager {
         let mut merged = sync_resp.payload;
         if let Some(sync2) = sync2_opt {
             if let (Value::Object(ref mut m1), Value::Object(m2)) = (&mut merged, sync2.payload) {
-                m1.extend(m2);
+                for (k, v) in m2 {
+                    if k == "config" {
+                        if let (Some(Value::Object(ref mut c1)), Value::Object(c2)) =
+                            (m1.get_mut("config"), &v)
+                        {
+                            for (ck, cv) in c2 {
+                                c1.insert(ck.clone(), cv.clone());
+                            }
+                            continue;
+                        }
+                    }
+                    m1.insert(k, v);
+                }
             }
         }
 
@@ -1163,8 +1184,17 @@ impl SessionManager {
         }
 
         let cfg_val = merged.get("config").cloned();
+        let mut synced_ids: HashSet<String> = HashSet::new();
         if let Some(chats_arr) = merged.get("chats").and_then(|v| v.as_array()) {
+            for c in chats_arr {
+                if let Some(id) = id_str(c.get("id")) {
+                    synced_ids.insert(id);
+                }
+            }
             let _ = save_chats_at(&paths, key, merge_chat_config(chats_arr.clone(), cfg_val.as_ref()));
+        }
+        if let Some(ref cfg) = cfg_val {
+            apply_config_chats_at(&paths, key, cfg, Some(&synced_ids));
         }
         if let Some(contacts_arr) = merged.get("contacts").and_then(|v| v.as_array()) {
             for c in contacts_arr {
@@ -1457,6 +1487,95 @@ impl SessionManager {
         self.reset_session_state().await;
     }
 
+    pub async fn cmd_set_chat_mute(
+        &self,
+        root: &Path,
+        chat_id: i64,
+        dont_disturb_until: i64,
+    ) -> Result<Value, Value> {
+        let local_id = (*self.active_local_id.read().await)
+            .or_else(|| {
+                resolve_account_creds_at(root, None)
+                    .ok()
+                    .map(|(lid, _, _, _, _)| lid)
+            })
+            .ok_or_else(|| json!({ "error": "No active account" }))?;
+        let key = get_crypto_key(local_id);
+        let paths = Paths::from_root(root, local_id);
+
+        let existing_configs = load_chat_configs_at(&paths, key);
+        let existing_entry = existing_configs.get(&chat_id.to_string());
+        let fav_index = existing_entry
+            .and_then(|v| v.get("favIndex"))
+            .and_then(|v| v.as_i64());
+        let sound = existing_entry
+            .and_then(|v| v.get("sound"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let vibr = existing_entry
+            .and_then(|v| v.get("vibr"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let led = existing_entry
+            .and_then(|v| v.get("led"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+
+        let client = self.client_for(local_id).unwrap_or_else(|| self.active_client());
+        let resp = client
+            .update_chat_config(chat_id, dont_disturb_until, fav_index, sound, vibr, led)
+            .await
+            .map_err(|e| e.to_json())?;
+
+        let mut cfg_entry = Map::new();
+        cfg_entry.insert("dontDisturbUntil".to_string(), json!(dont_disturb_until));
+        if let Some(fav) = fav_index {
+            cfg_entry.insert("favIndex".to_string(), json!(fav));
+        }
+        cfg_entry.insert("sound".to_string(), json!(sound));
+        cfg_entry.insert("vibr".to_string(), json!(vibr));
+        cfg_entry.insert("led".to_string(), json!(led));
+
+        let mut cfg_map = Map::new();
+        cfg_map.insert(chat_id.to_string(), Value::Object(cfg_entry));
+        let _ = upsert_chat_configs_at(&paths, key, &cfg_map, false);
+
+        if paths.info(chat_id).exists() {
+            update_chat_info_at(&paths, key, chat_id, |obj| {
+                obj.insert("dontDisturbUntil".to_string(), json!(dont_disturb_until));
+            });
+        } else {
+            let _ = save_chats_at(
+                &paths,
+                key,
+                vec![json!({ "id": chat_id, "dontDisturbUntil": dont_disturb_until })],
+            );
+        }
+
+        if let Some(hash_val) = resp
+            .payload
+            .get("hash")
+            .or_else(|| resp.payload.pointer("/config/hash"))
+        {
+            update_sync_config_hash_at(&paths, key, hash_val);
+        }
+
+        Ok(resp.payload)
+    }
+
+    pub async fn enrich_chats_for_active(&self, root: &Path, chats: Vec<Value>) -> Vec<Value> {
+        let Some(local_id) = (*self.active_local_id.read().await).or_else(|| {
+            resolve_account_creds_at(root, None)
+                .ok()
+                .map(|(lid, _, _, _, _)| lid)
+        }) else {
+            return chats;
+        };
+        let key = get_crypto_key(local_id);
+        let paths = Paths::from_root(root, local_id);
+        enrich_chats_with_configs(&paths, key, chats)
+    }
+
     pub async fn build_ui_snapshot(&self, root: &PathBuf, local_id: u64) -> Value {
         let key = get_crypto_key(local_id);
         let paths = Paths::from_root(root, local_id);
@@ -1490,5 +1609,46 @@ impl SessionManager {
             "time": last_sync.and_then(|s| s.get("time").cloned()),
             "videoChatHistory": last_sync.and_then(|s| s.get("videoChatHistory").cloned()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_config_chats_updates_cached_chats_even_when_login_chats_is_empty() {
+        let base = std::env::temp_dir().join(format!("maxplus_session_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let paths = Paths::from_root(&base, 1);
+
+        save_chats_at(
+            &paths,
+            None,
+            vec![json!({ "id": -2001i64, "type": "CHANNEL", "title": "Tech", "dontDisturbUntil": 0 })],
+        )
+        .expect("save initial chat");
+
+        let cfg = json!({
+            "hash": "hash-v2",
+            "chats": {
+                "-2001": { "dontDisturbUntil": -1, "sound": true, "vibr": true, "led": true },
+                "-2002": { "dontDisturbUntil": -1 }
+            }
+        });
+        apply_config_chats_at(&paths, None, &cfg, None);
+        update_sync_config_hash_at(&paths, None, &cfg["hash"]);
+
+        let chats = load_chats_at(&paths, None);
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0]["dontDisturbUntil"], -1);
+
+        let configs = load_chat_configs_at(&paths, None);
+        assert_eq!(configs["-2002"]["dontDisturbUntil"], -1);
+
+        let state: SyncState = load_sync_state_at(&paths, None).expect("sync state");
+        assert_eq!(state.config_hash, Some(json!("hash-v2")));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

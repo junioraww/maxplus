@@ -302,12 +302,21 @@ mod imp {
             "set_chat_mute" => {
                 let chat_id = args.get("chat_id").and_then(|v| v.as_i64()).unwrap_or(0);
                 let dont_disturb_until = args.get("dont_disturb_until").and_then(|v| v.as_i64()).unwrap_or(0);
-                let r = mgr
-                    .active_client()
-                    .set_chat_mute(chat_id, dont_disturb_until)
+                mgr.cmd_set_chat_mute(root, chat_id, dont_disturb_until).await
+            }
+            "save_chats" => {
+                let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                let chats: Vec<Value> = serde_json::from_value(
+                    args.get("chats").cloned().unwrap_or(json!([])),
+                )
+                .map_err(|e| json!({ "error": format!("Invalid chats: {e}") }))?;
+                let key = crate::stores::get_crypto_key(account);
+                let paths = crate::stores::Paths::from_root(root, account);
+                tokio::task::spawn_blocking(move || crate::stores::save_chats_at(&paths, key, chats))
                     .await
-                    .map_err(|e| e.to_json())?;
-                Ok(r.payload)
+                    .map_err(|e| json!({ "error": e.to_string() }))?
+                    .map_err(|e| json!({ "error": e }))?;
+                Ok(Value::Null)
             }
             "update_user_settings" => {
                 let settings: HashMap<String, Value> = serde_json::from_value(

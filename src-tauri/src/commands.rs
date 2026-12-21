@@ -117,7 +117,31 @@ delegate_cmd!(remove_contact_photo(photo_id: u64) => remove_contact_photo(photo_
 delegate_cmd!(search_public(query: String, count: i32, type_: String) => search_public(query, count, type_));
 delegate_cmd!(search_msg(query: String, count: i32, marker: Option<String>) => search_msg(query, count, marker));
 delegate_cmd!(search_chat_messages(chat_id: i64, query: String, count: i32, marker: Option<i64>) => search_chat_messages(chat_id, query, count, marker));
-delegate_cmd!(get_chats(chat_ids: Vec<i64>) => get_chats(chat_ids));
+#[tauri::command]
+pub async fn get_chats(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    chat_ids: Vec<i64>,
+) -> Result<Value, Value> {
+    let r = state
+        .client()
+        .get_chats(chat_ids)
+        .await
+        .map_err(|e| e.to_json())?;
+    let mut payload = r.payload;
+    if let Some(chats) = payload.get("chats").and_then(|v| v.as_array()).cloned() {
+        if let Ok(dir) = app.path().app_data_dir() {
+            let root = crate::stores::resolve_app_root(&dir.to_string_lossy());
+            let enriched = crate::session::manager()
+                .enrich_chats_for_active(&root, chats)
+                .await;
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("chats".to_string(), Value::Array(enriched));
+            }
+        }
+    }
+    Ok(payload)
+}
 delegate_cmd!(get_sessions() => get_sessions());
 delegate_cmd!(close_all_sessions() => close_all_sessions());
 delegate_cmd!(get_photo_upload(count: i64, profile: bool) => get_photo_upload(count, profile));
@@ -278,7 +302,7 @@ delegate_cmd!(get_chat_bot_commands(chat_id: i64) => get_chat_bot_commands(chat_
 delegate_cmd!(suspend_bot(bot_id: u64, value: Option<bool>) => suspend_bot(bot_id, value));
 #[tauri::command]
 pub async fn set_chat_mute(
-    state: State<'_, AppState>,
+    app: AppHandle,
     chat_id: i64,
     dont_disturb_until: i64,
 ) -> Result<Value, Value> {
@@ -290,8 +314,14 @@ pub async fn set_chat_mute(
         )
         .await;
     }
-    let r = state.client().set_chat_mute(chat_id, dont_disturb_until).await.map_err(|e| e.to_json())?;
-    Ok(r.payload)
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| json!({ "error": e.to_string() }))?;
+    let root = crate::stores::resolve_app_root(&dir.to_string_lossy());
+    crate::session::manager()
+        .cmd_set_chat_mute(&root, chat_id, dont_disturb_until)
+        .await
 }
 delegate_cmd!(get_folders(folder_sync: Option<i64>) => get_folders(folder_sync));
 delegate_cmd!(get_folder_by_id(folder_ids: Vec<String>) => get_folder_by_id(folder_ids));

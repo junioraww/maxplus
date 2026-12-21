@@ -382,6 +382,10 @@ impl Paths {
         self.root.join("user_settings")
     }
 
+    pub fn chat_configs(&self) -> PathBuf {
+        self.root.join("chat_configs")
+    }
+
     pub fn folders(&self) -> PathBuf {
         self.root.join("folders")
     }

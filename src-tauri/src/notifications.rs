@@ -358,8 +358,8 @@ pub async fn resolve_push_notification_meta(
                 .and_then(|a| a.first())
             {
                 if can_persist {
-                    let _ = std::fs::create_dir_all(&chat_dir);
-                    let _ = storage.save(&chat_path, c);
+                    let paths = crate::stores::Paths::from_root(&root, local_id);
+                    let _ = crate::stores::save_chats_at(&paths, key, vec![c.clone()]);
                 }
                 chat_title = extract_contact_name(c);
                 chat_avatar_url = extract_avatar_url(c);
@@ -529,10 +529,8 @@ pub fn resolve_contact_info_internal(
                         } else if let Ok(resp) = active_client.get_chats(vec![id]).await {
                             if let Some(chats) = resp.payload.get("chats").and_then(|c| c.as_array()) {
                                 if let Some(c) = chats.first() {
-                                    let storage = crate::stores::Storage::new(key);
-                                    let chat_dir = data_dir_clone.join("chats").join(id.to_string());
-                                    let _ = fs::create_dir_all(&chat_dir);
-                                    let _ = storage.save(chat_dir.join("info"), c);
+                                    let paths = crate::stores::Paths::from_root(&root, local_id);
+                                    let _ = crate::stores::save_chats_at(&paths, key, vec![c.clone()]);
                                     found_name = extract_contact_name(c);
                                     found_url = extract_avatar_url(c);
                                 }
@@ -701,27 +699,17 @@ pub extern "system" fn Java_me_junioraww_max_NotificationHelper_isChatMutedNativ
         let root = crate::stores::resolve_app_root(&rust_app_dir);
         let creds = crate::stores::get_background_creds(&rust_app_dir, account as u64);
         let local_id = creds.as_ref().map(|c| c.0).unwrap_or(0);
-        let chat_info_path = root.join("data").join(local_id.to_string()).join("chats").join(chat_id.to_string()).join("info");
+        let paths = crate::stores::Paths::from_root(&root, local_id);
 
         let key = crate::stores::get_crypto_key(local_id);
-        let storage = crate::stores::Storage::new(key);
-        if let Some(val) = storage.load(&chat_info_path) {
-            if let Some(ddu) = val.get("dontDisturbUntil") {
-                if let Some(num) = ddu.as_i64() {
-                    if num == -1 {
-                        return true;
-                    }
-                    if num > 0 {
-                        let now = chrono::Utc::now().timestamp_millis();
-                        if num > now {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-
-        false
+        let info = crate::stores::Storage::new(key).load(paths.info(chat_id));
+        let configs = crate::stores::load_chat_configs_at(&paths, key);
+        let cfg = configs.get(&chat_id.to_string());
+        crate::stores::resolve_chat_muted(
+            info.as_ref(),
+            cfg,
+            chrono::Utc::now().timestamp_millis(),
+        )
     }));
 
     res.unwrap_or(false)

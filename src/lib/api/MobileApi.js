@@ -1499,16 +1499,18 @@ export default class MobileApi extends BaseAPI {
 
   async setChatMute(chatId, dontDisturbUntil) {
     await this.waitSync();
-    const res = await invoke("set_chat_mute", { chatId, dontDisturbUntil });
-    const chat = getChat(chatId);
-    let updatedChat = null;
-    chat.chatInfo.update((c) => {
-      updatedChat = { ...(c || chat.getInfo() || { id: chatId }), dontDisturbUntil };
-      return updatedChat;
+    const res = await invoke("set_chat_mute", {
+      chatId: Number(chatId),
+      dontDisturbUntil: Number(dontDisturbUntil),
     });
-    if (updatedChat) {
-      await saveChats([updatedChat]);
+    if (!res || res.error || res.type) {
+      throw res || new Error("set_chat_mute failed");
     }
+    const chat = getChat(chatId);
+    chat.chatInfo.update((c) => ({
+      ...(c || chat.getInfo() || { id: chatId }),
+      dontDisturbUntil: Number(dontDisturbUntil),
+    }));
     return res;
   }
 
@@ -2097,7 +2099,7 @@ export default class MobileApi extends BaseAPI {
     if (!chat && !chatId) return null;
     const finalChat = chat || { id: chatId, title, type };
     if (chatId) {
-      getChat(chatId).chatInfo.set(finalChat);
+      getChat(chatId).chatInfo.update((prev) => ({ ...(prev || {}), ...finalChat }));
       await saveChats([finalChat]).catch(() => {});
       currentRealChats.update((x) => [...(x || []).filter((id) => id !== chatId), chatId]);
     }
@@ -2144,7 +2146,7 @@ export default class MobileApi extends BaseAPI {
     const { chat } = response;
 
     currentRealChats.update(chats => [ ...chats, chat.id ]);
-    getChat(chat.id).chatInfo.set(chat);
+    getChat(chat.id).chatInfo.update((prev) => ({ ...(prev || {}), ...chat }));
 
     await saveChats([ chat ]);
 

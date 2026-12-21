@@ -1,7 +1,8 @@
 use tauri::AppHandle;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, RwLock},
 };
 
@@ -12,6 +13,139 @@ pub static CHAT_SETTINGS_CACHE: LazyLock<RwLock<HashMap<(u64, i64), Value>>> =
 
 static CHAT_LOCKS: LazyLock<Mutex<HashMap<(u64, i64), Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+static CHAT_INFO_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn with_chat_info_lock<T>(path: &Path, f: impl FnOnce() -> T) -> T {
+    let lock = {
+        let mut map = CHAT_INFO_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(path.to_path_buf())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
+pub fn extract_ddu_from_value(val: &Value) -> Option<Value> {
+    val.get("dontDisturbUntil")
+        .filter(|v| !v.is_null())
+        .or_else(|| val.pointer("/settings/dontDisturbUntil").filter(|v| !v.is_null()))
+        .or_else(|| val.pointer("/chatSettings/dontDisturbUntil").filter(|v| !v.is_null()))
+        .or_else(|| val.pointer("/options/sound/dontDisturbUntil").filter(|v| !v.is_null()))
+        .or_else(|| val.pointer("/options/dontDisturbUntil").filter(|v| !v.is_null()))
+        .cloned()
+}
+
+pub fn normalize_ddu_i64(val: &Value) -> Option<i64> {
+    let raw = val
+        .as_i64()
+        .or_else(|| val.as_str().and_then(|s| s.trim().parse::<i64>().ok()))?;
+    if raw > 0 && raw < 1_000_000_000_000 {
+        Some(raw.saturating_mul(1000))
+    } else {
+        Some(raw)
+    }
+}
+
+pub fn is_ddu_muted(val: &Value, now_ms: i64) -> bool {
+    let Some(ts) = normalize_ddu_i64(val) else {
+        return false;
+    };
+    ts == -1 || (ts > 0 && ts > now_ms)
+}
+
+pub fn resolve_chat_muted(
+    chat_info: Option<&Value>,
+    chat_cfg: Option<&Value>,
+    now_ms: i64,
+) -> bool {
+    if let Some(ddu) = chat_info.and_then(extract_ddu_from_value) {
+        return is_ddu_muted(&ddu, now_ms);
+    }
+    if let Some(ddu) = chat_cfg.and_then(extract_ddu_from_value) {
+        return is_ddu_muted(&ddu, now_ms);
+    }
+    false
+}
+
+pub fn load_chat_configs_at(paths: &Paths, key: Option<[u8; 32]>) -> Map<String, Value> {
+    let path = paths.chat_configs();
+    with_chat_info_lock(&path, || {
+        Storage::new(key)
+            .load(&path)
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default()
+    })
+}
+
+pub fn upsert_chat_configs_at(
+    paths: &Paths,
+    key: Option<[u8; 32]>,
+    chats_cfg: &Map<String, Value>,
+    replace: bool,
+) -> Result<(), String> {
+    let path = paths.chat_configs();
+    with_chat_info_lock(&path, || {
+        let storage = Storage::new(key);
+        let mut current = if replace {
+            Map::new()
+        } else {
+            storage
+                .load(&path)
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default()
+        };
+        for (cid, cfg_val) in chats_cfg {
+            let Some(src_obj) = cfg_val.as_object() else {
+                continue;
+            };
+            let entry = current.entry(cid.clone()).or_insert_with(|| json!({}));
+            if !entry.is_object() {
+                *entry = json!({});
+            }
+            if let Some(dst_obj) = entry.as_object_mut() {
+                for (k, v) in src_obj {
+                    dst_obj.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        storage.save(&path, &Value::Object(current))
+    })
+}
+
+pub fn enrich_chats_with_configs(
+    paths: &Paths,
+    key: Option<[u8; 32]>,
+    chats: Vec<Value>,
+) -> Vec<Value> {
+    let configs = load_chat_configs_at(paths, key);
+    if configs.is_empty() {
+        return chats;
+    }
+    chats
+        .into_iter()
+        .map(|mut chat| {
+            let cid = chat.get("id").and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_i64().map(|n| n.to_string()))
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            });
+            if let Some(id) = cid {
+                if let Some(cfg) = configs.get(&id) {
+                    if let Some(ddu) = extract_ddu_from_value(cfg) {
+                        if let Some(obj) = chat.as_object_mut() {
+                            obj.insert("dontDisturbUntil".to_string(), ddu);
+                        }
+                    }
+                }
+            }
+            chat
+        })
+        .collect()
+}
 
 pub fn with_chat_settings_lock<T>(account: u64, chat_id: i64, f: impl FnOnce() -> T) -> T {
     let lock = {
@@ -156,6 +290,7 @@ pub fn save_chats_at(
     chats: Vec<Value>,
 ) -> Result<(), String> {
     let storage = Storage::new(key);
+    let chat_configs = load_chat_configs_at(paths, key);
 
     for chat in chats {
         let chat_id = chat.get("id").and_then(|v| {
@@ -165,25 +300,60 @@ pub fn save_chats_at(
 
         if let Some(id) = chat_id {
             let path = paths.info(id);
-            let to_save = if let Some(mut existing) = storage.load(&path) {
-                if let Some(existing_obj) = existing.as_object_mut() {
-                    if let Some(new_obj) = chat.as_object() {
-                        for (k, v) in new_obj {
-                            existing_obj.insert(k.clone(), v.clone());
+            let cfg_ddu = chat_configs
+                .get(&id.to_string())
+                .and_then(extract_ddu_from_value);
+            with_chat_info_lock(&path, || {
+                let mut to_save = if let Some(mut existing) = storage.load(&path) {
+                    if let Some(existing_obj) = existing.as_object_mut() {
+                        if let Some(new_obj) = chat.as_object() {
+                            for (k, v) in new_obj {
+                                existing_obj.insert(k.clone(), v.clone());
+                            }
                         }
+                        Value::Object(existing_obj.clone())
+                    } else {
+                        chat
                     }
-                    Value::Object(existing_obj.clone())
                 } else {
                     chat
+                };
+
+                if let Some(obj) = to_save.as_object_mut() {
+                    let has_top_ddu = obj
+                        .get("dontDisturbUntil")
+                        .map(|v| !v.is_null())
+                        .unwrap_or(false);
+                    if !has_top_ddu {
+                        if let Some(nested) = extract_ddu_from_value(&Value::Object(obj.clone())) {
+                            obj.insert("dontDisturbUntil".to_string(), nested);
+                        } else if let Some(ddu) = cfg_ddu {
+                            obj.insert("dontDisturbUntil".to_string(), ddu);
+                        }
+                    }
                 }
-            } else {
-                chat
-            };
-            storage.save(path, &to_save)?;
+                storage.save(&path, &to_save)
+            })?;
         }
     }
 
     Ok(())
+}
+
+pub fn update_chat_info_at<F>(paths: &Paths, key: Option<[u8; 32]>, chat_id: i64, f: F)
+where
+    F: FnOnce(&mut Map<String, Value>),
+{
+    let path = paths.info(chat_id);
+    with_chat_info_lock(&path, || {
+        let storage = Storage::new(key);
+        if let Some(mut chat_obj) = storage.load(&path) {
+            if let Some(obj) = chat_obj.as_object_mut() {
+                f(obj);
+                let _ = storage.save(&path, &chat_obj);
+            }
+        }
+    });
 }
 
 pub fn load_chats_at(paths: &Paths, key: Option<[u8; 32]>) -> Vec<Value> {
@@ -247,6 +417,16 @@ pub async fn save_chats(
     account: u64,
     chats: Vec<Value>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::bg_ipc::ipc_call(
+            "save_chats",
+            json!({ "account": account, "chats": chats }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     tokio::task::spawn_blocking(move || {
         let key = crate::stores::accounts::check_account_encryption(&app, account)?;
         save_chats_at(&Paths::new(&app, account), key, chats)
@@ -424,4 +604,91 @@ pub async fn set_chat_settings(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_paths(tag: &str) -> (PathBuf, Paths) {
+        let base = std::env::temp_dir().join(format!(
+            "maxplus_chats_test_{tag}_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let paths = Paths::from_root(&base, 1);
+        (base, paths)
+    }
+
+    #[test]
+    fn resolve_chat_muted_handles_all_formats_and_config_fallback() {
+        let now = 1_700_000_000_000i64;
+        assert!(resolve_chat_muted(Some(&json!({ "dontDisturbUntil": -1 })), None, now));
+        assert!(resolve_chat_muted(Some(&json!({ "dontDisturbUntil": "-1" })), None, now));
+        assert!(!resolve_chat_muted(Some(&json!({ "dontDisturbUntil": 0 })), None, now));
+        assert!(!resolve_chat_muted(
+            Some(&json!({ "dontDisturbUntil": now - 1000 })),
+            None,
+            now
+        ));
+        assert!(resolve_chat_muted(
+            Some(&json!({ "dontDisturbUntil": now + 60_000 })),
+            None,
+            now
+        ));
+        assert!(resolve_chat_muted(
+            Some(&json!({ "dontDisturbUntil": (now / 1000) + 60 })),
+            None,
+            now
+        ));
+        assert!(resolve_chat_muted(
+            Some(&json!({ "options": { "sound": { "dontDisturbUntil": -1 } } })),
+            None,
+            now
+        ));
+        assert!(resolve_chat_muted(
+            Some(&json!({ "id": -100, "type": "CHANNEL" })),
+            Some(&json!({ "dontDisturbUntil": -1 })),
+            now
+        ));
+        assert!(resolve_chat_muted(
+            None,
+            Some(&json!({ "dontDisturbUntil": -1 })),
+            now
+        ));
+    }
+
+    #[test]
+    fn uncached_channel_inherits_mute_from_persisted_chat_configs() {
+        let (base, paths) = temp_paths("uncached_inherit");
+        let mut cfg_map = Map::new();
+        cfg_map.insert(
+            "-100555".to_string(),
+            json!({ "dontDisturbUntil": -1, "sound": false, "vibr": false, "led": false }),
+        );
+        upsert_chat_configs_at(&paths, None, &cfg_map, false).expect("upsert chat_configs");
+
+        save_chats_at(
+            &paths,
+            None,
+            vec![json!({ "id": -100555i64, "type": "CHANNEL", "title": "News" })],
+        )
+        .expect("save_chats_at");
+
+        let loaded = load_chats_at(&paths, None);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0]["dontDisturbUntil"], -1);
+
+        save_chats_at(
+            &paths,
+            None,
+            vec![json!({ "id": -100555i64, "title": "News Renamed" })],
+        )
+        .expect("save_chats_at 135");
+        let reloaded = load_chats_at(&paths, None);
+        assert_eq!(reloaded[0]["dontDisturbUntil"], -1);
+        assert_eq!(reloaded[0]["title"], "News Renamed");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
