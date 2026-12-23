@@ -63,8 +63,6 @@ const KNOWN_MOUNT_POINTS = new Set([
 ]);
 
 const ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
-const MAX_FILE_BYTES = 131072;
-const MAX_WASM_BYTES = 6 * 1024 * 1024;
 
 export class PluginLoadError extends Error {
   constructor(code, message) {
@@ -131,22 +129,6 @@ export function validateManifest(manifest, files) {
 
   if (manifest.updateUrl && (typeof manifest.updateUrl !== 'string' || !/^https?:\/\//i.test(manifest.updateUrl))) {
     throw new PluginLoadError('INVALID_MANIFEST', 'Plugin updateUrl must be a valid HTTP/HTTPS URL');
-  }
-
-  for (const [path, content] of files.entries()) {
-    const isWasm = path.toLowerCase().endsWith('.wasm');
-    const limit = isWasm ? MAX_WASM_BYTES : MAX_FILE_BYTES;
-    let byteLen = content.length;
-    if (isWasm && typeof content === 'string') {
-      const prefix = 'data:application/wasm;base64,';
-      const b64 = content.startsWith(prefix) ? content.slice(prefix.length) : content;
-      const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
-      byteLen = Math.floor((b64.length * 3) / 4) - padding;
-    }
-    if (byteLen > limit) {
-      const limitLabel = isWasm ? '6 MB' : '128 KB';
-      throw new PluginLoadError('SIZE_EXCEEDED', `File "${path}" exceeds ${limitLabel} limit`);
-    }
   }
 
   return true;
