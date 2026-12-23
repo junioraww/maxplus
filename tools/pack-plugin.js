@@ -51,10 +51,6 @@ function addFile(relPath) {
   }
   const stat = statSync(fullPath);
   const content = readFileSync(fullPath);
-  if (content.length > 131072) {
-    console.error(`File exceeds 128 KB limit: ${relPath} (${content.length} bytes)`);
-    process.exit(1);
-  }
   zip.file(relPath, content, { date: stat.mtime });
 }
 

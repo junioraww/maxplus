@@ -27,7 +27,7 @@ test.describe("WASM & Modular Crypto Plugin System", () => {
     CryptoPluginRegistry.resetUiPrefs();
   });
 
-  test("validateManifest allows large .wasm files while keeping 128 KB limit on .js", () => {
+  test("validateManifest allows large .wasm and .js files without client-side size limits", () => {
     const manifest = {
       id: "dev.test.sizecheck",
       name: "Size Check",
@@ -37,17 +37,12 @@ test.describe("WASM & Modular Crypto Plugin System", () => {
     };
 
     const bigWasmDataUri =
-      "data:application/wasm;base64," + Buffer.alloc(200 * 1024, 0x41).toString("base64");
-    const okFiles = new Map([
-      ["main.js", "export function setup() {}"],
+      "data:application/wasm;base64," + Buffer.alloc(7 * 1024 * 1024, 0x41).toString("base64");
+    const bigFiles = new Map([
+      ["main.js", "x".repeat(2 * 1024 * 1024)],
       ["codec.wasm", bigWasmDataUri],
     ]);
-    expect(validateManifest(manifest, okFiles)).toBe(true);
-
-    const bigJsFiles = new Map([
-      ["main.js", "x".repeat(150 * 1024)],
-    ]);
-    expect(() => validateManifest(manifest, bigJsFiles)).toThrow(PluginLoadError);
+    expect(validateManifest(manifest, bigFiles)).toBe(true);
   });
 
   test("ctx.loadWasm + WASM obfuscator works end-to-end with packet bytes and single-IPC batchDecrypt", async () => {
