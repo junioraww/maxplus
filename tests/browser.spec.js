@@ -151,6 +151,21 @@ test.describe("Browser Desktop Mode", () => {
     await page.goto("/");
     await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
 
+    const railMenuBtn = page.locator(".rail-menu-btn");
+    if (await railMenuBtn.isVisible()) {
+      await railMenuBtn.click();
+      const drawer = page.locator(".navigation-drawer");
+      await expect(drawer).toBeVisible();
+      await drawer.locator(".drawer-nav-item[data-nav-id='calls']").click();
+      await expect(drawer).toBeHidden();
+
+      await railMenuBtn.click();
+      await expect(drawer).toBeVisible();
+      await drawer.locator(".drawer-nav-item[data-nav-id='chats']").click();
+      await expect(page.locator(".chat-list-inner").first()).toBeVisible();
+      return;
+    }
+
     const options = page.locator(".panel .option");
     await expect(options.first()).toBeVisible();
 

@@ -6,6 +6,7 @@
   import { getDialogPeerId, isChatBot, isServiceAccount, getChatDisplayTitle } from "$lib/utils/chatMeta";
   import { getAttachText, getSystemText } from "$lib/utils/attachs";
   import Session, { openChat, openProfile, get as sessionGet } from "$lib/stores/session";
+  import { adaptiveLayout, isSplitMode } from "$lib/stores/adaptiveLayout";
   import { getChat } from "$lib/stores/messages";
   import { isChatMuted } from "$lib/utils/notifications";
   import { getMountStore } from "$lib/plugins/mount-registry";
@@ -32,6 +33,7 @@
 
   export let chat;
   export let replace;
+  export let compact = false;
   export let isSelected = false;
   export let selectionMode = false;
 
@@ -333,6 +335,14 @@
 
   $: isSavedMessages = (currentChat?.id === 0 || chat?.id === 0);
   $: isEmptySavedMessages = isSavedMessages && !hasText && !attaches && !shownMessage?.time && !hasDraft && !activeTyping;
+  $: isCompact = Boolean(compact);
+  $: isActiveChat = Boolean(
+    $isSplitMode &&
+    !selectionMode &&
+    $Session?.openedChats?.length > 0 &&
+    String($Session.openedChats[$Session.openedChats.length - 1]) === String(chat?.id)
+  );
+  $: avatarSize = isCompact ? 48 : ($adaptiveLayout.chatListDensity === "compact" ? 46 : 56);
 
   let pressTimer = null;
   let isLongPress = false;
@@ -429,7 +439,10 @@
 <div
   class="chat-item"
   class:selected={isSelected}
+  class:active-chat={isActiveChat}
+  class:compact={isCompact}
   class:pinned={resolvedPinned}
+  title={isCompact ? title : undefined}
   on:mousedown={handleMouseDown}
   on:mousemove={handleMouseMove}
   on:mouseup={handleMouseUp}
@@ -441,7 +454,9 @@
 >
   <div
     class="avatar-click-area"
-    on:click|stopPropagation={() => {
+    on:click={(e) => {
+      if (isCompact) return;
+      e.stopPropagation();
       if (selectionMode) {
         handleClick();
         return;
@@ -455,20 +470,32 @@
       }
     }}
   >
-    {#each $pluginChatLeadings as item (item.id)}
-      <PluginMountSlot {item} context={{ chat: currentChat, chatId: chat?.id }} className="plugin-mount-inline plugin-chat-leading" />
-    {/each}
+    {#if !isCompact}
+      {#each $pluginChatLeadings as item (item.id)}
+        <PluginMountSlot {item} context={{ chat: currentChat, chatId: chat?.id }} className="plugin-mount-inline plugin-chat-leading" />
+      {/each}
+    {/if}
     <Avatar
       chat={currentChat}
       title={title}
       contactId={peerId}
-      size={56}
+      size={avatarSize}
       {selectionMode}
       {isSelected}
-      allowStories={!selectionMode}
+      allowStories={!selectionMode && !isCompact}
     />
+    {#if isCompact && unread > 0}
+      <span class="compact-badge font-title" class:muted={muted}>
+        {unread > 99 ? "99+" : unread}
+      </span>
+    {:else if isCompact && (unreadMentions > 0 || unreadReactions > 0)}
+      <span class="compact-badge font-title" class:muted={muted}>
+        {unreadMentions > 0 ? "@" : "•"}
+      </span>
+    {/if}
   </div>
 
+  {#if !isCompact}
   <div class="content">
     <div class="row top">
       <div class="title-wrap">
@@ -601,6 +628,7 @@
       {/if}
     </div>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -608,8 +636,8 @@
     display: flex;
     align-items: center;
     flex-shrink: 0;
-    min-height: 74px;
-    padding: 9px 12px;
+    min-height: var(--chat-item-min-height, 74px);
+    padding: var(--chat-item-padding, 9px 12px);
     box-sizing: border-box;
     cursor: pointer;
     transition: background-color 0.15s ease;
@@ -630,8 +658,32 @@
     background-color: var(--bg-pinned-chat-hover, #26282e);
   }
 
+  .chat-item.active-chat {
+    background-color: var(--chat-item-active-bg, var(--accent-subtle));
+  }
+
+  .chat-item.active-chat:hover {
+    background-color: var(--chat-item-active-hover, var(--accent-subtle-hover));
+  }
+
   .chat-item.selected {
     background-color: var(--accent-subtle);
+  }
+
+  .chat-item.compact {
+    justify-content: center;
+    padding: 8px 6px;
+    min-height: 66px;
+    gap: 0;
+  }
+
+  :global(:root[data-chat-density="compact"]) .chat-item:not(.compact) .content {
+    gap: 2px;
+  }
+
+  :global(:root[data-chat-density="compact"]) .chat-item:not(.compact) .preview {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
   }
 
   .avatar-click-area {
@@ -642,6 +694,34 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    position: relative;
+  }
+
+  .compact-badge {
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background-color: var(--badge-unread);
+    color: var(--accent-contrast);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 17px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border: 1.5px solid var(--bg-panel);
+    z-index: var(--z-panel);
+    font-feature-settings: "tnum";
+  }
+
+  .compact-badge.muted {
+    background-color: var(--bg-pill);
+    color: var(--text-secondary);
   }
 
   .avatar-click-area:hover {

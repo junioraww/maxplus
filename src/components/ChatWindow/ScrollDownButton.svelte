@@ -48,7 +48,7 @@
 
 <style>
   .scroll-down-container {
-    position: fixed;
+    position: absolute;
     bottom: calc(80px + var(--safe-bottom, 0px) + var(--keyboard-inset, 0px));
     right: 10px;
     width: 55px;

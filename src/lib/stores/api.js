@@ -27,6 +27,7 @@ import {
 import { openLockScreen } from "$lib/stores/lockScreen";
 import { initCamouflageOnStartup, isCamouflageLocked } from "$lib/camouflage/store";
 import { setStoriesCurrentUserId } from "$lib/stores/stories";
+import { syncFoldersAccount } from "$lib/stores/foldersState";
 import { resetImageCaches } from "$lib/utils/images";
 import { clearCachingUtils } from "$lib/utils/caching";
 
@@ -38,6 +39,7 @@ export default writable(API);
 
 currentUser.subscribe(async userId => {
   setStoriesCurrentUserId(userId);
+  syncFoldersAccount(userId);
   clearCachingUtils();
   const curAcc = await Accounts.getCurrentAccount().catch(() => null);
   if (curAcc?.id) {

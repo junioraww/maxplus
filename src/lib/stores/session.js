@@ -3,6 +3,7 @@ import API from "$lib/stores/api";
 import { saveChats, getChat } from "$lib/stores/messages";
 import { showAlert } from "$lib/utils/alert";
 import { openScreen, openDrawer, openSheet, openDialog, openViewer, dismissLayer } from "$lib/services/layerManager";
+import { isSplitMode } from "$lib/stores/adaptiveLayout";
 
 const data = writable({
   activeChat: null,
@@ -77,7 +78,10 @@ export async function openChat(rawChatId, jumpTarget = null) {
     saveChats([updatedChat]).catch(() => {});
   }
 
-  if (openedChats.findIndex(id => String(id) === String(chatId)) === -1) {
+  const existingIndex = openedChats.findIndex(id => String(id) === String(chatId));
+  const isTopActive = existingIndex !== -1 && existingIndex === openedChats.length - 1;
+
+  if (!isTopActive) {
     let chat = chatEntry.getInfo();
 
     if (!chat) {
@@ -92,11 +96,20 @@ export async function openChat(rawChatId, jumpTarget = null) {
       await saveChats([ info ]);
     }
 
-    data.update(s => ({
-      ...s,
-      openedChats: [ ...openedChats, chatId ]
-    }));
+    const splitActive = getStoreValue(isSplitMode);
+    data.update(s => {
+      const cur = Array.isArray(s.openedChats) ? s.openedChats : [];
+      const nextOpened = splitActive
+        ? [ chatId ]
+        : [ ...cur.filter(id => String(id) !== String(chatId)), chatId ];
+      return {
+        ...s,
+        activeChat: chatId,
+        openedChats: nextOpened,
+      };
+    });
   } else if (typeof window !== "undefined") {
+    data.update(s => ({ ...s, activeChat: chatId }));
     window.dispatchEvent(new CustomEvent("maxplus:refresh-chat", {
       detail: { chatId: String(chatId), reconnected: false }
     }));
@@ -105,9 +118,13 @@ export async function openChat(rawChatId, jumpTarget = null) {
 
 export function closeChat(chatId) {
   return data.update(session => {
-    const idx = session.openedChats.findIndex(id => String(id) === String(chatId));
-    if (idx !== -1) session.openedChats.splice(idx, 1);
-    return session;
+    const cur = Array.isArray(session.openedChats) ? session.openedChats : [];
+    const nextOpened = cur.filter(id => String(id) !== String(chatId));
+    return {
+      ...session,
+      openedChats: nextOpened,
+      activeChat: nextOpened.length > 0 ? nextOpened[nextOpened.length - 1] : null,
+    };
   });
 }
 

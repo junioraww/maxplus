@@ -21,6 +21,8 @@
 
   export let pages = [];
   export let active = 0;
+  export let isSplitMode = false;
+  export let isCompact = false;
 
   let isEditing = false;
   let draggingIndex = null;
@@ -194,7 +196,12 @@
   <div class="edit-backdrop" on:click={exitEditing} transition:fade={{ duration: 180 }}></div>
 {/if}
 
-<div class="panel-container" class:editing={isEditing}>
+<div
+  class="panel-container"
+  class:editing={isEditing}
+  class:split-mode={isSplitMode}
+  class:compact={isSplitMode && isCompact}
+>
   {#if $effectiveSnowConfig.active && $effectiveSnowConfig.scope === "everywhere" && !isEditing && $Session.openedChats.length === 0}
     <SnowDriftBar surface="panel" />
   {/if}
@@ -330,6 +337,56 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+  }
+
+  .panel-container.split-mode {
+    position: relative;
+    bottom: auto;
+    left: auto;
+    width: 100%;
+    flex-shrink: 0;
+  }
+
+  .panel-container.split-mode .panel {
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .panel-container.compact .panel {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    height: auto;
+    padding: 6px 4px calc(6px + var(--safe-bottom, 0px));
+    gap: 2px;
+  }
+
+  .panel-container.compact .option-wrapper {
+    height: 36px;
+    max-width: none;
+  }
+
+  .panel-container.compact .label {
+    display: none;
+  }
+
+  .panel-container.compact .icon-box {
+    width: 22px;
+    height: 22px;
+  }
+
+  .panel-container.compact .nav-icon,
+  .panel-container.compact .plugin-tab-svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .panel-container.compact .nav-badge {
+    top: -5px;
+    left: 10px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 14px;
   }
 
   .panel-container.editing {

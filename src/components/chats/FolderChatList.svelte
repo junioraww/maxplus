@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import ChatItem from "./ChatItem.svelte";
+  import { isSplitMode, isCompactLeft } from "$lib/stores/adaptiveLayout";
 
   export let chats = [];
   export let isSelectionMode = false;
@@ -308,6 +309,7 @@
     {#each visibleChats as chat (chat.id)}
       <ChatItem
         {chat}
+        compact={$isCompactLeft && $isSplitMode}
         selectionMode={isSelectionMode}
         isSelected={selectedChats.has(chat.id)}
         isPinned={chat.isPinned}
@@ -321,20 +323,22 @@
       <div bind:this={sentinelEl} class="scroll-sentinel"></div>
     {/if}
 
-    <div class="chat-list-bottom-actions">
-      <button class="bottom-action-item" on:click={() => dispatch("findContact")}>
-        <div class="action-icon-wrap">
-          <img src="/icons/phone.svg" width="24" height="24" alt="" class="theme-icon" />
-        </div>
-        <span class="action-label">Найти по номеру телефона</span>
-      </button>
-      <button class="bottom-action-item" on:click={() => dispatch("inviteLink")}>
-        <div class="action-icon-wrap">
-          <img src="/icons/link.svg" width="24" height="24" alt="" class="theme-icon" />
-        </div>
-        <span class="action-label">Пригласить по ссылке</span>
-      </button>
-    </div>
+    {#if !($isCompactLeft && $isSplitMode)}
+      <div class="chat-list-bottom-actions">
+        <button class="bottom-action-item" on:click={() => dispatch("findContact")}>
+          <div class="action-icon-wrap">
+            <img src="/icons/phone.svg" width="24" height="24" alt="" class="theme-icon" />
+          </div>
+          <span class="action-label">Найти по номеру телефона</span>
+        </button>
+        <button class="bottom-action-item" on:click={() => dispatch("inviteLink")}>
+          <div class="action-icon-wrap">
+            <img src="/icons/link.svg" width="24" height="24" alt="" class="theme-icon" />
+          </div>
+          <span class="action-label">Пригласить по ссылке</span>
+        </button>
+      </div>
+    {/if}
   {/if}
 </div>
 
