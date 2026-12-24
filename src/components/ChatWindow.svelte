@@ -141,6 +141,7 @@
   const pluginChatFooter = getMountStore("chat:footer");
 
   export let chatId;
+  export let isSplitMode = false;
   let prevActiveChatId = null;
   let e2eLayerId = null;
 
@@ -426,6 +427,7 @@
     }
     unregisterBack();
     clearSelection();
+    scrollController?.saveCurrentPosition();
     scrollController?.destroy();
     virtualScroll.destroy();
   });
@@ -2473,7 +2475,7 @@
   class:is-selecting={$isSelecting || isDragSelecting}
   style={`${swipeStyle || ""}${activeBgBubbleStyle}`}
   use:swipeToClose={{
-    canSwipe: () => !viewerOpen && !dropoutActiveAt && !isClosingBySwipe,
+    canSwipe: () => !isSplitMode && !viewerOpen && !dropoutActiveAt && !isClosingBySwipe,
     onClose: handleCloseChat,
     onStateChange: (state) => {
       currentDragX = state.currentDragX;
@@ -3239,7 +3241,7 @@
 
   /* Channel Mute FAB (1-to-1 with MAX i3d.java / y7d.java) */
   .channel-mute-fab {
-    position: fixed;
+    position: absolute;
     left: 12px;
     bottom: calc(16px + var(--safe-bottom, 0px));
     width: 48px;

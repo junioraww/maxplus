@@ -14,6 +14,19 @@
   import { activeMedia } from "$lib/stores/mediaPlayback";
   import { panelSlider } from "$lib/utils/panelSlider";
   import { getDialogPeerId } from "$lib/utils/chatMeta";
+  import { adaptiveLayout, showFoldersRail, isCompactLeft, updateLayoutPrefs } from "$lib/stores/adaptiveLayout";
+  import {
+    registerFoldersHandlers,
+    updateFoldersSnapshot,
+    flushPendingFolderActions,
+    resetFoldersSnapshot,
+  } from "$lib/stores/foldersState";
+  import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
+  import { openNavigationDrawer } from "$lib/services/navigationDrawer";
+  import CompactFolderMenu from "$components/chats/CompactFolderMenu.svelte";
+
+  const pluginChatListHeader = getMountStore("chat-list:header");
 
   let storiesTrayEl;
   let isStoriesExpanded = true;
@@ -50,7 +63,7 @@
   import { debounce } from "$lib/utils/debounce";
   import { registerBackHandler } from "$lib/utils/backButton";
   import Session, { openChat, openStartConversation, openContactsModal, openFolderEdit, openContactAdd, showConfirm } from "$lib/stores/session";
-  import { openScreen } from "$lib/services/layerManager";
+  import { openScreen, openDropout } from "$lib/services/layerManager";
   import ChatsListSearchScreen from "$components/main/ChatsListSearchScreen.svelte";
   import StartConversationScreen from "$components/main/StartConversationScreen.svelte";
   import API, {
@@ -561,16 +574,135 @@
       activeFolder = localFolders[index];
       folderDragOffset = 0;
       isFolderDragging = false;
-      isFolderSnapping = true;
       ensureNeighborFoldersMounted(index);
+      if ($adaptiveLayout.isSplitMode) {
+        isFolderSnapping = false;
+        return;
+      }
+      isFolderSnapping = true;
       setTimeout(() => {
         isFolderSnapping = false;
       }, 280);
     }
   }
 
+  async function markFolderAsRead(folder) {
+    if (!folder) return;
+    const chatsInFolder = chatsByFolderId.get(folder.id) || [];
+    const unreadChats = chatsInFolder.filter((c) => c?.id && (c.newMessages || 0) > 0);
+    if (!unreadChats.length) return;
+
+    const now = Date.now();
+    const snapshots = new Map();
+    for (const c of unreadChats) {
+      const chatStore = getChat(c.id);
+      chatStore?.chatInfo?.update?.((current) => {
+        if (!current) return current;
+        snapshots.set(c.id, {
+          lastMessageId: current.lastMessage?.id ?? null,
+          lastEventTime: current.lastEventTime ?? null,
+          newMessages: current.newMessages || 0,
+          hasReaction: Boolean(current.hasReaction),
+          unreadReactions: current.unreadReactions || 0,
+          lastReaction: current.lastReaction ?? null,
+          unread: Boolean(current.unread),
+          markedUnread: Boolean(current.markedUnread),
+        });
+        return {
+          ...current,
+          newMessages: 0,
+          hasReaction: false,
+          unreadReactions: 0,
+          lastReaction: null,
+          unread: false,
+          markedUnread: false,
+        };
+      });
+    }
+    currentRealChats.update((ids) => [...(ids || [])]);
+
+    const results = await Promise.allSettled(
+      unreadChats.map((c) =>
+        $API?.markAsRead
+          ? $API.markAsRead(c.id, c.lastMessage?.id, c.lastEventTime || now)
+          : Promise.resolve()
+      )
+    );
+
+    let failedCount = 0;
+    results.forEach((res, idx) => {
+      if (res.status !== "rejected") return;
+      failedCount += 1;
+      const chat = unreadChats[idx];
+      const prev = snapshots.get(chat.id);
+      if (!prev) return;
+      getChat(chat.id)?.chatInfo?.update?.((current) => {
+        if (!current) return current;
+        const isOptimisticStateUntouched =
+          (current.lastMessage?.id ?? null) === prev.lastMessageId &&
+          (current.lastEventTime ?? null) === prev.lastEventTime &&
+          (current.newMessages || 0) === 0 &&
+          !current.hasReaction &&
+          (current.unreadReactions || 0) === 0 &&
+          current.lastReaction == null &&
+          !current.unread &&
+          !current.markedUnread;
+        if (isOptimisticStateUntouched) {
+          return {
+            ...current,
+            newMessages: prev.newMessages,
+            hasReaction: prev.hasReaction,
+            unreadReactions: prev.unreadReactions,
+            lastReaction: prev.lastReaction,
+            unread: prev.unread,
+            markedUnread: prev.markedUnread,
+          };
+        }
+        const mergedNewMessages = (current.newMessages || 0) + prev.newMessages;
+        return {
+          ...current,
+          newMessages: mergedNewMessages,
+          hasReaction: Boolean(current.hasReaction || prev.hasReaction),
+          unreadReactions: Math.max(current.unreadReactions || 0, prev.unreadReactions),
+          lastReaction: current.lastReaction ?? prev.lastReaction,
+          unread: Boolean(current.unread || prev.unread || mergedNewMessages > 0),
+          markedUnread: Boolean(current.markedUnread || prev.markedUnread),
+        };
+      });
+    });
+    if (failedCount > 0) {
+      showAlert("Не удалось отметить все чаты прочитанными");
+    }
+    currentRealChats.update((ids) => [...(ids || [])]);
+  }
+
+  $: updateFoldersSnapshot({
+    folders: localFolders,
+    activeFolderId: activeFolder?.id ?? "all.chat.folder",
+    unreadMap: folderUnreadMap,
+  });
+
+  const unregisterFoldersHandlers = registerFoldersHandlers({
+    selectFolder: (folder) => onFolderTabClick({ detail: folder }),
+    editFolder: (folder) => openFolderEdit(folder),
+    addFolder: () => openFolderEdit({ isNew: true }),
+    readFolder: (folder) => markFolderAsRead(folder),
+    deleteFolder: (folder) => {
+      if (!folder || folder.id === 0 || folder.id === "all.chat.folder") return;
+      removeFolderInteractive(folder.id);
+    },
+    reorderFolders: (nextFolders) => handleReorderFolders({ detail: nextFolders }),
+  });
+
+  $: if (localFolders.length > 0 && Array.isArray($currentRealChats) && chatsByFolderId.size >= 0) {
+    flushPendingFolderActions();
+  }
+
   let unregisterForwardOrSelectionBack = null;
   $: hasForwardDraft = Boolean($forwardDraft && $forwardDraft.messages?.length > 0);
+  $: if ((hasForwardDraft || isSelectionMode) && $isCompactLeft && $adaptiveLayout.isSplitMode) {
+    updateLayoutPrefs({ isCompactLeft: false });
+  }
   $: if (hasForwardDraft || isSelectionMode) {
     if (!unregisterForwardOrSelectionBack) {
       unregisterForwardOrSelectionBack = registerBackHandler(() => {
@@ -602,6 +734,25 @@
     }
   }
 
+  function openCompactFolderMenu(e) {
+    const rect = e?.currentTarget?.getBoundingClientRect?.() || { left: 12, bottom: 56 };
+    openDropout(
+      CompactFolderMenu,
+      {
+        folders: localFolders,
+        activeFolder: activeFolder?.id ?? "all.chat.folder",
+        unreadCounts: folderUnreadMap,
+        onSelect: (folder) => onFolderTabClick({ detail: folder }),
+      },
+      {
+        coords: {
+          x: Math.max(8, rect.left),
+          y: rect.bottom + 6,
+        },
+      }
+    );
+  }
+
   function handleInviteLink() {
     const nick = $currentUserDetails?.nick;
     const link = nick ? `https://max.ru/${nick}` : ($currentUser ? `https://max.ru/u/${$currentUser}` : "https://max.ru");
@@ -623,14 +774,16 @@
       unregisterForwardOrSelectionBack();
       unregisterForwardOrSelectionBack = null;
     }
+    unregisterFoldersHandlers?.();
+    resetFoldersSnapshot();
   });
 </script>
 
 <svelte:window on:keydown={handleKeyDown} />
 
-<div class="layout">
+<div class="layout" class:compact-left={$isCompactLeft}>
   <div class="header-container">
-    {#if isSelectionMode}
+    {#if isSelectionMode && !$isCompactLeft}
       <div class="action-header" transition:fly={{ y: -50, duration: 200 }}>
         <div class="action-left">
           <button class="icon-btn" on:click={() => { if ($forwardDraft && $forwardDraft.messages?.length) { clearForwardDraft(); } clearSelection(); }}>
@@ -663,6 +816,34 @@
           {/if}
         </div>
       </div>
+    {:else if $isCompactLeft}
+      <div class="main-toolbar compact-toolbar">
+        {#if $adaptiveLayout.isSplitMode && !$showFoldersRail}
+          <button
+            type="button"
+            class="action-circle-btn header-menu-btn"
+            on:click={openNavigationDrawer}
+            title="Главное меню"
+            aria-label="Главное меню"
+          >
+            <img src="/icons/reorder.svg" alt="" width="20" height="20" />
+          </button>
+          {#if localFolders.length > 1}
+            <button
+              type="button"
+              class="action-circle-btn"
+              on:click={openCompactFolderMenu}
+              title="Папки"
+              aria-label="Папки"
+            >
+              <img src="/icons/folder.svg" alt="" width="20" height="20" />
+            </button>
+          {/if}
+        {/if}
+        <button class="action-circle-btn" on:click={openSearch} title="Поиск">
+          <img src="/icons/search.svg" alt="" width="20" height="20" />
+        </button>
+      </div>
     {:else}
       <div class="main-toolbar">
         <div class="toolbar-title-box">
@@ -672,6 +853,17 @@
             </button>
             <h1 class="toolbar-title font-title">Выбери получателя</h1>
           {:else}
+            {#if $adaptiveLayout.isSplitMode && !$showFoldersRail}
+              <button
+                type="button"
+                class="action-circle-btn header-menu-btn"
+                on:click={openNavigationDrawer}
+                title="Главное меню"
+                aria-label="Главное меню"
+              >
+                <img src="/icons/reorder.svg" alt="" width="20" height="20" />
+              </button>
+            {/if}
             <h1 class="toolbar-title font-title">Чаты</h1>
             {#if !isStoriesExpanded}
               <button
@@ -725,63 +917,38 @@
     <SeasonalGarland overlay />
   {/if}
 
-  <StoriesTray
-    bind:this={storiesTrayEl}
-    bind:isExpanded={isStoriesExpanded}
-    on:compose={() => openStoryComposer()}
-  />
-  <FolderTabs
-    folders={localFolders}
-    bind:activeFolder
-    unreadCounts={folderUnreadMap}
-    on:folderChange={onFolderTabClick}
-    on:reorder={handleReorderFolders}
-    on:editFolder={(e) => {
-      openFolderEdit(e.detail);
-    }}
-    on:readFolder={async (e) => {
-      const folder = e.detail;
-      if (!folder) return;
-      const chatsInFolder = chatsByFolderId.get(folder.id) || [];
-      const unreadChats = chatsInFolder.filter((c) => c?.id && (c.newMessages || 0) > 0);
-      if (!unreadChats.length) return;
-
-      const now = Date.now();
-      for (const c of unreadChats) {
-        const chatStore = getChat(c.id);
-        chatStore?.chatInfo?.update?.((current) => {
-          if (!current) return current;
-          return {
-            ...current,
-            newMessages: 0,
-            hasReaction: false,
-            unreadReactions: 0,
-            lastReaction: null,
-            unread: false,
-            markedUnread: false,
-          };
-        });
-      }
-      currentRealChats.update((ids) => [...(ids || [])]);
-
-      await Promise.allSettled(
-        unreadChats.map((c) =>
-          $API?.markAsRead
-            ? $API.markAsRead(c.id, c.lastMessage?.id, c.lastEventTime || now)
-            : Promise.resolve()
-        )
-      );
-      currentRealChats.update((ids) => [...(ids || [])]);
-    }}
-    on:deleteFolder={(e) => {
-      const folder = e.detail;
-      if (!folder || folder.id === 0 || folder.id === "all.chat.folder") return;
-      removeFolderInteractive(folder.id);
-    }}
-    on:addFolder={() => {
-      openFolderEdit({ isNew: true });
-    }}
-  />
+  {#if !$isCompactLeft}
+    <StoriesTray
+      bind:this={storiesTrayEl}
+      bind:isExpanded={isStoriesExpanded}
+      on:compose={() => openStoryComposer()}
+    />
+  {/if}
+  {#if !$showFoldersRail && !$isCompactLeft}
+    <FolderTabs
+      folders={localFolders}
+      bind:activeFolder
+      unreadCounts={folderUnreadMap}
+      on:folderChange={onFolderTabClick}
+      on:reorder={handleReorderFolders}
+      on:editFolder={(e) => {
+        openFolderEdit(e.detail);
+      }}
+      on:readFolder={(e) => markFolderAsRead(e.detail)}
+      on:deleteFolder={(e) => {
+        const folder = e.detail;
+        if (!folder || folder.id === 0 || folder.id === "all.chat.folder") return;
+        removeFolderInteractive(folder.id);
+      }}
+      on:addFolder={() => {
+        openFolderEdit({ isNew: true });
+      }}
+    />
+  {:else}
+    {#each $pluginChatListHeader as item (item.id)}
+      <PluginMountSlot {item} context={{}} className="plugin-chat-list-header" />
+    {/each}
+  {/if}
 
   {#if $activeMedia}
     <MediaPlaybackHeader isChatHeader={false} />
@@ -789,11 +956,12 @@
 
   <div
     class="folders-slider"
-    class:no-panel-drag={isSelectionMode}
+    class:no-panel-drag={isSelectionMode || $adaptiveLayout.isSplitMode}
+    class:split-static={$adaptiveLayout.isSplitMode}
     use:panelSlider={{
       getPagesCount: () => localFolders.length,
       getActive: () => activeFolderIndex,
-      canDrag: () => localFolders.length > 1 && !isSelectionMode,
+      canDrag: () => !$adaptiveLayout.isSplitMode && localFolders.length > 1 && !isSelectionMode,
       nested: true,
       onPrepare: () => ensureNeighborFoldersMounted(activeFolderIndex),
         onDragStart: handleFolderDragStart,
@@ -803,12 +971,15 @@
     >
       <div
         class="folders-track"
-        class:dragging={isFolderDragging}
-        class:snapping={isFolderSnapping}
-        style="transform: translate3d(calc({-activeFolderIndex * 100}% + {folderDragOffset}px), 0, 0);"
+        class:split-static={$adaptiveLayout.isSplitMode}
+        class:dragging={!$adaptiveLayout.isSplitMode && isFolderDragging}
+        class:snapping={!$adaptiveLayout.isSplitMode && isFolderSnapping}
+        style={!$adaptiveLayout.isSplitMode
+          ? `transform: translate3d(calc(${-activeFolderIndex * 100}% + ${folderDragOffset}px), 0, 0);`
+          : ""}
       >
         {#each localFolders as folder, i (folder.id)}
-          <div class="folder-page">
+          <div class="folder-page" class:active-folder-page={i === activeFolderIndex}>
             {#if shouldRender(i)}
               {@const folderChats = chatsByFolderId.get(folder.id) || []}
               <FolderChatList
@@ -877,6 +1048,21 @@
     height: 52px;
     padding: 0 12px 0 16px;
     box-sizing: border-box;
+  }
+
+  .main-toolbar.compact-toolbar {
+    justify-content: center;
+    padding: 0 4px;
+    gap: 4px;
+  }
+
+  .main-toolbar.compact-toolbar .action-circle-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .header-menu-btn {
+    flex-shrink: 0;
   }
 
   .toolbar-title-box {
@@ -1075,12 +1261,23 @@
     -webkit-user-select: none;
   }
 
+  .folders-slider.split-static {
+    cursor: default;
+  }
+
   .folders-track {
     display: flex;
     width: 100%;
     height: 100%;
     will-change: transform;
     pointer-events: auto;
+  }
+
+  .folders-track.split-static {
+    display: block;
+    will-change: auto;
+    transform: none !important;
+    transition: none !important;
   }
 
   .folders-track.dragging {
@@ -1101,6 +1298,15 @@
     contain: layout paint style;
     content-visibility: auto;
     contain-intrinsic-size: 100% 600px;
+  }
+
+  .folders-track.split-static .folder-page {
+    display: none;
+    flex: none;
+  }
+
+  .folders-track.split-static .folder-page.active-folder-page {
+    display: flex;
   }
 
   .placeholder {

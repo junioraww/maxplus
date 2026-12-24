@@ -72,7 +72,7 @@ export function swipeToClose(node, options = {}) {
     currentDragX = 0;
     isSwipingChat = false;
     isScrollingChat = false;
-    chatWindowWidth = window.innerWidth;
+    chatWindowWidth = node.clientWidth || window.innerWidth;
     emitState();
   }
 
@@ -163,7 +163,7 @@ export function swipeToClose(node, options = {}) {
     mouseStartY = e.clientY;
     isMouseDragging = true;
     mouseDragEngaged = false;
-    chatWindowWidth = window.innerWidth;
+    chatWindowWidth = node.clientWidth || window.innerWidth;
 
     const onMouseMove = (moveEv) => {
       if (!isMouseDragging) return;

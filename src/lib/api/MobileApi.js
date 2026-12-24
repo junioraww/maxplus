@@ -2369,15 +2369,16 @@ export default class MobileApi extends BaseAPI {
 
   async readMessage(chatId, messageId, remainingCount, markTime) {
     await this.waitSync();
-    let response = null;
-    try {
-      response = await invoke("read_message", {
-        chatId: Number(chatId),
-        messageId: String(messageId),
-        mark: markTime != null ? Number(markTime) : null,
-      });
-    } catch (e) {
-      console.error("read_message invoke error:", e);
+    const response = await invoke("read_message", {
+      chatId: Number(chatId),
+      messageId: String(messageId),
+      mark: markTime != null ? Number(markTime) : null,
+    });
+
+    if (!response || response.error || (response.type && response.type !== "ApiResponse")) {
+      throw response instanceof Error
+        ? response
+        : new Error(response?.message || response?.text || response?.error || "Failed to mark message as read");
     }
 
     let updatedChat = null;

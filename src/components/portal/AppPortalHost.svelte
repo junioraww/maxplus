@@ -199,7 +199,11 @@
     if (!touch) return;
     const dx = touch.clientX - swipeStartX;
     const dy = touch.clientY - swipeStartY;
-    if ((isSwiping || (dx > 10 && dx > Math.abs(dy) * 1.15)) && e.cancelable) {
+    const isLeftDrawer = layer.type === "drawer" && layer.options?.side === "left";
+    const activeDrag = isLeftDrawer
+      ? (isSwiping || (dx < -10 && -dx > Math.abs(dy) * 1.15))
+      : (isSwiping || (dx > 10 && dx > Math.abs(dy) * 1.15));
+    if (activeDrag && e.cancelable) {
       e.preventDefault();
     }
   }
@@ -208,9 +212,14 @@
     if (activeSwipeLayerId !== layer.id || isFinishingSwipe) return;
     const dx = e.clientX - swipeStartX;
     const dy = e.clientY - swipeStartY;
+    const isLeftDrawer = layer.type === "drawer" && layer.options?.side === "left";
 
     if (!isSwiping) {
-      if (dx > 10 && dx > Math.abs(dy) * 1.15) {
+      const triggered = isLeftDrawer
+        ? (dx < -10 && -dx > Math.abs(dy) * 1.15)
+        : (dx > 10 && dx > Math.abs(dy) * 1.15);
+      const wrongDir = isLeftDrawer ? dx > 14 : dx < -14;
+      if (triggered) {
         isSwiping = true;
         if (typeof window !== "undefined") {
           window.getSelection?.()?.removeAllRanges?.();
@@ -218,13 +227,13 @@
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {}
-      } else if ((Math.abs(dy) > 14 && Math.abs(dy) >= Math.abs(dx)) || dx < -14) {
+      } else if ((Math.abs(dy) > 14 && Math.abs(dy) >= Math.abs(dx)) || wrongDir) {
         activeSwipeLayerId = null;
         return;
       }
     }
 
-    if (isSwiping && dx >= 0) {
+    if (isSwiping && (isLeftDrawer ? dx <= 0 : dx >= 0)) {
       if (e.cancelable) e.preventDefault();
       swipeOffsetX = dx;
     }
@@ -244,12 +253,15 @@
       return;
     }
 
+    const isLeftDrawer = layer.type === "drawer" && layer.options?.side === "left";
     const winWidth = typeof window !== "undefined" ? window.innerWidth : 380;
     const dt = Math.max(1, Date.now() - swipeStartTime);
     const velocity = swipeOffsetX / dt;
     const threshold = Math.min(winWidth * 0.28, 110);
-    const shouldClose = swipeOffsetX >= threshold || (velocity > 0.42 && swipeOffsetX >= 28);
-    const targetX = shouldClose ? winWidth : 0;
+    const shouldClose = isLeftDrawer
+      ? (-swipeOffsetX >= threshold || (velocity < -0.42 && -swipeOffsetX >= 28))
+      : (swipeOffsetX >= threshold || (velocity > 0.42 && swipeOffsetX >= 28));
+    const targetX = shouldClose ? (isLeftDrawer ? -Math.min(winWidth, 420) : winWidth) : 0;
 
     isFinishingSwipe = true;
     requestAnimationFrame(() => {
@@ -570,8 +582,11 @@
         </div>
 
       {:else if layer.type === "drawer"}
+        {@const isLeftDrawer = layer.options?.side === "left"}
+        {@const isDrawerSwiping = activeSwipeLayerId === layer.id && isSwiping && (isLeftDrawer ? swipeOffsetX < 0 : swipeOffsetX > 0)}
         <div
           class="portal-layer-drawer-container"
+          class:drawer-left={isLeftDrawer}
           class:layer-closing={layer.isClosing}
           style="z-index: {getLayerZIndex(layer, idx)};"
           on:transitionend={(e) => onTransitionEnd(e, layer)}
@@ -581,9 +596,9 @@
             class="portal-drawer-wrapper"
             class:drawer-entering={!enteredLayers.has(layer.id)}
             class:swiping={activeSwipeLayerId === layer.id && isSwiping}
-            style={activeSwipeLayerId === layer.id && isSwiping && swipeOffsetX > 0
-              ? `transform: translate3d(${swipeOffsetX}px, 0, 0); opacity: ${isFinishingSwipe && swipeOffsetX > 0 ? 0.3 : 1}; ${isFinishingSwipe ? 'transition: transform 190ms cubic-bezier(0.2, 0.8, 0.3, 1), opacity 190ms ease;' : 'transition: none;'}`
-              : ""}
+            style="{layer.options?.maxWidth ? `max-width: ${layer.options.maxWidth}; ` : ''}{isDrawerSwiping
+              ? `transform: translate3d(${swipeOffsetX}px, 0, 0); opacity: ${isFinishingSwipe && Math.abs(swipeOffsetX) > 20 ? 0.3 : 1}; ${isFinishingSwipe ? 'transition: transform 190ms cubic-bezier(0.2, 0.8, 0.3, 1), opacity 190ms ease;' : 'transition: none;'}`
+              : ''}"
             on:pointerdown={(e) => onScreenPointerDown(e, layer)}
             on:pointermove={(e) => onScreenPointerMove(e, layer)}
             on:pointerup={(e) => onScreenPointerUp(e, layer)}
@@ -770,6 +785,18 @@
     touch-action: none;
   }
 
+  .portal-layer-sheet-container.layer-closing,
+  .portal-layer-sheet-container.layer-closing .portal-sheet-wrapper,
+  .portal-layer-dropout-container.layer-closing,
+  .portal-layer-dropout-container.layer-closing .portal-dropout-wrapper,
+  .portal-layer-dropout-container.layer-closing .portal-dropout-backdrop,
+  .portal-layer-dialog-container.layer-closing,
+  .portal-layer-dialog-container.layer-closing > :global(*),
+  .portal-layer-drawer-container.layer-closing,
+  .portal-layer-drawer-container.layer-closing .portal-drawer-wrapper {
+    pointer-events: none !important;
+  }
+
   .portal-layer-sheet-container.layer-closing .portal-sheet-wrapper {
     animation: sheetExit 180ms cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
   }
@@ -892,6 +919,10 @@
     pointer-events: none;
   }
 
+  .portal-layer-drawer-container.drawer-left {
+    justify-content: flex-start;
+  }
+
   .portal-drawer-wrapper {
     position: relative;
     width: 100%;
@@ -907,12 +938,20 @@
     animation: drawerEnter 260ms cubic-bezier(0.12, 0.95, 0.22, 1) forwards;
   }
 
+  .portal-layer-drawer-container.drawer-left .portal-drawer-wrapper.drawer-entering {
+    animation: drawerEnterLeft 240ms cubic-bezier(0.12, 0.95, 0.22, 1) forwards;
+  }
+
   .portal-drawer-wrapper.swiping {
     animation: none !important;
   }
 
   .portal-layer-drawer-container.layer-closing .portal-drawer-wrapper {
     animation: drawerExit 195ms cubic-bezier(0.36, 0.05, 0.95, 0.9) forwards;
+  }
+
+  .portal-layer-drawer-container.drawer-left.layer-closing .portal-drawer-wrapper {
+    animation: drawerExitLeft 195ms cubic-bezier(0.36, 0.05, 0.95, 0.9) forwards;
   }
 
   @keyframes drawerEnter {
@@ -930,6 +969,24 @@
     }
     to {
       transform: translate3d(100%, 0, 0);
+    }
+  }
+
+  @keyframes drawerEnterLeft {
+    from {
+      transform: translate3d(-100%, 0, 0);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes drawerExitLeft {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(-100%, 0, 0);
     }
   }
 

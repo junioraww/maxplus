@@ -142,12 +142,34 @@ img {
   --bg-pill: #434455;
   --bg-sheet: #1e1f24;
   --bg-panel: #17181c;
+  --bg-rail: #111216;
   --bg-topbar: #0f0f12;
   --bg-pinned-chat: #202225;
   --bg-pinned-chat-hover: #26282e;
   --bg-overlay: rgba(13, 13, 13, 0.64);
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-active: rgba(255, 255, 255, 0.09);
+  --chat-item-active-bg: rgba(0, 122, 255, 0.22);
+  --chat-item-active-hover: rgba(0, 122, 255, 0.28);
+  --rail-item-hover: rgba(255, 255, 255, 0.07);
+  --rail-item-active: rgba(0, 122, 255, 0.18);
+  --rail-icon-inactive: rgba(255, 255, 255, 0.56);
+  --rail-text-inactive: rgba(255, 255, 255, 0.64);
+  --rail-active-color: #4da3ff;
+  --resizer-hover-bg: rgba(0, 122, 255, 0.45);
+  --resizer-active-bg: #007aff;
+  --chat-item-min-height: 74px;
+  --chat-item-padding: 9px 12px;
+  --chat-item-avatar-size: 56px;
+  --empty-slot-bg: #161621;
+  --empty-slot-pill-bg: rgba(25, 28, 42, 0.72);
+  --empty-slot-pill-text: #ffffff;
+  --drawer-bg: #17181c;
+  --drawer-header-bg: linear-gradient(135deg, rgba(0, 122, 255, 0.20) 0%, rgba(123, 76, 214, 0.16) 100%);
+  --drawer-item-hover: rgba(255, 255, 255, 0.06);
+  --drawer-item-active: rgba(0, 122, 255, 0.18);
+  --drawer-divider: rgba(255, 255, 255, 0.08);
+  --drawer-shadow: 4px 0 28px rgba(0, 0, 0, 0.45);
 
   --accent-primary: #007aff;
   --accent-primary-hover: #1a88ff;
@@ -317,6 +339,7 @@ img {
   --z-chat: 3;
   --z-header: 4;
   --z-floating: 5;
+  --z-resizer: 5;
   --z-sheet-backdrop: 6;
   --z-sheet: 7;
   --z-modal-backdrop: 8;
@@ -435,12 +458,34 @@ img {
   --bg-pill: #434455;
   --bg-sheet: #1e1f24;
   --bg-panel: #17181c;
+  --bg-rail: #111216;
   --bg-topbar: #0f0f12;
   --bg-pinned-chat: #202225;
   --bg-pinned-chat-hover: #26282e;
   --bg-overlay: rgba(13, 13, 13, 0.64);
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-active: rgba(255, 255, 255, 0.09);
+  --chat-item-active-bg: rgba(0, 122, 255, 0.22);
+  --chat-item-active-hover: rgba(0, 122, 255, 0.28);
+  --rail-item-hover: rgba(255, 255, 255, 0.07);
+  --rail-item-active: rgba(0, 122, 255, 0.18);
+  --rail-icon-inactive: rgba(255, 255, 255, 0.56);
+  --rail-text-inactive: rgba(255, 255, 255, 0.64);
+  --rail-active-color: #4da3ff;
+  --resizer-hover-bg: rgba(0, 122, 255, 0.45);
+  --resizer-active-bg: #007aff;
+  --chat-item-min-height: 74px;
+  --chat-item-padding: 9px 12px;
+  --chat-item-avatar-size: 56px;
+  --empty-slot-bg: #161621;
+  --empty-slot-pill-bg: rgba(25, 28, 42, 0.72);
+  --empty-slot-pill-text: #ffffff;
+  --drawer-bg: #17181c;
+  --drawer-header-bg: linear-gradient(135deg, rgba(0, 122, 255, 0.20) 0%, rgba(123, 76, 214, 0.16) 100%);
+  --drawer-item-hover: rgba(255, 255, 255, 0.06);
+  --drawer-item-active: rgba(0, 122, 255, 0.18);
+  --drawer-divider: rgba(255, 255, 255, 0.08);
+  --drawer-shadow: 4px 0 28px rgba(0, 0, 0, 0.45);
 
   --accent-primary: #007aff;
   --accent-primary-hover: #1a88ff;
@@ -650,12 +695,31 @@ img {
   --bg-pill: #e9ebf1;
   --bg-sheet: #ffffff;
   --bg-panel: #ffffff;
+  --bg-rail: #e7e9ee;
   --bg-topbar: #edeef2;
   --bg-pinned-chat: #f5f7fa;
   --bg-pinned-chat-hover: #e9ebf1;
   --bg-overlay: rgba(12, 13, 14, 0.32);
   --bg-hover: rgba(9, 9, 9, 0.05);
   --bg-active: rgba(9, 9, 9, 0.08);
+  --chat-item-active-bg: rgba(0, 122, 255, 0.14);
+  --chat-item-active-hover: rgba(0, 122, 255, 0.20);
+  --rail-item-hover: rgba(9, 9, 9, 0.06);
+  --rail-item-active: rgba(0, 122, 255, 0.14);
+  --rail-icon-inactive: rgba(6, 7, 8, 0.56);
+  --rail-text-inactive: rgba(6, 7, 8, 0.64);
+  --rail-active-color: #007aff;
+  --resizer-hover-bg: rgba(0, 122, 255, 0.40);
+  --resizer-active-bg: #007aff;
+  --empty-slot-bg: #f0f2f5;
+  --empty-slot-pill-bg: rgba(19, 57, 67, 0.52);
+  --empty-slot-pill-text: #ffffff;
+  --drawer-bg: #ffffff;
+  --drawer-header-bg: linear-gradient(135deg, rgba(0, 122, 255, 0.12) 0%, rgba(23, 168, 229, 0.10) 100%);
+  --drawer-item-hover: rgba(9, 9, 9, 0.05);
+  --drawer-item-active: rgba(0, 122, 255, 0.12);
+  --drawer-divider: rgba(9, 9, 9, 0.08);
+  --drawer-shadow: 4px 0 24px rgba(12, 13, 14, 0.14);
 
   --accent-primary: #007aff;
   --accent-primary-hover: #0066d6;
@@ -825,6 +889,12 @@ img {
   --snow-garland-wire: rgba(6, 7, 8, 0.2);
   --snow-garland-warm: #f5b942;
   --snow-garland-cool: #3b9eff;
+}
+
+:root[data-chat-density="compact"] {
+  --chat-item-min-height: 62px;
+  --chat-item-padding: 6px 10px;
+  --chat-item-avatar-size: 46px;
 }
 
 input[type="checkbox"] {

@@ -28,6 +28,19 @@
     setAutoApplyFromPeers,
     getChatBgTheme,
   } from "$lib/stores/chatBackgrounds";
+  import {
+    adaptiveLayout,
+    layoutPrefs,
+    setFoldersLayout,
+    setChatListDensity,
+    toggleCompactLeft,
+    commitLeftColumnResize,
+    commitFoldersRailResize,
+    resetColumnSizes,
+    MIN_LEFT_COL_WIDTH,
+    MIN_FOLDERS_RAIL_WIDTH,
+    MAX_FOLDERS_RAIL_WIDTH,
+  } from "$lib/stores/adaptiveLayout";
 
   export let isTab = false;
   export let onClose = null;
@@ -357,6 +370,131 @@
             {/each}
           </div>
         </div>
+      {/if}
+    </SettingsSection>
+
+    <SettingsSection title="Интерфейс и колонки">
+      <div class="snow-subcontrol">
+        <span class="snow-sub-label">Расположение папок на широком экране</span>
+        <div class="segmented-control" role="group" aria-label="Расположение папок">
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={$layoutPrefs.foldersLayout === "auto"}
+            aria-pressed={$layoutPrefs.foldersLayout === "auto"}
+            on:click={() => setFoldersLayout("auto")}
+          >
+            Авто
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={$layoutPrefs.foldersLayout === "rail"}
+            aria-pressed={$layoutPrefs.foldersLayout === "rail"}
+            on:click={() => setFoldersLayout("rail")}
+          >
+            Сбоку
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={$layoutPrefs.foldersLayout === "tabs"}
+            aria-pressed={$layoutPrefs.foldersLayout === "tabs"}
+            on:click={() => setFoldersLayout("tabs")}
+          >
+            Сверху
+          </button>
+        </div>
+      </div>
+
+      <div class="snow-subcontrol">
+        <span class="snow-sub-label">Плотность списка чатов (ChatItem)</span>
+        <div class="segmented-control cols-2" role="group" aria-label="Плотность списка чатов">
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={$layoutPrefs.chatListDensity !== "compact"}
+            aria-pressed={$layoutPrefs.chatListDensity !== "compact"}
+            on:click={() => setChatListDensity("comfortable")}
+          >
+            Обычная (74 px)
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={$layoutPrefs.chatListDensity === "compact"}
+            aria-pressed={$layoutPrefs.chatListDensity === "compact"}
+            on:click={() => setChatListDensity("compact")}
+          >
+            Компактная (62 px)
+          </button>
+        </div>
+      </div>
+
+      {#if $adaptiveLayout.isSplitMode}
+        <SettingsRow
+          title="Свернуть список чатов до аватаров"
+          subtitle="Компактная левая колонка как в Telegram Desktop"
+          chevron={false}
+          on:click={toggleCompactLeft}
+        >
+          <input
+            slot="right"
+            type="checkbox"
+            class="max-checkbox"
+            aria-label="Свернуть список чатов до аватаров"
+            checked={$adaptiveLayout.isCompactLeft}
+            on:change={toggleCompactLeft}
+            on:click|stopPropagation
+          />
+        </SettingsRow>
+
+        {#if !$adaptiveLayout.isCompactLeft}
+          <div class="snow-subcontrol">
+            <div class="section-header-row">
+              <span class="snow-sub-label">Ширина колонки чатов</span>
+              <span class="slider-value">{$adaptiveLayout.leftColumnWidth} px</span>
+            </div>
+            <div class="slider-row">
+              <input
+                type="range"
+                min={MIN_LEFT_COL_WIDTH}
+                max={$adaptiveLayout.maxLeftWidth}
+                step="4"
+                value={$adaptiveLayout.leftColumnWidth}
+                on:input={(e) => commitLeftColumnResize(Number(e.target.value), false)}
+                aria-label="Ширина колонки чатов"
+              />
+            </div>
+          </div>
+        {/if}
+
+        {#if $adaptiveLayout.showFoldersRail}
+          <div class="snow-subcontrol">
+            <div class="section-header-row">
+              <span class="snow-sub-label">Ширина панели папок</span>
+              <span class="slider-value">{$adaptiveLayout.foldersRailWidth} px</span>
+            </div>
+            <div class="slider-row">
+              <input
+                type="range"
+                min={MIN_FOLDERS_RAIL_WIDTH}
+                max={MAX_FOLDERS_RAIL_WIDTH}
+                step="2"
+                value={$adaptiveLayout.foldersRailWidth}
+                on:input={(e) => commitFoldersRailResize(Number(e.target.value))}
+                aria-label="Ширина панели папок"
+              />
+            </div>
+          </div>
+        {/if}
+
+        <SettingsRow
+          title="Сбросить размеры колонок"
+          subtitle="Вернуть стандартные пропорции Telegram Desktop"
+          chevron={false}
+          on:click={resetColumnSizes}
+        />
       {/if}
     </SettingsSection>
   </div>
