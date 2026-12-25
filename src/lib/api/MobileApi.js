@@ -862,7 +862,22 @@ export default class MobileApi extends BaseAPI {
   }
 
   async checkPassword(password, trackId) {
-    const response = await invoke("check_password", { password, trackId });
+    const args = { password, trackId };
+    let response = await invoke("check_password", args);
+    // NotConnected is returned before the password is sent. Reuse the same
+    // device and challenge without requesting a new verification code.
+    if (response?.type === "NotConnected") {
+      const device = sessionGet("device");
+      if (!device) return { error: "Начните вход заново" };
+      const connection = await invoke("init", { identity: device });
+      if (!connection || connection.error || connection.type) {
+        return { error: parseApiError(connection) };
+      }
+      response = await invoke("check_password", args);
+    }
+    if (!response?.tokenAttrs?.LOGIN?.token && !response?.token) {
+      return { error: parseApiError(response) };
+    }
     return this._handleLoginResponse(response);
   }
 
