@@ -66,6 +66,9 @@ export const invoke = async (command, args) => {
     }
 
     if (isConnError) {
+      // Password checks use the pre-login connection. Only the caller knows
+      // whether the request can safely be retried.
+      if (command === "check_password") return error;
       if (command !== "init" && command !== "attach_ui_session") {
         return restart(command, args, error);
       }

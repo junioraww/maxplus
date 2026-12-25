@@ -47,7 +47,7 @@
 
     try {
       const response = await $API.checkPassword(password, challenge.trackId);
-      if (response?.error) {
+      if (!response?.success) {
         error = parseApiError(response);
         loading = false;
         return;
