@@ -284,102 +284,102 @@ pub fn set_app_foreground(in_foreground: bool) {
         return;
     }
 
-    let spawn_update = || {
+    let update = async move {
+        // Android's app_data_dir() waits for the main looper. Resolve it only
+        // after leaving the synchronous Activity lifecycle callback.
         let mgr = crate::session::manager();
         let (client, lid_opt) = mgr.active_client_and_local_id();
         let root_opt = mgr.resolve_root();
-        async move {
-            let _presence_guard = presence_update_lock().lock().await;
-            let effective_presence = if in_foreground {
-                if let (Some(lid), Some(root)) = (lid_opt, root_opt) {
-                    crate::stores::accounts::resolve_account_creds_at(&root, Some(lid))
-                        .ok()
-                        .and_then(|(_, _, _, _, m)| m.get("presence").and_then(|v| v.as_bool()))
-                        .unwrap_or(true)
-                } else {
-                    true
-                }
+        let _presence_guard = presence_update_lock().lock().await;
+        let effective_presence = if in_foreground {
+            if let (Some(lid), Some(root)) = (lid_opt, root_opt) {
+                crate::stores::accounts::resolve_account_creds_at(&root, Some(lid))
+                    .ok()
+                    .and_then(|(_, _, _, _, m)| m.get("presence").and_then(|v| v.as_bool()))
+                    .unwrap_or(true)
             } else {
-                false
-            };
-            if in_foreground && !is_app_foreground() {
-                return;
+                true
             }
-            client.set_presence(effective_presence).await;
-            if client.is_connected().await && client.is_synced().await {
-                if client
-                    .call(1, serde_json::json!({ "interactive": effective_presence }))
-                    .await
-                    .is_err()
-                {
-                    drop(_presence_guard);
-                    if in_foreground && !client.probe_liveness().await {
-                        if is_daemon_running() {
-                            trigger_daemon_reconnect();
-                        } else if let (Some(lid), Some(root)) =
-                            (mgr.active_local_id_value().await, mgr.resolve_root())
-                        {
-                            if !mgr.is_suppress_reconnect().await && !mgr.is_token_invalid().await {
-                                if let Ok((reused, snapshot)) =
-                                    mgr.ensure_session_for_account(&root, Some(lid), true).await
-                                {
-                                    mgr.emit_to_ui(
-                                        "session:online",
-                                        serde_json::json!({ "reused": reused, "snapshot": snapshot }),
-                                    );
-                                }
+        } else {
+            false
+        };
+        if in_foreground && !is_app_foreground() {
+            return;
+        }
+        client.set_presence(effective_presence).await;
+        if client.is_connected().await && client.is_synced().await {
+            if client
+                .call(1, serde_json::json!({ "interactive": effective_presence }))
+                .await
+                .is_err()
+            {
+                drop(_presence_guard);
+                if in_foreground && !client.probe_liveness().await {
+                    if is_daemon_running() {
+                        trigger_daemon_reconnect();
+                    } else if let (Some(lid), Some(root)) =
+                        (mgr.active_local_id_value().await, mgr.resolve_root())
+                    {
+                        if !mgr.is_suppress_reconnect().await && !mgr.is_token_invalid().await {
+                            if let Ok((reused, snapshot)) =
+                                mgr.ensure_session_for_account(&root, Some(lid), true).await
+                            {
+                                mgr.emit_to_ui(
+                                    "session:online",
+                                    serde_json::json!({ "reused": reused, "snapshot": snapshot }),
+                                );
                             }
                         }
                     }
-                } else if in_foreground {
-                    let bg_reconnected = if let (Some(lid), Some(root)) =
-                        (mgr.active_local_id_value().await, mgr.resolve_root())
-                    {
-                        if mgr.take_reconnected_while_detached(lid).await {
-                            let snapshot = mgr.build_ui_snapshot(&root, lid).await;
-                            mgr.emit_to_ui(
-                                "session:online",
-                                serde_json::json!({ "reused": true, "snapshot": snapshot }),
-                            );
-                            true
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    };
-                    if !bg_reconnected {
-                        mgr.emit_to_ui("session:foreground", serde_json::json!({}));
-                    }
                 }
             } else if in_foreground {
-                if is_daemon_running() {
-                    trigger_daemon_reconnect();
-                } else if let (Some(lid), Some(root)) =
+                let bg_reconnected = if let (Some(lid), Some(root)) =
                     (mgr.active_local_id_value().await, mgr.resolve_root())
                 {
-                    if !mgr.is_suppress_reconnect().await && !mgr.is_token_invalid().await {
-                        if let Ok((reused, snapshot)) =
-                            mgr.ensure_session_for_account(&root, Some(lid), true).await
-                        {
-                            mgr.sync_background_accounts(&root).await;
-                            mgr.emit_to_ui(
-                                "session:online",
-                                serde_json::json!({ "reused": reused, "snapshot": snapshot }),
-                            );
-                        }
+                    if mgr.take_reconnected_while_detached(lid).await {
+                        let snapshot = mgr.build_ui_snapshot(&root, lid).await;
+                        mgr.emit_to_ui(
+                            "session:online",
+                            serde_json::json!({ "reused": true, "snapshot": snapshot }),
+                        );
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !bg_reconnected {
+                    mgr.emit_to_ui("session:foreground", serde_json::json!({}));
+                }
+            }
+        } else if in_foreground {
+            if is_daemon_running() {
+                trigger_daemon_reconnect();
+            } else if let (Some(lid), Some(root)) =
+                (mgr.active_local_id_value().await, mgr.resolve_root())
+            {
+                if !mgr.is_suppress_reconnect().await && !mgr.is_token_invalid().await {
+                    if let Ok((reused, snapshot)) =
+                        mgr.ensure_session_for_account(&root, Some(lid), true).await
+                    {
+                        mgr.sync_background_accounts(&root).await;
+                        mgr.emit_to_ui(
+                            "session:online",
+                            serde_json::json!({ "reused": reused, "snapshot": snapshot }),
+                        );
                     }
                 }
             }
+        }
 
-            #[cfg(target_os = "android")]
-            if !in_foreground && !is_background_notifications_enabled() {
-                mgr.disconnect_all_clients().await;
-            }
+        #[cfg(target_os = "android")]
+        if !in_foreground && !is_background_notifications_enabled() {
+            mgr.disconnect_all_clients().await;
         }
     };
 
-    spawn_bg_or_tauri(spawn_update());
+    spawn_bg_or_tauri(update);
 }
 
 pub fn trigger_daemon_reconnect() {
