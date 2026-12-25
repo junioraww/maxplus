@@ -19,14 +19,28 @@ macro_rules! delegate_cmd {
     };
 }
 
-delegate_cmd!(start_auth(phone: String) => start_auth(phone));
-delegate_cmd!(resend_auth(phone: String) => resend_auth(phone));
-delegate_cmd!(check_code(code: String) => check_code(code));
-delegate_cmd!(check_password(password: String, track_id: String) => check_password(password, track_id));
-delegate_cmd!(register(first_name: String, last_name: Option<String>) => submit_register(first_name, last_name));
-delegate_cmd!(register_full(first_name: String, last_name: Option<String>, photo_id: Option<i64>, avatar_type: Option<String>) => submit_register_with_avatar(first_name, last_name, photo_id, avatar_type));
-delegate_cmd!(check_call_status(track_id: String) => check_call_status(track_id));
-delegate_cmd!(auth_by_track(track_id: String) => auth_by_track(track_id));
+macro_rules! delegate_bg_cmd {
+    ($name:ident($($arg:ident: $ty:ty),*)) => {
+        #[tauri::command]
+        pub async fn $name($($arg: $ty),*) -> Result<Value, Value> {
+            let args = json!({ $(stringify!($arg): $arg),* });
+            #[cfg(target_os = "android")]
+            if crate::bg_ipc::is_ipc_client_active() {
+                return crate::bg_ipc::ipc_call(stringify!($name), args).await;
+            }
+            crate::session::manager().cmd_auth(stringify!($name), &args).await
+        }
+    };
+}
+
+delegate_bg_cmd!(start_auth(phone: String));
+delegate_bg_cmd!(resend_auth(phone: String));
+delegate_bg_cmd!(check_code(code: String));
+delegate_bg_cmd!(check_password(password: String, track_id: String));
+delegate_bg_cmd!(register(first_name: String, last_name: Option<String>));
+delegate_bg_cmd!(register_full(first_name: String, last_name: Option<String>, photo_id: Option<i64>, avatar_type: Option<String>));
+delegate_bg_cmd!(check_call_status(track_id: String));
+delegate_bg_cmd!(auth_by_track(track_id: String));
 delegate_cmd!(fetch_contacts(user_ids: Vec<u64>) => fetch_contacts(user_ids));
 delegate_cmd!(fetch_presence(user_ids: Vec<u64>) => fetch_presence(user_ids));
 delegate_cmd!(get_by_phone(phone: String) => get_by_phone(phone));
@@ -123,25 +137,18 @@ pub async fn get_chats(
     _state: State<'_, AppState>,
     chat_ids: Vec<i64>,
 ) -> Result<Value, Value> {
-    let mgr = crate::session::manager();
-    let (client, captured_local_id) = mgr.active_client_and_local_id();
-    let r = client
-        .get_chats(chat_ids)
-        .await
-        .map_err(|e| e.to_json())?;
-    let mut payload = r.payload;
-    if let Some(chats) = payload.get("chats").and_then(|v| v.as_array()).cloned() {
-        if let Ok(dir) = app.path().app_data_dir() {
-            let root = crate::stores::resolve_app_root(&dir.to_string_lossy());
-            let enriched = mgr
-                .enrich_chats_for_account(&root, captured_local_id, chats)
-                .await;
-            if let Some(obj) = payload.as_object_mut() {
-                obj.insert("chats".to_string(), Value::Array(enriched));
-            }
-        }
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        return crate::bg_ipc::ipc_call("get_chats", json!({ "chatIds": chat_ids })).await;
     }
-    Ok(payload)
+    let root = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| crate::stores::resolve_app_root(&dir.to_string_lossy()));
+    crate::session::manager()
+        .cmd_get_chats(root.as_deref(), chat_ids)
+        .await
 }
 delegate_cmd!(get_sessions() => get_sessions());
 delegate_cmd!(close_all_sessions() => close_all_sessions());
@@ -971,11 +978,7 @@ pub async fn two_factor(
         }
         _ => return Err(json!({ "error": "unknown_action" })),
     };
-    let payload = resp.map(|r| r.payload).map_err(|e| e.to_json())?;
-    if let Some(err) = payload.get("error") {
-        return Err(json!({ "type": "Error", "text": err }));
-    }
-    Ok(payload)
+    resp.map(|r| r.payload).map_err(|e| e.to_json())
 }
 
 #[tauri::command]

@@ -84,7 +84,7 @@ async fn fetch_media_bytes(app: &tauri::AppHandle, url: &str) -> Result<Vec<u8>,
     if target.starts_with("content://") {
         return read_file(app.clone(), target).await;
     }
-    let client = crate::session::manager().active_client().http_client().await;
+    let client = crate::proxy_manager::active_http_client();
     client
         .get(&target)
         .send()

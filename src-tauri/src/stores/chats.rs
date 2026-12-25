@@ -399,6 +399,17 @@ pub async fn set_contact(
     contact_id: u64,
     data: Value,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if crate::bg_ipc::is_ipc_client_active() {
+        crate::stores::storage::sync_crypto_key_to_bg(Some(&app), account).await?;
+        crate::bg_ipc::ipc_call(
+            "set_contact",
+            json!({ "account": account, "contactId": contact_id, "data": data }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     tokio::task::spawn_blocking(move || {
         let key = crypto_key(&app, account);
         save_contact_at(&Paths::new(&app, account), key, contact_id, &data)
@@ -428,6 +439,7 @@ pub async fn save_chats(
 ) -> Result<(), String> {
     #[cfg(target_os = "android")]
     if crate::bg_ipc::is_ipc_client_active() {
+        crate::stores::storage::sync_crypto_key_to_bg(Some(&app), account).await?;
         crate::bg_ipc::ipc_call(
             "save_chats",
             json!({ "account": account, "chats": chats }),

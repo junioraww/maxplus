@@ -32,8 +32,12 @@ export const getContact = contactId => {
       if (data !== undefined) {
         try {
           const _account = await getCurrentAccount();
-          invoke("set_contact", { account: +_account.id, contactId: cid, data });
-        } catch {}
+          if (_account?.id != null) {
+            await invoke("set_contact", { account: +_account.id, contactId: cid, data });
+          }
+        } catch (err) {
+          console.error("[contacts] Failed to persist contact cache:", err);
+        }
       }
     });
   }).catch(() => {});
