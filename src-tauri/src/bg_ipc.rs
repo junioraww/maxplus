@@ -61,6 +61,32 @@ mod imp {
         IPC_CLIENT_ACTIVE.load(Ordering::SeqCst) || crate::daemon::jni_is_pushless_build()
     }
 
+    fn rumax_error_from_ipc_json(err_val: &Value) -> RumaxError {
+        let kind = err_val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let text = err_val
+            .get("text")
+            .or_else(|| err_val.get("message"))
+            .or_else(|| err_val.get("error"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| err_val.to_string());
+
+        match kind {
+            "NotConnected" => RumaxError::NotConnected,
+            "ConnectionFailed" => RumaxError::ConnectionFailed(text),
+            "ConnectionClosed" => RumaxError::ConnectionClosed(text),
+            "SendFailed" => RumaxError::SendFailed(text),
+            "RequestTimeout" => RumaxError::RequestTimeout(Duration::from_secs(30)),
+            "ApiResponse" => serde_json::from_str::<Value>(&text)
+                .map(RumaxError::ApiResponse)
+                .unwrap_or_else(|_| RumaxError::ApiResponse(err_val.clone())),
+            "PasswordRequired" => serde_json::from_str::<Value>(&text)
+                .map(RumaxError::PasswordRequired)
+                .unwrap_or_else(|_| RumaxError::PasswordRequired(err_val.clone())),
+            _ => RumaxError::Other(text),
+        }
+    }
+
     pub fn ipc_proxy_client() -> MaxClient {
         PROXY_CLIENT
             .get_or_init(|| {
@@ -71,17 +97,9 @@ mod imp {
                             json!({ "opcode": opcode, "payload": payload, "cmd": cmd }),
                         )
                         .await
-                        .map_err(|err_val| {
-                            let msg = err_val
-                                .get("message")
-                                .or_else(|| err_val.get("error"))
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string())
-                                .unwrap_or_else(|| err_val.to_string());
-                            RumaxError::Other(msg)
-                        })?;
+                        .map_err(|err_val| rumax_error_from_ipc_json(&err_val))?;
                         Ok(Response {
-                            ver: res.get("ver").and_then(|v| v.as_u64()).unwrap_or(11) as u8,
+                            ver: res.get("ver").and_then(|v| v.as_u64()).unwrap_or(10) as u8,
                             cmd: res.get("cmd").and_then(|v| v.as_u64()).unwrap_or(cmd as u64) as u8,
                             seq: res.get("seq").and_then(|v| v.as_u64()).unwrap_or(0),
                             opcode: res.get("opcode").and_then(|v| v.as_u64()).unwrap_or(opcode as u64) as u16,
@@ -435,11 +453,48 @@ mod imp {
                 mgr.cmd_disconnect().await;
                 Ok(Value::Null)
             }
+            "start_auth"
+            | "resend_auth"
+            | "check_code"
+            | "check_password"
+            | "register"
+            | "register_full"
+            | "check_call_status"
+            | "auth_by_track" => mgr.cmd_auth(cmd, &args).await,
+            "get_chats" => {
+                let chat_ids: Vec<i64> = serde_json::from_value(
+                    args.get("chatIds").cloned().unwrap_or(json!([])),
+                )
+                .map_err(|e| json!({ "error": format!("Invalid chatIds: {e}") }))?;
+                mgr.cmd_get_chats(Some(root.as_path()), chat_ids).await
+            }
+            "set_contact" => {
+                let account = args.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                let contact_id = args.get("contactId").and_then(|v| v.as_u64()).unwrap_or(0);
+                let data = args.get("data").cloned().unwrap_or(Value::Null);
+                let key = resolve_bg_account_key(root, account)?;
+                let paths = crate::stores::Paths::from_root(root, account);
+                tokio::task::spawn_blocking(move || {
+                    crate::stores::save_contact_at(&paths, key, contact_id, &data)
+                })
+                .await
+                .map_err(|e| json!({ "error": e.to_string() }))?
+                .map_err(|e| json!({ "error": e }))?;
+                Ok(Value::Null)
+            }
             "__sync_crypto_key" => {
                 if let (Some(account), Some(hex_key)) = (
                     args.get("account").and_then(|v| v.as_u64()),
                     args.get("key").and_then(|v| v.as_str()),
                 ) {
+                    let is_enc = crate::stores::accounts::load_accounts_at(root)["accounts"]
+                        .as_array()
+                        .and_then(|a| a.iter().find(|x| x["id"] == account))
+                        .map(|x| !x["encryption"].is_null())
+                        .unwrap_or(false);
+                    if !is_enc {
+                        return Err(json!({ "error": format!("Account {account} is not encrypted") }));
+                    }
                     if let Ok(bytes) = hex::decode(hex_key) {
                         if bytes.len() == 32 {
                             let mut arr = [0u8; 32];

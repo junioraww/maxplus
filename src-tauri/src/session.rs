@@ -347,6 +347,10 @@ impl SessionManager {
         self.active_client_and_local_id().0
     }
 
+    pub fn auth_client(&self) -> MaxClient {
+        self.pre_auth_client_or_new()
+    }
+
     fn pre_auth_client_or_new(&self) -> MaxClient {
         if let Ok(guard) = self.pre_auth_client.read() {
             if let Some(ref c) = *guard {
@@ -1572,9 +1576,15 @@ impl SessionManager {
         self.set_ui_attached(true);
         self.set_suppress_reconnect(false).await;
         let _session_guard = crate::state::shared_session_lock().lock().await;
-        let client = self.active_client();
+        let is_pre_auth = user_id.is_none() && token.is_none();
+        let client = if is_pre_auth {
+            self.pre_auth_client_or_new()
+        } else {
+            self.active_client()
+        };
 
-        if user_id.is_some()
+        if !is_pre_auth
+            && user_id.is_some()
             && token.is_some()
             && client.get_user_id().await == user_id
             && client.get_token().await == token
@@ -1587,18 +1597,25 @@ impl SessionManager {
         }
 
         client.disconnect().await;
-        if let Some(uid) = user_id {
-            client.set_user_id(uid).await;
-        }
-        if let Some(t) = token {
-            client.set_token(t).await;
+        if is_pre_auth {
+            client.clear_auth_state().await;
+            client.set_proxy(None).await;
+        } else {
+            if let Some(uid) = user_id {
+                client.set_user_id(uid).await;
+            }
+            if let Some(t) = token {
+                client.set_token(t).await;
+            }
         }
         if let Some(root) = self.resolve_root() {
-            if let Some(lid) = self.active_local_id_value().await {
-                let p = crate::proxy_manager::resolve_account_client_proxy_at(&root, lid);
-                client.set_proxy(p).await;
-            } else {
-                client.set_proxy(None).await;
+            if !is_pre_auth {
+                if let Some(lid) = self.active_local_id_value().await {
+                    let p = crate::proxy_manager::resolve_account_client_proxy_at(&root, lid);
+                    client.set_proxy(p).await;
+                } else {
+                    client.set_proxy(None).await;
+                }
             }
             if crate::proxy_manager::load_global_network_settings_at(&root).vpn_bypass_enabled {
                 let _ = crate::vpn_bypass::apply_physical_network_route();
@@ -1606,6 +1623,74 @@ impl SessionManager {
         }
         let r = client.connect(identity, true).await.map_err(|e| e.to_json())?;
         Ok(r.payload)
+    }
+
+    pub async fn cmd_auth(&self, cmd: &str, args: &Value) -> Result<Value, Value> {
+        let client = self.auth_client();
+        let req_str = |key: &str| -> Result<String, Value> {
+            args.get(key)
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .ok_or_else(|| Error::Other(format!("Missing '{key}' for {cmd}")).to_json())
+        };
+        let resp = match cmd {
+            "start_auth" => client.start_auth(req_str("phone")?).await,
+            "resend_auth" => client.resend_auth(req_str("phone")?).await,
+            "check_code" => client.check_code(req_str("code")?).await,
+            "check_password" => {
+                client
+                    .check_password(req_str("password")?, req_str("track_id")?)
+                    .await
+            }
+            "register" => {
+                let first_name = req_str("first_name")?;
+                let last_name = args
+                    .get("last_name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                client.submit_register(first_name, last_name).await
+            }
+            "register_full" => {
+                let first_name = req_str("first_name")?;
+                let last_name = args
+                    .get("last_name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let photo_id = args.get("photo_id").and_then(|v| v.as_i64());
+                let avatar_type = args
+                    .get("avatar_type")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                client
+                    .submit_register_with_avatar(first_name, last_name, photo_id, avatar_type)
+                    .await
+            }
+            "check_call_status" => client.check_call_status(req_str("track_id")?).await,
+            "auth_by_track" => client.auth_by_track(req_str("track_id")?).await,
+            _ => return Err(Error::Other(format!("Unknown auth command: {cmd}")).to_json()),
+        };
+        resp.map(|r| r.payload).map_err(|e| e.to_json())
+    }
+
+    pub async fn cmd_get_chats(
+        &self,
+        root: Option<&Path>,
+        chat_ids: Vec<i64>,
+    ) -> Result<Value, Value> {
+        let (client, captured_local_id) = self.active_client_and_local_id();
+        let r = client.get_chats(chat_ids).await.map_err(|e| e.to_json())?;
+        let mut payload = r.payload;
+        if let Some(root_path) = root.map(Path::to_path_buf).or_else(|| self.resolve_root()) {
+            if let Some(chats) = payload.get("chats").and_then(|v| v.as_array()).cloned() {
+                let enriched = self
+                    .enrich_chats_for_account(&root_path, captured_local_id, chats)
+                    .await;
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert("chats".to_string(), Value::Array(enriched));
+                }
+            }
+        }
+        Ok(payload)
     }
 
     async fn ephemeral_server_logout(

@@ -56,8 +56,11 @@ pub fn check_account_encryption_at(
         .as_array()
         .and_then(|a| a.iter().find(|x| x["id"] == account));
     let is_enc = entry.map(|x| !x["encryption"].is_null()).unwrap_or(false);
+    if !is_enc {
+        return Ok(None);
+    }
     let resolved = key.or_else(|| get_crypto_key(account));
-    if is_enc && resolved.is_none() {
+    if resolved.is_none() {
         return Err("Account is encrypted and locked".into());
     }
     Ok(resolved)

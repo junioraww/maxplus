@@ -247,6 +247,9 @@ pub async fn set_background_notifications_enabled(
         } else {
             crate::session::manager().disconnect_all_clients().await;
             jni_set_background_daemon_enabled(true);
+            if let Err(e) = crate::stores::storage::sync_all_crypto_keys_to_bg().await {
+                eprintln!("[daemon] failed to sync crypto keys to :bg: {e}");
+            }
             if is_app_foreground() {
                 if let Ok(res) = crate::bg_ipc::ipc_call("attach_ui_session", serde_json::json!({})).await {
                     let _ = crate::bg_ipc::ipc_call("set_app_foreground", serde_json::json!({ "inForeground": true })).await;

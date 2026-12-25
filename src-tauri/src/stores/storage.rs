@@ -270,19 +270,77 @@ pub fn remove_crypto_key_local_only(account: u64) {
     }
 }
 
+#[cfg(target_os = "android")]
+static CRYPTO_IPC_LOCK: LazyLock<tokio::sync::Mutex<()>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+#[cfg(target_os = "android")]
+async fn send_crypto_key_to_bg(account: u64, key: [u8; 32]) -> Result<(), String> {
+    let hex_key = hex::encode(key);
+    crate::bg_ipc::ipc_call(
+        "__sync_crypto_key",
+        serde_json::json!({ "account": account, "key": hex_key }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+async fn sync_crypto_key_locked(
+    account: u64,
+    fallback_app: Option<&AppHandle>,
+) -> Result<(), String> {
+    let _guard = CRYPTO_IPC_LOCK.lock().await;
+    let current_key = get_crypto_key(account)
+        .or_else(|| fallback_app.and_then(|a| crypto_key(a, account)));
+    if let Some(key) = current_key {
+        send_crypto_key_to_bg(account, key).await?;
+    }
+    Ok(())
+}
+
 pub fn insert_crypto_key(account: u64, key: [u8; 32]) {
     insert_crypto_key_local_only(account, key);
     #[cfg(target_os = "android")]
     if crate::bg_ipc::is_ipc_client_active() {
-        let hex_key = hex::encode(key);
         tauri::async_runtime::spawn(async move {
-            let _ = crate::bg_ipc::ipc_call(
-                "__sync_crypto_key",
-                serde_json::json!({ "account": account, "key": hex_key }),
-            )
-            .await;
+            if let Err(e) = sync_crypto_key_locked(account, None).await {
+                eprintln!("[storage] failed to sync crypto key for account {account} to :bg: {e}");
+            }
         });
     }
+}
+
+#[cfg(target_os = "android")]
+pub async fn sync_crypto_key_to_bg(app: Option<&AppHandle>, account: u64) -> Result<(), String> {
+    if crate::bg_ipc::is_ipc_client_active() {
+        sync_crypto_key_locked(account, app).await?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub async fn sync_all_crypto_keys_to_bg() -> Result<(), String> {
+    if crate::bg_ipc::is_ipc_client_active() {
+        let accounts: Vec<u64> = CRYPTO_KEY_POOL
+            .read()
+            .map(|p| p.keys().copied().collect())
+            .unwrap_or_default();
+        let mut first_err: Option<String> = None;
+        for account in accounts {
+            if let Err(e) = sync_crypto_key_locked(account, None).await {
+                eprintln!("[storage] failed to sync crypto key for account {account} to :bg: {e}");
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 pub fn get_crypto_key(account: u64) -> Option<[u8; 32]> {
@@ -294,11 +352,17 @@ pub fn remove_crypto_key(account: u64) {
     #[cfg(target_os = "android")]
     if crate::bg_ipc::is_ipc_client_active() {
         tauri::async_runtime::spawn(async move {
-            let _ = crate::bg_ipc::ipc_call(
-                "__remove_crypto_key",
-                serde_json::json!({ "account": account }),
-            )
-            .await;
+            let _guard = CRYPTO_IPC_LOCK.lock().await;
+            if get_crypto_key(account).is_none() {
+                if let Err(e) = crate::bg_ipc::ipc_call(
+                    "__remove_crypto_key",
+                    serde_json::json!({ "account": account }),
+                )
+                .await
+                {
+                    eprintln!("[storage] failed to remove crypto key for account {account} in :bg: {e}");
+                }
+            }
         });
     }
 }

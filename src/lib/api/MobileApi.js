@@ -705,6 +705,13 @@ export default class MobileApi extends BaseAPI {
       identity: device
     });
 
+    if (!response || response.error || (response.type && response.type !== "ApiResponse")) {
+      return response || { error: "connection.failed", message: "Handshake failed" };
+    }
+    if (response["app-update-type"] === 1) {
+      return { error: "app.update.required", message: "Требуется обновление клиента" };
+    }
+
     const auth = await invoke("start_auth", { phone });
 
     const success = !!auth.token;

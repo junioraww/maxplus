@@ -40,6 +40,19 @@
     if (!dev?.deviceId) {
       dev = await generateDevice();
       await saveDevice(dev);
+    } else if (
+      dev?.userAgent?.deviceType === "ANDROID" &&
+      (dev.userAgent.appVersion !== "26.42.0" || Number(dev.userAgent.buildNumber || 0) < 6936)
+    ) {
+      dev = {
+        ...dev,
+        userAgent: {
+          ...dev.userAgent,
+          appVersion: "26.42.0",
+          buildNumber: 6936,
+        },
+      };
+      await saveDevice(dev);
     }
     sessionSet("device", dev);
     return dev;
