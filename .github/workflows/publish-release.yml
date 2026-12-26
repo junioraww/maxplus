@@ -28,10 +28,23 @@ on:
           - auto
           - 'true'
           - 'false'
+      publish_github_release:
+        description: 'Also create/update a GitHub Release with the same assets'
+        required: false
+        default: true
+        type: boolean
+      publish_draft:
+        description: 'Publish an existing draft GitHub Release (sets draft=false)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
-  publish:
+  prepare_and_publish_web:
+    name: Prepare Assets & Publish to Web
     runs-on: ubuntu-24.04
+    outputs:
+      target_sha: ${{ steps.download_artifacts.outputs.target_sha }}
     permissions:
       contents: read
       actions: read
@@ -39,30 +52,111 @@ jobs:
       CI_ENDPOINT: ${{ vars.SITE_CI_ENDPOINT || secrets.SITE_CI_ENDPOINT || vars.SITE_CI_URL || secrets.SITE_CI_URL }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ inputs.tag_name }}
-      TITLE: ${{ inputs.name || format('MaxPlus {0}', inputs.tag_name) }}
+      TITLE: ${{ inputs.name || inputs.tag_name }}
       NOTES: ${{ inputs.body || 'Production release update' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Verify Version Match
+      - name: Verify Version & Tag Match
+        env:
+          DOWNLOAD_RUN_ID: ${{ inputs.download_run_id }}
+          PUBLISH_GH_RELEASE: ${{ inputs.publish_github_release }}
         run: |
           TAURI_VERSION=$(jq -r .version src-tauri/tauri.conf.json)
           echo "Target tag: $TAG (tauri.conf.json: $TAURI_VERSION)"
+
+          LS_RC=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1 || LS_RC=$?
+          if [ "$LS_RC" -eq 0 ]; then
+            git fetch --no-tags --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            TAG_SHA=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)
+            if [ -n "$TAG_SHA" ]; then
+              echo "Verified remote tag $TAG -> $TAG_SHA"
+              echo "TAG_SHA=$TAG_SHA" >> "$GITHUB_ENV"
+            else
+              echo "::error::Fetched tag $TAG does not resolve to a commit."
+              exit 1
+            fi
+          elif [ "$LS_RC" -eq 2 ]; then
+            echo "Remote tag $TAG does not exist yet."
+          else
+            if [ "$PUBLISH_GH_RELEASE" = "false" ] && [ -n "$DOWNLOAD_RUN_ID" ]; then
+              echo "::warning::Failed to query remote tag $TAG (git ls-remote exit $LS_RC); continuing for web-only publish with download_run_id."
+            else
+              echo "::error::Failed to query remote tag $TAG (git ls-remote exit $LS_RC)."
+              exit 1
+            fi
+          fi
+
           if [ "${TAG#v}" != "${TAURI_VERSION#v}" ]; then
-            echo "::warning::Release tag ($TAG) does not exactly match tauri.conf.json ($TAURI_VERSION). Continuing."
+            if [ -n "$DOWNLOAD_RUN_ID" ] && { [ "$PUBLISH_GH_RELEASE" = "false" ] || [ -n "${TAG_SHA:-}" ]; }; then
+              echo "::warning::Checkout tauri.conf.json ($TAURI_VERSION) does not match $TAG, continuing because download_run_id is specified."
+            else
+              echo "::error::Release tag ($TAG) does not match tauri.conf.json ($TAURI_VERSION)."
+              exit 1
+            fi
           fi
 
       - name: Download Artifacts
+        id: download_artifacts
+        env:
+          DOWNLOAD_RUN_ID: ${{ inputs.download_run_id }}
+          PUBLISH_GH_RELEASE: ${{ inputs.publish_github_release }}
         run: |
           mkdir -p raw_artifacts release_assets
           TARGET_VERSION="${TAG#v}"
+          BUILD_SHA=""
 
-          if [ -n "${{ inputs.download_run_id }}" ]; then
+          get_run_version() {
+            local rsha="$1"
+            [ -n "$rsha" ] || return 0
+            gh api "repos/$GITHUB_REPOSITORY/contents/src-tauri/tauri.conf.json?ref=$rsha" -q '.content | @base64d | fromjson | .version' 2>/dev/null || echo ""
+          }
+
+          download_and_record_run() {
+            local rid="$1"
+            local rsha="$2"
+            if [ "$PUBLISH_GH_RELEASE" != "false" ] && [ -z "$rsha" ]; then
+              echo "::error::Cannot verify head_sha for run $rid while publish_github_release is enabled."
+              exit 1
+            fi
+            local run_dir="raw_artifacts/run_${rid}"
+            mkdir -p "$run_dir"
+            if gh run download "$rid" --dir "$run_dir" && [ -n "$(find "$run_dir" -type f -print -quit)" ]; then
+              if [ -n "$rsha" ]; then
+                if [ -z "$BUILD_SHA" ]; then
+                  BUILD_SHA="$rsha"
+                elif [ -z "${TAG_SHA:-}" ] && [ "$BUILD_SHA" != "$rsha" ]; then
+                  echo "::error::Accepted run $rid head_sha ($rsha) differs from earlier run SHA ($BUILD_SHA)."
+                  exit 1
+                fi
+              fi
+            else
+              echo "  ! Run $rid produced no downloadable artifacts"
+              rm -rf "$run_dir"
+            fi
+          }
+
+          if [ -n "$DOWNLOAD_RUN_ID" ]; then
             echo "::group::Downloading explicitly specified Run IDs"
-            for run_id in $(echo "${{ inputs.download_run_id }}" | tr ',' ' '); do
-              echo "-> Run $run_id"
-              gh run download "$run_id" --dir raw_artifacts || true
+            for run_id in $(echo "$DOWNLOAD_RUN_ID" | tr ',' ' '); do
+              RUN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" -q '.head_sha // empty' 2>/dev/null || echo "")
+              if [ -z "$RUN_SHA" ]; then
+                echo "::error::Cannot determine head_sha for run $run_id."
+                exit 1
+              fi
+              if [ -n "${TAG_SHA:-}" ] && [ "$RUN_SHA" != "$TAG_SHA" ]; then
+                echo "::error::Run $run_id head_sha ($RUN_SHA) does not match tag $TAG ($TAG_SHA)."
+                exit 1
+              fi
+              RUN_VER=$(get_run_version "$RUN_SHA")
+              if [ -z "$RUN_VER" ] || [ "${RUN_VER#v}" != "$TARGET_VERSION" ]; then
+                echo "::error::Run $run_id version (${RUN_VER:-unknown}) at $RUN_SHA does not match target version $TARGET_VERSION."
+                exit 1
+              fi
+              echo "-> Run $run_id (v${RUN_VER})"
+              download_and_record_run "$run_id" "$RUN_SHA"
             done
             echo "::endgroup::"
           else
@@ -77,7 +171,11 @@ jobs:
             )
 
             for wf in "${WORKFLOWS[@]}"; do
-              RUN_INFO=$(gh run list --workflow "$wf" --status success --limit 1 --json databaseId,headSha -q '.[0]' 2>/dev/null || echo "")
+              if [ -n "${TAG_SHA:-}" ]; then
+                RUN_INFO=$(gh run list --workflow "$wf" --event workflow_dispatch --status success --limit 20 --json databaseId,headSha | jq -c --arg sha "$TAG_SHA" 'map(select(.headSha == $sha)) | .[0] // empty' 2>/dev/null || echo "")
+              else
+                RUN_INFO=$(gh run list --workflow "$wf" --event workflow_dispatch --status success --limit 1 --json databaseId,headSha -q '.[0]' 2>/dev/null || echo "")
+              fi
               RUN_ID=$(echo "$RUN_INFO" | jq -r '.databaseId // empty' 2>/dev/null || echo "")
               HEAD_SHA=$(echo "$RUN_INFO" | jq -r '.headSha // empty' 2>/dev/null || echo "")
 
@@ -86,17 +184,25 @@ jobs:
                 continue
               fi
 
-              RUN_VER=$(gh api "repos/$GITHUB_REPOSITORY/contents/src-tauri/tauri.conf.json?ref=$HEAD_SHA" -q '.content | @base64d | fromjson | .version' 2>/dev/null || echo "")
-              if [ -n "$RUN_VER" ] && [ "${RUN_VER#v}" != "$TARGET_VERSION" ]; then
-                echo "  - $wf: skipped (version $RUN_VER != $TARGET_VERSION)"
+              if [ -n "${TAG_SHA:-}" ] && [ "$HEAD_SHA" != "$TAG_SHA" ]; then
+                echo "  - $wf: skipped (headSha $HEAD_SHA != tag $TAG_SHA)"
+                continue
+              fi
+
+              RUN_VER=$(get_run_version "$HEAD_SHA")
+              if [ -z "$RUN_VER" ] || [ "${RUN_VER#v}" != "$TARGET_VERSION" ]; then
+                echo "  - $wf: skipped (version ${RUN_VER:-unknown} != $TARGET_VERSION)"
                 continue
               fi
 
               echo "  + $wf: downloading run $RUN_ID (v${RUN_VER})..."
-              gh run download "$RUN_ID" --dir raw_artifacts || true
+              download_and_record_run "$RUN_ID" "$HEAD_SHA"
             done
             echo "::endgroup::"
           fi
+
+          RESOLVED_TARGET_SHA="${TAG_SHA:-${BUILD_SHA:-$GITHUB_SHA}}"
+          echo "target_sha=$RESOLVED_TARGET_SHA" >> "$GITHUB_OUTPUT"
 
           shopt -s globstar nullglob
           for file in raw_artifacts/**/*; do
@@ -226,3 +332,188 @@ jobs:
 
           echo ""
           echo "Release $TAG published successfully."
+
+      - name: Upload Prepared Assets for GitHub Release Job
+        if: ${{ inputs.publish_github_release != false }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: prepared-release-assets
+          path: release_assets/*
+          retention-days: 7
+
+  publish_github_release:
+    name: Publish GitHub Release
+    needs: prepare_and_publish_web
+    if: ${{ inputs.publish_github_release != false }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag_name }}
+      TITLE: ${{ inputs.name || inputs.tag_name }}
+    steps:
+      - name: Download Prepared Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-release-assets
+          path: release_assets
+
+      - name: Publish GitHub Release
+        env:
+          PRERELEASE_MODE: ${{ inputs.prerelease || 'auto' }}
+          PUBLISH_DRAFT: ${{ inputs.publish_draft }}
+          RAW_TITLE: ${{ inputs.name }}
+          RAW_BODY: ${{ inputs.body }}
+        run: |
+          IS_PRERELEASE=false
+          if [ "$PRERELEASE_MODE" = "true" ]; then
+            IS_PRERELEASE=true
+          elif [ "$PRERELEASE_MODE" = "auto" ] && [[ "$TAG" == *-alpha* || "$TAG" == *-beta* || "$TAG" == *-rc* ]]; then
+            IS_PRERELEASE=true
+          fi
+
+          HEADER="**Скачать актуальную версию:** https://maxplus.dev"
+          FOOTER=$(cat <<'EOF'
+          **Репорт багов**
+
+          - [Telegram](https://t.me/getmaxplus)
+          - [Github Issues](https://github.com/junioraww/maxplus/issues)
+
+          **Поддержка разработки**
+
+          - ❤️ **СБП**: https://web.tribute.tg/d/RcC или карта
+          - 🪙 **BTC**: 1FsDaiMXPtEjtfiAoTPDG5s2GXzMSJY5G9
+          - 💳 **ETH**: 0x8F6eD9e232dD06b87a68DdD1AF8b1B5AE5aAa070
+          EOF
+          )
+
+          format_gh_notes() {
+            local body_content="$1"
+            if [ -n "$body_content" ]; then
+              printf '%s\n\n%s\n\n%s\n' "$HEADER" "$body_content" "$FOOTER"
+            else
+              printf '%s\n\n%s\n' "$HEADER" "$FOOTER"
+            fi
+          }
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing GitHub Release $TAG (prerelease=$IS_PRERELEASE)..."
+            EDIT_ARGS=(--prerelease="$IS_PRERELEASE")
+            if [ -n "$RAW_TITLE" ]; then
+              EDIT_ARGS+=(--title "$RAW_TITLE")
+            fi
+            if [ -n "$RAW_BODY" ]; then
+              BODY_SECTION=$(printf '**Изменения**\n\n%s' "$RAW_BODY")
+              GH_NOTES=$(format_gh_notes "$BODY_SECTION")
+              EDIT_ARGS+=(--notes "$GH_NOTES")
+            fi
+            gh release edit "$TAG" "${EDIT_ARGS[@]}"
+
+            RELEASE_ID=$(gh release view "$TAG" --json databaseId -q '.databaseId')
+            TMP_SUFFIX=".upload-tmp-$$"
+            UPLOADED_TMP_NAMES=()
+            cleanup_tmp_assets() {
+              local rc=$?
+              if [ $rc -ne 0 ] && [ "${#UPLOADED_TMP_NAMES[@]}" -gt 0 ]; then
+                local cur_assets
+                cur_assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" 2>/dev/null | jq -s 'add // []' 2>/dev/null || echo "[]")
+                for tmp_n in "${UPLOADED_TMP_NAMES[@]}"; do
+                  local tid
+                  tid=$(echo "$cur_assets" | jq -r --arg n "$tmp_n" '.[] | select(.name == $n) | .id // empty' | head -n 1)
+                  if [ -n "$tid" ]; then
+                    gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$tid" >/dev/null 2>&1 || true
+                  fi
+                done
+              fi
+            }
+            trap cleanup_tmp_assets EXIT
+
+            for file in release_assets/*; do
+              [ -f "$file" ] || continue
+              base=$(basename "$file")
+              tmp_name="${base}${TMP_SUFFIX}"
+              tmp_path="/tmp/${tmp_name}"
+              cp "$file" "$tmp_path"
+              gh release upload "$TAG" "$tmp_path" --clobber
+              rm -f "$tmp_path"
+              UPLOADED_TMP_NAMES+=("$tmp_name")
+            done
+
+            ASSETS_JSON=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" | jq -s 'add // []')
+            for file in release_assets/*; do
+              [ -f "$file" ] || continue
+              base=$(basename "$file")
+              tmp_name="${base}${TMP_SUFFIX}"
+              NEW_ID=$(echo "$ASSETS_JSON" | jq -r --arg n "$tmp_name" '.[] | select(.name == $n) | .id // empty' | head -n 1)
+              if [ -z "$NEW_ID" ]; then
+                echo "::error::Uploaded temp asset $tmp_name not found in release assets"
+                exit 1
+              fi
+            done
+            for file in release_assets/*; do
+              [ -f "$file" ] || continue
+              base=$(basename "$file")
+              tmp_name="${base}${TMP_SUFFIX}"
+              NEW_ID=$(echo "$ASSETS_JSON" | jq -r --arg n "$tmp_name" '.[] | select(.name == $n) | .id // empty' | head -n 1)
+              OLD_ID=$(echo "$ASSETS_JSON" | jq -r --arg n "$base" '.[] | select(.name == $n) | .id // empty' | head -n 1)
+
+              BACKUP_NAME="${base}.bak-$$"
+              if [ -n "$OLD_ID" ]; then
+                gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$OLD_ID" -f name="$BACKUP_NAME" >/dev/null
+              fi
+
+              RENAMED=false
+              for attempt in 1 2 3; do
+                if gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$NEW_ID" -f name="$base" >/dev/null; then
+                  RENAMED=true
+                  break
+                fi
+                sleep 2
+              done
+
+              if [ "$RENAMED" != "true" ]; then
+                if [ -n "$OLD_ID" ]; then
+                  gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$OLD_ID" -f name="$base" >/dev/null || true
+                fi
+                echo "::error::Failed to rename $tmp_name to $base"
+                exit 1
+              fi
+
+              if [ -n "$OLD_ID" ]; then
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$OLD_ID"
+              fi
+            done
+            UPLOADED_TMP_NAMES=()
+            trap - EXIT
+            if [ "$PUBLISH_DRAFT" = "true" ]; then
+              gh release edit "$TAG" --draft=false
+            fi
+          else
+            echo "Creating GitHub Release $TAG (prerelease=$IS_PRERELEASE)..."
+            TARGET_SHA="${{ needs.prepare_and_publish_web.outputs.target_sha || github.sha }}"
+            PRERELEASE_FLAG=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              PRERELEASE_FLAG+=(--prerelease)
+            fi
+
+            if [ -n "$RAW_BODY" ]; then
+              BODY_SECTION=$(printf '**Изменения**\n\n%s' "$RAW_BODY")
+              GH_NOTES=$(format_gh_notes "$BODY_SECTION")
+            else
+              AUTO_NOTES=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+                -f tag_name="$TAG" \
+                -f target_commitish="$TARGET_SHA" \
+                -q '.body' 2>/dev/null || echo "")
+              GH_NOTES=$(format_gh_notes "$AUTO_NOTES")
+            fi
+
+            gh release create "$TAG" release_assets/* \
+              --target "$TARGET_SHA" \
+              --title "$TITLE" \
+              --notes "$GH_NOTES" \
+              "${PRERELEASE_FLAG[@]}"
+          fi
+
+          echo "GitHub Release $TAG published successfully."

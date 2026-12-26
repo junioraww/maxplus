@@ -1,6 +1,6 @@
 Categories:
+  - Messaging
   - Internet
-  - Connectivity
 License: GPL-3.0-only
 AuthorName: junioraww
 SourceCode: https://github.com/junioraww/maxplus
@@ -24,7 +24,7 @@ Builds:
     scanignore:
       - node_modules/@esbuild
     srclibs:
-      - rumax@<RUMAX_COMMIT_OR_TAG>
+      - rumax@ed790cf
     rm:
       - src-tauri/gen/android/app/google-services.json
       - src-tauri/gen/android/app/src/fcm
@@ -35,10 +35,11 @@ Builds:
       - . "$HOME/.cargo/env"
       - rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android wasm32-unknown-unknown
       - sed -i 's|path = "../../rumax"|path = "$$rumax$$"|g' ../../../Cargo.toml
-      - cd ../../../.. && bun install --frozen-lockfile && VITE_FDROID=1 bun run build
-      - cargo fetch --manifest-path ../../../Cargo.toml --locked
-      - cargo fetch --manifest-path ../../../../src-wasm/ru/Cargo.toml --locked
-      - cargo fetch --manifest-path ../../../../src-wasm/words/Cargo.toml --locked
+      - cd ../../../.. && bun install --frozen-lockfile
+      - cargo fetch --manifest-path src-tauri/Cargo.toml --locked
+      - cargo fetch --manifest-path src-wasm/ru/Cargo.toml --locked
+      - cargo fetch --manifest-path src-wasm/words/Cargo.toml --locked
+      - VITE_FDROID=1 bun run build
     build:
       - export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
       - . "$HOME/.cargo/env"
