@@ -1,7 +1,8 @@
 <script>
   import { openChat } from "$lib/stores/session";
-  import { compileDisplayBlocks } from "$lib/formatting/parser";
+  import { compileDisplayBlocks, analyzeEmojiOnlyBlocks } from "$lib/formatting/parser";
   import { STYLE_KEYS } from "$lib/formatting/constants";
+  import AnimojiMedia from "$components/ChatWindow/Stickers/AnimojiMedia.svelte";
   import {
     openLinkWithPolicy,
     openLinkContextMenu,
@@ -12,8 +13,14 @@
   export let elements = [];
   export let deleted = false;
   export let isSystem = false;
+  export let jumbo = false;
 
   $: blocks = compileDisplayBlocks(text, elements);
+  $: emojiAnalysis = jumbo ? analyzeEmojiOnlyBlocks(blocks) : { isEmojiOnly: false, count: 0, hasAnimoji: false };
+  $: isJumboActive = jumbo && emojiAnalysis.isEmojiOnly;
+  $: jumboAnimojiSize =
+    emojiAnalysis.count <= 1 ? 96 : emojiAnalysis.count === 2 ? 76 : emojiAnalysis.count === 3 ? 64 : 56;
+  $: jumboFontSize = Math.round(jumboAnimojiSize * 0.78);
 
   function getStyleClasses(styles) {
     let res = "";
@@ -87,6 +94,21 @@
   }
 </script>
 
+{#snippet renderSpanContent(span)}
+  {#if span.styles.has(STYLE_KEYS.ANIMOJI) || span.animojiId != null || span.animojiUrl}
+    <AnimojiMedia
+      animojiId={span.animojiId}
+      lottieUrl={span.animojiUrl}
+      emoji={span.text}
+      size={isJumboActive ? jumboAnimojiSize : null}
+      inline={!isJumboActive}
+      budgeted={true}
+    />
+  {:else}
+    {span.text}
+  {/if}
+{/snippet}
+
 {#snippet renderSpans(spans)}
   {#each spans as span}
     {#if span.linkUrl}
@@ -100,7 +122,7 @@
         on:pointercancel={handleLinkPointerUp}
         on:contextmenu={(e) => handleLinkContextMenu(e, span.linkUrl)}
         on:click|preventDefault={() => handleLinkClick(span.linkUrl)}
-      >{span.text}</a>
+      >{@render renderSpanContent(span)}</a>
     {:else if span.mentionId}
       <span
         class="rich-mention{getStyleClasses(span.styles)}"
@@ -109,7 +131,12 @@
         tabindex="0"
         on:click|stopPropagation={() => handleMentionClick(span.mentionId)}
         on:keydown|stopPropagation={(e) => e.key === "Enter" && handleMentionClick(span.mentionId)}
-      >{span.text}</span>
+      >{@render renderSpanContent(span)}</span>
+    {:else if span.styles.has(STYLE_KEYS.ANIMOJI) || span.animojiId != null || span.animojiUrl}
+      <span
+        class="rich-span{getStyleClasses(span.styles)}"
+        style={span.color ? `color: ${span.color};` : ""}
+      >{@render renderSpanContent(span)}</span>
     {:else}
       <span
         class="rich-span{getStyleClasses(span.styles)}"
@@ -120,7 +147,13 @@
   {/each}
 {/snippet}
 
-<div class="rich-content" class:deleted-content={deleted} class:system-content={isSystem}>
+<div
+  class="rich-content"
+  class:deleted-content={deleted}
+  class:system-content={isSystem}
+  class:jumbo-content={isJumboActive}
+  style={isJumboActive ? `font-size: ${jumboFontSize}px;` : undefined}
+>
   {#each blocks as block}
     {#if block.isQuote}
       <blockquote class="quote-container">
@@ -259,6 +292,15 @@
   .deleted-content {
     opacity: 0.7;
     font-style: italic;
+  }
+
+  .jumbo-content {
+    font-size: 48px;
+    line-height: 1.15;
+  }
+
+  .jumbo-content .rich-span {
+    display: inline;
   }
 
   .rich-link[style*="color:"],

@@ -36,6 +36,13 @@
         on:change={(e) => updateClientSetting("stickersAutoPlay", e.detail.checked)}
       />
       <SettingsRow
+        title="Анимированные эмодзи"
+        subtitle="Воспроизводить анимодзи в сообщениях и реакциях"
+        isToggle={true}
+        checked={$clientSettings.animojiEnabled}
+        on:change={(e) => updateClientSetting("animojiEnabled", e.detail.checked)}
+      />
+      <SettingsRow
         title="Уменьшить движение"
         subtitle="Минимизировать эффекты параллакса и анимации"
         isToggle={true}

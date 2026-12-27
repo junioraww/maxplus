@@ -8,7 +8,14 @@
   import { handleReaction } from "$components/ChatWindow/actions";
   import API, { currentUser, serverConfig } from "$lib/stores/api";
   import { saveChats, getChat } from "$lib/stores/messages";
-  import { reactionEmojis, ensureReactionsLoaded } from "$lib/stores/reactions";
+  import {
+    reactionEmojis,
+    reactionAnimojiIds,
+    ensureReactionsLoaded,
+    resolveReactionAnimoji,
+  } from "$lib/stores/reactions";
+  import AnimojiMedia from "$components/ChatWindow/Stickers/AnimojiMedia.svelte";
+  import { animojisById, animojisByEmoji } from "$lib/stores/animoji";
   import { openProfile } from "$lib/stores/session";
   import { canPinInChat } from "$lib/utils/chatPermissions";
   import { showAlert } from "$lib/utils/alert";
@@ -457,6 +464,7 @@
           <div class="reaction-strip">
             {#each $reactionEmojis.slice(0, 7) as emoji, i (emoji + '_' + i)}
               {@const isSelectedReaction = msg.reactionInfo?.yourReaction === emoji}
+              {@const animoji = resolveReactionAnimoji(emoji, $reactionAnimojiIds, $animojisById, $animojisByEmoji)}
               <button
                 type="button"
                 class="reaction-pill"
@@ -465,7 +473,18 @@
                 on:click|stopPropagation={() => clickReaction(emoji)}
                 aria-label="Reaction {emoji}"
               >
-                {emoji}
+                {#if animoji}
+                  <AnimojiMedia
+                    animojiId={animoji.id}
+                    lottieUrl={animoji.lottieUrl}
+                    iconUrl={animoji.iconUrl}
+                    {emoji}
+                    size={22}
+                    budgeted={true}
+                  />
+                {:else}
+                  {emoji}
+                {/if}
               </button>
             {/each}
 
@@ -623,6 +642,7 @@
           <div class="reaction-strip">
             {#each $reactionEmojis.slice(0, 7) as emoji, i (emoji + '_' + i)}
               {@const isSelectedReaction = msg.reactionInfo?.yourReaction === emoji}
+              {@const animoji = resolveReactionAnimoji(emoji, $reactionAnimojiIds, $animojisById, $animojisByEmoji)}
               <button
                 type="button"
                 class="reaction-pill"
@@ -631,7 +651,18 @@
                 on:click|stopPropagation={() => clickReaction(emoji)}
                 aria-label="Reaction {emoji}"
               >
-                {emoji}
+                {#if animoji}
+                  <AnimojiMedia
+                    animojiId={animoji.id}
+                    lottieUrl={animoji.lottieUrl}
+                    iconUrl={animoji.iconUrl}
+                    {emoji}
+                    size={22}
+                    budgeted={true}
+                  />
+                {:else}
+                  {emoji}
+                {/if}
               </button>
             {/each}
 
@@ -656,6 +687,7 @@
       >
         {#each $reactionEmojis as emoji, i (emoji + '_' + i)}
           {@const isSelectedReaction = msg.reactionInfo?.yourReaction === emoji}
+          {@const animoji = resolveReactionAnimoji(emoji, $reactionAnimojiIds, $animojisById, $animojisByEmoji)}
           <button
             type="button"
             class="picker-pill"
@@ -663,7 +695,18 @@
             on:click|stopPropagation={() => clickReaction(emoji)}
             aria-label="Reaction {emoji}"
           >
-            {emoji}
+            {#if animoji}
+              <AnimojiMedia
+                animojiId={animoji.id}
+                lottieUrl={animoji.lottieUrl}
+                iconUrl={animoji.iconUrl}
+                {emoji}
+                size={24}
+                budgeted={true}
+              />
+            {:else}
+              {emoji}
+            {/if}
           </button>
         {/each}
       </div>

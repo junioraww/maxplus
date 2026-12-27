@@ -719,7 +719,12 @@
                 reactionInfo: {
                   counters: counters || [],
                   totalCount: Number(totalCount || 0),
-                  yourReaction: yourReaction ?? (totalCount === 0 ? null : m.reactionInfo?.yourReaction),
+                  yourReaction:
+                    yourReaction !== undefined
+                      ? yourReaction
+                      : totalCount === 0
+                        ? null
+                        : m.reactionInfo?.yourReaction,
                 },
               };
             }
@@ -2983,6 +2988,7 @@
   }
 
   .message-list-inner {
+    position: relative;
     width: 100%;
     display: flex;
     gap: 0;

@@ -433,6 +433,7 @@ pub fn run() {
             commands::get_sticker_sections,
             commands::get_favorite_stickers,
             commands::get_animoji_sets,
+            commands::get_reactions,
             commands::get_assets_section,
             commands::get_assets_by_ids,
             commands::add_favorite_sticker_set,

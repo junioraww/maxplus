@@ -15,6 +15,8 @@
   import InlineKeyboard from "$components/ChatWindow/InlineKeyboard.svelte";
   import StickerMedia from "$components/ChatWindow/Stickers/StickerMedia.svelte";
   import FormattedText from "$components/ChatWindow/FormattedText.svelte";
+  import { clientSettings } from "$lib/stores/clientSettings";
+  import { compileDisplayBlocks, analyzeEmojiOnlyBlocks } from "$lib/formatting/parser";
   import { transcriptions, toggleTranscriptionExpanded } from "$lib/stores/transcription";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import { CryptoPluginRegistry } from "$lib/crypto/plugins";
@@ -257,6 +259,21 @@
     return t === "PHOTO" || (t === "VIDEO" && x.videoType !== 1 && !x.isNote);
   });
   $: isInlineCaption = hasMediaTop && Boolean(effectiveText?.trim()) && lines.length <= 1 && effectiveText.length <= 24 && !msg.reactionInfo?.totalCount && !isChannel;
+  $: emojiOnlyInfo =
+    $clientSettings.largeEmoji &&
+    !isSystem &&
+    !msg.deleted &&
+    !linkedMsg &&
+    !showGroupHeader &&
+    !effectiveAttaches?.length &&
+    !matchedMessageCard &&
+    !bgMarkerMeta &&
+    !msg.reactionInfo?.totalCount &&
+    !(msg.reactionInfo?.counters?.length > 0) &&
+    effectiveText
+      ? analyzeEmojiOnlyBlocks(compileDisplayBlocks(effectiveText, cleanMsgElements))
+      : { isEmojiOnly: false, count: 0, hasAnimoji: false };
+  $: isEmojiOnly = emojiOnlyInfo.isEmojiOnly;
 
   let pressTimer = null;
   let isLongPress = false;
@@ -477,7 +494,7 @@
         </div>
       {:else}
         <div class="bubble-and-share" class:is-channel={isChannel}>
-        <div class="message-bubble" class:is-row={isInlineRow} class:is-poll={isPollOnly} class:is-media-only={isMediaOnly} class:has-media-top={hasMediaTop} class:is-inline-caption={isInlineCaption} class:is-first-group={isFirstInGroup} class:is-last-group={isLastInGroup}>
+        <div class="message-bubble" class:is-row={isInlineRow} class:is-poll={isPollOnly} class:is-media-only={isMediaOnly} class:is-emoji-only={isEmojiOnly} class:has-media-top={hasMediaTop} class:is-inline-caption={isInlineCaption} class:is-first-group={isFirstInGroup} class:is-last-group={isLastInGroup}>
           <div class="bubble-content">
             {#if showGroupHeader}
               <div class="author-header">
@@ -607,6 +624,7 @@
                   elements={cleanMsgElements}
                   deleted={msg.deleted}
                   {isSystem}
+                  jumbo={isEmojiOnly}
                 />
               </div>
             {:else if bgMarkerMeta}
@@ -631,7 +649,7 @@
             {/if}
           </div>
 
-          <div class="message-footer" class:is-floating-pill={isMediaOnly}>
+          <div class="message-footer" class:is-floating-pill={isMediaOnly || isEmojiOnly}>
             {#if msg.reactionInfo?.totalCount}
               <Reactions info={msg.reactionInfo} {isMe} msgId={msg.id} on:react={(e) => dispatch("react", e.detail)} />
             {/if}
@@ -1259,6 +1277,13 @@
   .message-bubble.has-media-top {
     padding: 2px;
     overflow: hidden;
+  }
+
+  .message-bubble.is-emoji-only {
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    padding: 4px 2px 26px;
   }
 
   .message-bubble.has-media-top .author-header,
