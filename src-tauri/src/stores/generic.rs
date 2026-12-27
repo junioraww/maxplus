@@ -25,6 +25,8 @@ const ACCOUNT_SETTINGS_KEYS: &[&str] = &[
     "client_settings",
     "recent_stickers",
     "reaction_emojis",
+    "animoji_catalog",
+    "recent_emojis",
     "digital_id_device",
     "digital_id_biometry",
     "stego_transports",

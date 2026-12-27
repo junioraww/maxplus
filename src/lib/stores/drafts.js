@@ -49,7 +49,7 @@ function persistDrafts(draftsMap) {
   }, 150);
 }
 
-export function setChatDraft(chatId, text) {
+export function setChatDraft(chatId, text, elements = null) {
   if (chatId == null) return;
   chatDrafts.update((map) => {
     const next = new Map(map);
@@ -61,7 +61,10 @@ export function setChatDraft(chatId, text) {
       next.delete(idStr);
       if (!isNaN(idNum)) next.delete(idNum);
     } else {
-      const entry = { text, time: Date.now() };
+      const hasElements = Array.isArray(elements) && elements.length > 0;
+      const entry = hasElements
+        ? { text, elements, time: Date.now() }
+        : { text, time: Date.now() };
       next.set(chatId, entry);
       next.set(idStr, entry);
       if (!isNaN(idNum)) next.set(idNum, entry);
@@ -71,11 +74,18 @@ export function setChatDraft(chatId, text) {
   });
 }
 
-export function getChatDraft(chatId) {
-  if (chatId == null) return "";
+export function getChatDraftData(chatId) {
+  if (chatId == null) return { text: "", elements: [] };
   const map = get(chatDrafts);
   const found = map.get(chatId) || map.get(String(chatId)) || (!isNaN(Number(chatId)) ? map.get(Number(chatId)) : null);
-  return found?.text || "";
+  return {
+    text: found?.text || "",
+    elements: Array.isArray(found?.elements) ? found.elements : [],
+  };
+}
+
+export function getChatDraft(chatId) {
+  return getChatDraftData(chatId).text;
 }
 
 export function clearChatDraft(chatId) {

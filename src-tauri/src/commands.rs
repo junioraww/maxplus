@@ -340,6 +340,7 @@ delegate_cmd!(delete_folders(folder_ids: Vec<String>) => delete_folders(folder_i
 delegate_cmd!(get_sticker_sections(sync: i64) => get_sticker_sections(sync));
 delegate_cmd!(get_favorite_stickers(sync: i64) => get_favorite_stickers(sync));
 delegate_cmd!(get_animoji_sets(sync: i64) => get_animoji_sets(sync));
+delegate_cmd!(get_reactions(sync: i64) => get_reactions(sync));
 delegate_cmd!(get_assets_section(section_id: String, from: i64, count: i32) => get_assets_section(section_id, from, count));
 delegate_cmd!(get_assets_by_ids(asset_type: String, ids: Vec<i64>) => get_assets_by_ids(asset_type, ids));
 delegate_cmd!(add_favorite_sticker_set(set_id: i64) => add_favorite_sticker_set(set_id));

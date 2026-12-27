@@ -34,14 +34,16 @@ export class ComposerFormatState {
 
   setStyle(styleKey, start, end, metadata = null) {
     if (start >= end) return;
+    const allowMerge = styleKey !== STYLE_KEYS.ANIMOJI;
     const ranges = this.getRanges(styleKey);
     const clipped = clipSpan(ranges, start, end);
-    const appended = appendSpan(clipped, start, end, metadata);
+    const appended = appendSpan(clipped, start, end, metadata, allowMerge);
     this.styles.set(styleKey, appended);
   }
 
   toggleStyle(styleKey, start, end, metadata = null) {
     if (start >= end) return;
+    const allowMerge = styleKey !== STYLE_KEYS.ANIMOJI;
     const ranges = this.getRanges(styleKey);
     if (isSpanEnclosed(ranges, start, end)) {
       const clipped = clipSpan(ranges, start, end);
@@ -51,15 +53,16 @@ export class ComposerFormatState {
         this.styles.delete(styleKey);
       }
     } else {
-      const appended = appendSpan(ranges, start, end, metadata);
+      const appended = appendSpan(ranges, start, end, metadata, allowMerge);
       this.styles.set(styleKey, appended);
     }
   }
 
-  onTextChanged(oldText, newText) {
+  onTextChanged(oldText, newText, editHint = null) {
     if (oldText === newText) return;
     for (const [key, ranges] of this.styles.entries()) {
-      const shifted = shiftSpansOnTextChange(ranges, oldText, newText);
+      const allowMerge = key !== STYLE_KEYS.ANIMOJI;
+      const shifted = shiftSpansOnTextChange(ranges, oldText, newText, allowMerge, editHint);
       if (shifted.length > 0) {
         this.styles.set(key, shifted);
       } else {
@@ -89,7 +92,8 @@ export class ComposerFormatState {
       if (el.entityName != null) metadata.entityName = el.entityName;
 
       const existing = this.getRanges(styleKey);
-      const appended = appendSpan(existing, from, to, Object.keys(metadata).length ? metadata : null);
+      const allowMerge = styleKey !== STYLE_KEYS.ANIMOJI;
+      const appended = appendSpan(existing, from, to, Object.keys(metadata).length ? metadata : null, allowMerge);
       this.styles.set(styleKey, appended);
     }
   }

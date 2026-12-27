@@ -13,6 +13,7 @@ import { get } from "svelte/store";
 import { showAlert } from "$lib/utils/alert";
 import { parseApiError } from "$lib/utils/errors";
 import { openRestrictedSendSheet } from "./RestrictedSendSheet.svelte";
+import { markLocalReaction } from "$lib/stores/reactions";
 
 export async function sendMessage(
   chat,
@@ -135,7 +136,7 @@ export async function sendMessage(
     cid,
     replyTo,
     attaches,
-    elements,
+    elements: !forceObfuscation && isActive ? [] : elements,
     detectShare: !(isE2eActive || hasObf || (attaches && attaches.length > 0)),
   };
 
@@ -345,6 +346,7 @@ export async function handleReaction(chat, msg, emoji) {
     }
 
     newYour = emoji;
+    markLocalReaction(msg.id, emoji);
     const targetIdx = newCounters.findIndex(c => c.reaction === emoji);
     if (targetIdx !== -1) {
       newCounters[targetIdx].count += 1;

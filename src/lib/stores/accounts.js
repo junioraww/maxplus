@@ -12,7 +12,14 @@ export const loadAccount = async () => {
 };
 export const getCurrentAccount = () => invoke("current_account_meta");
 export const getAccount = id => invoke("account_get", { id });
-export const setCurrentAccount = id => invoke("current_set", { id });
+export const setCurrentAccount = async (id) => {
+  const res = await invoke("current_set", { id });
+  await Promise.all([
+    import("$lib/stores/animoji").then((m) => m.reloadAnimojiStore?.(id)),
+    import("$lib/stores/reactions").then((m) => m.reloadReactionsStore?.(id)),
+  ]).catch(() => {});
+  return res;
+};
 export const init = () => invoke("accounts_init");
 export const getAccountMeta = id => invoke("account_get", { id });
 export const setAccountMeta = (id, key, value) => invoke("account_set_meta", { id: Number(id), key, value });

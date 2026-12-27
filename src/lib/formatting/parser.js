@@ -83,6 +83,7 @@ export function compileDisplayBlocks(rawText, rawElements = []) {
 
     const activeStyles = new Set();
     let linkUrl = null;
+    let animojiId = null;
     let animojiUrl = null;
     let mentionId = null;
     let mentionName = null;
@@ -98,8 +99,13 @@ export function compileDisplayBlocks(rawText, rawElements = []) {
         if (range.style === STYLE_KEYS.LINK && range.attributes?.url) {
           linkUrl = range.attributes.url;
         }
-        if (range.style === STYLE_KEYS.ANIMOJI && range.attributes?.animojiLottieUrl) {
-          animojiUrl = range.attributes.animojiLottieUrl;
+        if (range.style === STYLE_KEYS.ANIMOJI) {
+          if (range.entityId != null) {
+            animojiId = range.entityId;
+          }
+          if (range.attributes?.animojiLottieUrl) {
+            animojiUrl = range.attributes.animojiLottieUrl;
+          }
         }
         if (range.style === STYLE_KEYS.MENTION) {
           mentionId = range.entityId;
@@ -115,6 +121,7 @@ export function compileDisplayBlocks(rawText, rawElements = []) {
       styles: activeStyles,
       color,
       linkUrl,
+      animojiId,
       animojiUrl,
       mentionId,
       mentionName,
@@ -200,6 +207,8 @@ export function compileBackdropSpans(rawText, rawElements = [], colorRanges = []
       start: from,
       end: to,
       linkUrl: item.attributes?.url || null,
+      animojiId: style === STYLE_KEYS.ANIMOJI ? (item.entityId ?? null) : null,
+      animojiUrl: style === STYLE_KEYS.ANIMOJI ? (item.attributes?.animojiLottieUrl ?? null) : null,
     });
   }
 
@@ -234,6 +243,9 @@ export function compileBackdropSpans(rawText, rawElements = [], colorRanges = []
 
     const activeStyles = new Set();
     let linkUrl = null;
+    let animojiId = null;
+    let animojiUrl = null;
+    let animojiRangeKey = null;
     let color = null;
 
     for (const range of parsedRanges) {
@@ -246,19 +258,132 @@ export function compileBackdropSpans(rawText, rawElements = [], colorRanges = []
         if (range.style === STYLE_KEYS.LINK && range.linkUrl) {
           linkUrl = range.linkUrl;
         }
+        if (range.style === STYLE_KEYS.ANIMOJI) {
+          if (range.animojiId != null) animojiId = range.animojiId;
+          if (range.animojiUrl) animojiUrl = range.animojiUrl;
+          animojiRangeKey = `${range.start}:${range.end}`;
+        }
       }
     }
 
-    spans.push({
+    const span = {
       start: sliceStart,
       end: sliceEnd,
       text: rawText.substring(sliceStart, sliceEnd),
       styles: activeStyles,
       color,
       linkUrl,
-    });
+      animojiId,
+      animojiUrl,
+      animojiRangeKey,
+    };
+
+    const prevSpan = spans[spans.length - 1];
+    if (
+      prevSpan &&
+      prevSpan.end === span.start &&
+      animojiId != null &&
+      animojiRangeKey != null &&
+      prevSpan.animojiRangeKey === animojiRangeKey &&
+      prevSpan.animojiId === animojiId &&
+      prevSpan.styles?.has(STYLE_KEYS.ANIMOJI) &&
+      activeStyles.has(STYLE_KEYS.ANIMOJI)
+    ) {
+      prevSpan.end = span.end;
+      prevSpan.text += span.text;
+      if (!prevSpan.animojiUrl && span.animojiUrl) prevSpan.animojiUrl = span.animojiUrl;
+      for (const st of activeStyles) prevSpan.styles.add(st);
+    } else {
+      spans.push(span);
+    }
   }
 
   return spans;
 }
+
+const EMOJI_GRAPHEME_RE = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3)(?:\uFE0F|\u200D|\p{Emoji_Modifier}|\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u{E0020}-\u{E007E}]|\u{E007F})*$/u;
+
+function splitGraphemes(text) {
+  if (typeof Intl !== "undefined" && Intl.Segmenter) {
+    const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    return Array.from(seg.segment(text), (s) => s.segment);
+  }
+  return Array.from(text);
+}
+
+/**
+ * Check if compiled display blocks represent a standalone 1–4 emoji/animoji message.
+ * @param {Array} blocks
+ * @returns {{ isEmojiOnly: boolean, count: number, hasAnimoji: boolean }}
+ */
+export function analyzeEmojiOnlyBlocks(blocks) {
+  if (!Array.isArray(blocks) || blocks.length !== 1 || blocks[0]?.isQuote) {
+    return { isEmojiOnly: false, count: 0, hasAnimoji: false };
+  }
+
+  let count = 0;
+  let hasAnimoji = false;
+  let textBuffer = "";
+
+  const flushTextBuffer = () => {
+    const trimmed = textBuffer.replace(/\s+/g, "");
+    textBuffer = "";
+    if (!trimmed) return true;
+    const graphemes = splitGraphemes(trimmed);
+    for (const g of graphemes) {
+      if (!EMOJI_GRAPHEME_RE.test(g)) {
+        return false;
+      }
+      count += 1;
+      if (count > 4) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  for (const span of blocks[0].spans || []) {
+    if (!span) continue;
+    if (
+      span.linkUrl ||
+      span.mentionId ||
+      span.styles?.has(STYLE_KEYS.CODE) ||
+      span.styles?.has(STYLE_KEYS.HEADING)
+    ) {
+      return { isEmojiOnly: false, count: 0, hasAnimoji: false };
+    }
+
+    const isAnimoji =
+      Boolean(span.styles?.has(STYLE_KEYS.ANIMOJI)) ||
+      span.animojiId != null ||
+      Boolean(span.animojiUrl);
+
+    if (isAnimoji) {
+      if (!flushTextBuffer()) {
+        return { isEmojiOnly: false, count: 0, hasAnimoji: false };
+      }
+      if ((span.text || "").replace(/\s+/g, "")) {
+        hasAnimoji = true;
+        count += 1;
+      }
+    } else {
+      textBuffer += span.text || "";
+    }
+
+    if (count > 4) {
+      return { isEmojiOnly: false, count: 0, hasAnimoji: false };
+    }
+  }
+
+  if (!flushTextBuffer()) {
+    return { isEmojiOnly: false, count: 0, hasAnimoji: false };
+  }
+
+  return {
+    isEmojiOnly: count >= 1 && count <= 4,
+    count,
+    hasAnimoji,
+  };
+}
+
 

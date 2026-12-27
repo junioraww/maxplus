@@ -21,7 +21,7 @@
   import ForwardPreview from "$components/ChatWindow/input/ForwardPreview.svelte";
   import { forwardDraft, clearForwardDraft } from "$lib/stores/forwardDraft";
   import {
-    getChatDraft,
+    getChatDraftData,
     setChatDraft,
     clearChatDraft,
     chatDrafts,
@@ -37,6 +37,8 @@
   import { showAlert } from "$lib/utils/alert";
   import StickerSuggestionsDropout from "$components/ChatWindow/Stickers/StickerSuggestionsDropout.svelte";
   import StickerPanel from "$components/ChatWindow/Stickers/StickerPanel.svelte";
+  import AnimojiMedia from "$components/ChatWindow/Stickers/AnimojiMedia.svelte";
+  import { recordRecentAnimoji } from "$lib/stores/animoji";
   import { generateWaveformFromAmplitudes } from "$lib/utils/waveform";
   import { stopCurrentMedia } from "$lib/stores/mediaPlayback";
   import { computeTextDiff, computeAttachesDiff } from "$lib/utils/diff";
@@ -185,7 +187,7 @@
     if (previousChatId != null && !editingMessage) {
       const trimmed = newMessage?.trim();
       if (trimmed) {
-        setChatDraft(previousChatId, newMessage);
+        setChatDraft(previousChatId, newMessage, composerFormat.getRawElements(newMessage));
       } else {
         clearChatDraft(previousChatId);
       }
@@ -194,39 +196,51 @@
     previousChatId = chat?.id;
     initialDraftLoadedChatId = chat?.id;
     if (!editingMessage && chat?.id != null) {
-      const draft = getChatDraft(chat.id);
-      if (draft) {
-        newMessage = draft;
-        previousMessageText = draft;
+      const draft = getChatDraftData(chat.id);
+      if (draft.text) {
+        newMessage = draft.text;
+        previousMessageText = draft.text;
+        composerFormat.importData(draft.text, draft.elements);
+        formatRevision++;
         tick().then(() => autoResize());
       } else {
         newMessage = "";
         previousMessageText = "";
+        composerFormat.clear();
+        formatRevision++;
       }
       attaches = getChatPendingAttaches(chat.id);
     }
   }
 
   $: if (!editingMessage && chat?.id != null && $chatDrafts && initialDraftLoadedChatId !== chat.id) {
-    const draft = getChatDraft(chat.id);
-    if (draft && !newMessage) {
-      newMessage = draft;
-      previousMessageText = draft;
+    const draft = getChatDraftData(chat.id);
+    if (draft.text && !newMessage) {
+      newMessage = draft.text;
+      previousMessageText = draft.text;
+      composerFormat.importData(draft.text, draft.elements);
+      formatRevision++;
       tick().then(() => autoResize());
     }
     initialDraftLoadedChatId = chat.id;
   }
 
-  function handleComposerInput() {
+  function handleComposerInput(explicitEditHint = null) {
     initialDraftLoadedChatId = chat?.id;
-    composerFormat.onTextChanged(previousMessageText, newMessage);
+    let editHint = typeof explicitEditHint === "number" ? explicitEditHint : null;
+    if (editHint === null && textareaEl && typeof textareaEl.selectionStart === "number") {
+      const sel = textareaEl.selectionStart;
+      const delta = newMessage.length - previousMessageText.length;
+      editHint = delta > 0 ? Math.max(0, sel - delta) : sel;
+    }
+    composerFormat.onTextChanged(previousMessageText, newMessage, editHint);
     previousMessageText = newMessage;
     formatRevision++;
     autoResize();
     updateSelectionState();
     tick().then(syncScroll);
     if (!editingMessage && chat?.id != null) {
-      setChatDraft(chat.id, newMessage);
+      setChatDraft(chat.id, newMessage, composerFormat.getRawElements(newMessage));
     }
   }
 
@@ -457,7 +471,7 @@
         } catch (e) {}
         if (text) {
           newMessage = newMessage.slice(0, start) + text + newMessage.slice(end);
-          handleComposerInput();
+          handleComposerInput(start);
           await tick();
           if (textareaEl) {
             textareaEl.focus();
@@ -1139,6 +1153,16 @@
         }
       }
       if (textToSend || _attaches.length) {
+        if (Array.isArray(elementsToSend) && textToSend) {
+          for (const el of elementsToSend) {
+            if (el?.type === "ANIMOJI" && el.entityId != null) {
+              const from = Math.max(0, Number(el.from) || 0);
+              const len = Math.max(0, Number(el.length) || 0);
+              const emojiText = textToSend.slice(from, from + len);
+              recordRecentAnimoji({ id: el.entityId, emoji: emojiText || "😀" });
+            }
+          }
+        }
         attaches = [];
         clearChatPendingAttaches(targetChat?.id);
         await sendMessage(
@@ -1204,7 +1228,7 @@
     if (chat?.id != null && !editingMessage) {
       const trimmed = newMessage?.trim();
       if (trimmed) {
-        setChatDraft(chat.id, newMessage);
+        setChatDraft(chat.id, newMessage, composerFormat.getRawElements(newMessage));
       } else {
         clearChatDraft(chat.id);
       }
@@ -1304,31 +1328,111 @@
     }
   }
 
-  function handleInsertEmoji(event) {
-    const emoji = event.detail.emoji;
-    if (!emoji) return;
-    newMessage += emoji;
-    if (textareaEl) {
-      if (!isMobile) {
-        textareaEl.focus();
+  function insertTextAtCursor(textToInsert) {
+    const prev = newMessage;
+    const start = textareaEl && typeof textareaEl.selectionStart === "number"
+      ? textareaEl.selectionStart
+      : prev.length;
+    const end = textareaEl && typeof textareaEl.selectionEnd === "number"
+      ? textareaEl.selectionEnd
+      : start;
+    const next = prev.slice(0, start) + textToInsert + prev.slice(end);
+    newMessage = next;
+    composerFormat.onTextChanged(prev, next, start);
+    previousMessageText = next;
+    const nextCursor = start + textToInsert.length;
+    formatRevision++;
+    tick().then(() => {
+      if (textareaEl) {
+        if (!isMobile) {
+          textareaEl.focus();
+        }
+        try {
+          textareaEl.setSelectionRange(nextCursor, nextCursor);
+        } catch {}
+        autoResize();
       }
-      autoResize();
+    });
+    return { start, end: nextCursor };
+  }
+
+  function handleInsertEmoji(event) {
+    const emoji = event.detail?.emoji;
+    if (!emoji) return;
+    const { start, end } = insertTextAtCursor(emoji);
+    if (composerFormat.isStyleActive(STYLE_KEYS.ANIMOJI, start, end)) {
+      composerFormat.toggleStyle(STYLE_KEYS.ANIMOJI, start, end);
+      formatRevision++;
+      if (!editingMessage && chat?.id != null) {
+        setChatDraft(chat.id, newMessage, composerFormat.getRawElements(newMessage));
+      }
+    }
+  }
+
+  function handleInsertAnimoji(event) {
+    const { emoji, animojiId } = event.detail || {};
+    const fallbackEmoji = emoji || "😀";
+    const { start, end } = insertTextAtCursor(fallbackEmoji);
+    if (animojiId != null) {
+      composerFormat.setStyle(STYLE_KEYS.ANIMOJI, start, end, {
+        entityId: Number(animojiId),
+      });
+      formatRevision++;
+      if (!editingMessage && chat?.id != null) {
+        setChatDraft(chat.id, newMessage, composerFormat.getRawElements(newMessage));
+      }
     }
   }
 
   function handleBackspaceEmoji() {
     if (!newMessage) return;
-    if (typeof Intl !== "undefined" && Intl.Segmenter) {
-      const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-      const segments = Array.from(segmenter.segment(newMessage));
-      if (segments.length > 0) {
-        newMessage = segments.slice(0, -1).map((s) => s.segment).join("");
+    const prev = newMessage;
+    const start =
+      textareaEl && typeof textareaEl.selectionStart === "number"
+        ? textareaEl.selectionStart
+        : prev.length;
+    const end =
+      textareaEl && typeof textareaEl.selectionEnd === "number"
+        ? textareaEl.selectionEnd
+        : start;
+
+    let next = prev;
+    let nextCursor = start;
+
+    if (end > start) {
+      next = prev.slice(0, start) + prev.slice(end);
+      nextCursor = start;
+    } else if (start > 0) {
+      const before = prev.slice(0, start);
+      const after = prev.slice(start);
+      let trimmedBefore = before;
+      if (typeof Intl !== "undefined" && Intl.Segmenter) {
+        const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+        const segments = Array.from(segmenter.segment(before));
+        if (segments.length > 0) {
+          trimmedBefore = segments.slice(0, -1).map((s) => s.segment).join("");
+        }
+      } else {
+        trimmedBefore = before.slice(0, -1);
       }
-    } else {
-      newMessage = newMessage.slice(0, -1);
+      next = trimmedBefore + after;
+      nextCursor = trimmedBefore.length;
     }
-    formatRevision++;
-    tick().then(() => autoResize());
+
+    if (next !== prev) {
+      newMessage = next;
+      composerFormat.onTextChanged(prev, next, nextCursor);
+      previousMessageText = next;
+      formatRevision++;
+    }
+    tick().then(() => {
+      if (textareaEl) {
+        try {
+          textareaEl.setSelectionRange(nextCursor, nextCursor);
+        } catch {}
+        autoResize();
+      }
+    });
   }
 
   let hiddenVoiceInputEl;
@@ -2366,17 +2470,41 @@
             {#if hasFormatting}
               <div class="input-backdrop" bind:this={backdropEl} aria-hidden="true">
                 {#each backdropSpans as span}
-                  <span
-                    class="backdrop-span"
-                    class:bold-text={span.styles.has(STYLE_KEYS.BOLD)}
-                    class:italic-text={span.styles.has(STYLE_KEYS.ITALIC)}
-                    class:underline-text={span.styles.has(STYLE_KEYS.UNDERLINE)}
-                    class:strike-text={span.styles.has(STYLE_KEYS.STRIKE)}
-                    class:code-text={span.styles.has(STYLE_KEYS.CODE)}
-                    class:quote-text={span.styles.has(STYLE_KEYS.QUOTE)}
-                    class:link-text={span.styles.has(STYLE_KEYS.LINK) || Boolean(span.linkUrl)}
-                    style={span.color ? `color: ${span.color};` : ''}
-                  >{span.text}</span>
+                  {#if span.styles.has(STYLE_KEYS.ANIMOJI) || span.animojiId != null || span.animojiUrl}
+                    <span
+                      class="backdrop-span backdrop-animoji-slot"
+                      class:bold-text={span.styles.has(STYLE_KEYS.BOLD)}
+                      class:italic-text={span.styles.has(STYLE_KEYS.ITALIC)}
+                      class:underline-text={span.styles.has(STYLE_KEYS.UNDERLINE)}
+                      class:strike-text={span.styles.has(STYLE_KEYS.STRIKE)}
+                      class:code-text={span.styles.has(STYLE_KEYS.CODE)}
+                      class:quote-text={span.styles.has(STYLE_KEYS.QUOTE)}
+                      class:link-text={span.styles.has(STYLE_KEYS.LINK) || Boolean(span.linkUrl)}
+                      style={span.color ? `color: ${span.color};` : ''}
+                    >
+                      <span class="backdrop-animoji-ghost">{span.text}</span>
+                      <span class="backdrop-animoji-overlay">
+                        <AnimojiMedia
+                          animojiId={span.animojiId}
+                          lottieUrl={span.animojiUrl}
+                          emoji={span.text}
+                          inline={true}
+                        />
+                      </span>
+                    </span>
+                  {:else}
+                    <span
+                      class="backdrop-span"
+                      class:bold-text={span.styles.has(STYLE_KEYS.BOLD)}
+                      class:italic-text={span.styles.has(STYLE_KEYS.ITALIC)}
+                      class:underline-text={span.styles.has(STYLE_KEYS.UNDERLINE)}
+                      class:strike-text={span.styles.has(STYLE_KEYS.STRIKE)}
+                      class:code-text={span.styles.has(STYLE_KEYS.CODE)}
+                      class:quote-text={span.styles.has(STYLE_KEYS.QUOTE)}
+                      class:link-text={span.styles.has(STYLE_KEYS.LINK) || Boolean(span.linkUrl)}
+                      style={span.color ? `color: ${span.color};` : ''}
+                    >{span.text}</span>
+                  {/if}
                 {/each}
                 {#if newMessage.endsWith("\n")}
                   <span class="backdrop-trailing-break">&#8203;</span>
@@ -2553,6 +2681,7 @@
         showStickerPanel = false;
       }}
       on:insertEmoji={handleInsertEmoji}
+      on:insertAnimoji={handleInsertAnimoji}
       on:backspace={handleBackspaceEmoji}
     />
   {:else}
@@ -2754,7 +2883,26 @@
 
   textarea.has-formatting {
     color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
     caret-color: var(--text-primary, #ffffff) !important;
+  }
+
+  .backdrop-animoji-slot {
+    position: relative;
+    display: inline-block;
+  }
+
+  .backdrop-animoji-ghost {
+    visibility: hidden;
+  }
+
+  .backdrop-animoji-overlay {
+    position: absolute;
+    inset: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
   }
 
   textarea.has-formatting::selection {

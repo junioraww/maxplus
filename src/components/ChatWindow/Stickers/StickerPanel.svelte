@@ -14,13 +14,24 @@
     searchStickers,
   } from "$lib/stores/stickers";
   import StickerMedia from "./StickerMedia.svelte";
+  import AnimojiMedia from "./AnimojiMedia.svelte";
   import StickerSection from "./StickerSection.svelte";
+  import {
+    animojiSets,
+    orderedAnimojiSetIds,
+    animojisById,
+    recentEmojiEntries,
+    ensureAnimojiLoaded,
+    recordRecentEmoji,
+    recordRecentAnimoji,
+  } from "$lib/stores/animoji";
   import StickerPackModal from "./StickerPackModal.svelte";
   import StickerSettingsScreen from "./StickerSettingsScreen.svelte";
   import StickerCatalogScreen from "./StickerCatalogScreen.svelte";
   import { openScreen, openSheet } from "$lib/services/layerManager";
   import { getMountStore } from "$lib/plugins/mount-registry";
   import { cachedImg } from "$lib/utils/images";
+  import { clientSettings } from "$lib/stores/clientSettings";
 
   const dispatch = createEventDispatcher();
 
@@ -78,6 +89,7 @@
   onDestroy(() => {
     if (unregPeek) unregPeek();
     if (manualEmojiScrollTimer) clearTimeout(manualEmojiScrollTimer);
+    if (emojiScrollIdleTimer) clearTimeout(emojiScrollIdleTimer);
     if (emojiScrollRaf) cancelAnimationFrame(emojiScrollRaf);
   });
 
@@ -300,7 +312,11 @@
 
   onMount(async () => {
     try {
-      await ensureLoaded();
+      const tasks = [ensureLoaded()];
+      if ($clientSettings.animojiEnabled) {
+        tasks.push(ensureAnimojiLoaded());
+      }
+      await Promise.all(tasks);
     } catch {}
   });
 
@@ -336,8 +352,50 @@
     dispatch("sendSticker", { sticker });
   }
 
+  $: animojiSetSections = $clientSettings.animojiEnabled
+    ? $orderedAnimojiSetIds
+        .map((sid) => $animojiSets.get(sid))
+        .filter(Boolean)
+        .map((set) => ({
+          id: `animoji-${set.id}`,
+          name: set.name || "Анимодзи",
+          iconUrl: set.iconUrl,
+          iconLottieUrl: set.iconLottieUrl,
+          items: (set.animojiIds || []).map((aid) => $animojisById.get(aid)).filter(Boolean),
+        }))
+        .filter((s) => s.items.length > 0)
+    : [];
+
   function insertEmoji(emoji) {
+    recordRecentEmoji(emoji);
     dispatch("insertEmoji", { emoji });
+  }
+
+  function insertAnimoji(item) {
+    if (!item) return;
+    if (!$clientSettings.animojiEnabled) {
+      insertEmoji(item.emoji || "😀");
+      return;
+    }
+    recordRecentAnimoji(item);
+    dispatch("insertAnimoji", {
+      emoji: item.emoji || "😀",
+      animojiId: item.id,
+      lottieUrl: item.lottieUrl,
+      iconUrl: item.iconUrl,
+    });
+  }
+
+  let userSelectedEmojiCat = false;
+
+  $: if (!userSelectedEmojiCat) {
+    if ($recentEmojiEntries.length > 0) {
+      selectedEmojiCat = "recent";
+    } else if (animojiSetSections.length > 0) {
+      selectedEmojiCat = animojiSetSections[0].id;
+    } else {
+      selectedEmojiCat = "smileys";
+    }
   }
 
   function syncActiveEmojiTab(catId) {
@@ -349,6 +407,7 @@
   }
 
   function scrollToEmojiCategory(catId) {
+    userSelectedEmojiCat = true;
     selectedEmojiCat = catId;
     isManualScrollingEmoji = true;
     if (manualEmojiScrollTimer) clearTimeout(manualEmojiScrollTimer);
@@ -365,7 +424,15 @@
     }
   }
 
+  let isEmojiScrolling = false;
+  let emojiScrollIdleTimer = null;
+
   function handleEmojiScroll() {
+    isEmojiScrolling = true;
+    if (emojiScrollIdleTimer) clearTimeout(emojiScrollIdleTimer);
+    emojiScrollIdleTimer = setTimeout(() => {
+      isEmojiScrolling = false;
+    }, 120);
     if (isManualScrollingEmoji || !emojiScrollEl) return;
     if (emojiScrollRaf) cancelAnimationFrame(emojiScrollRaf);
     emojiScrollRaf = requestAnimationFrame(() => {
@@ -395,6 +462,7 @@
       }
 
       if (activeCat && selectedEmojiCat !== activeCat) {
+        userSelectedEmojiCat = true;
         selectedEmojiCat = activeCat;
         syncActiveEmojiTab(activeCat);
       }
@@ -467,6 +535,40 @@
     <div class="emoji-view">
       <div class="emoji-tabs-bar" bind:this={emojiTabsBarEl} use:horizontalWheel>
         <div class="emoji-tabs-inner">
+          {#if $recentEmojiEntries.length > 0}
+            <button
+              type="button"
+              class="emoji-tab-item"
+              data-tab-cat="recent"
+              class:selected={selectedEmojiCat === "recent"}
+              on:click={() => scrollToEmojiCategory("recent")}
+              title="Недавние"
+            >
+              🕒
+            </button>
+          {/if}
+          {#each animojiSetSections as aset (aset.id)}
+            <button
+              type="button"
+              class="emoji-tab-item"
+              data-tab-cat={aset.id}
+              class:selected={selectedEmojiCat === aset.id}
+              on:click={() => scrollToEmojiCategory(aset.id)}
+              title={aset.name}
+            >
+              {#if aset.iconLottieUrl || aset.iconUrl}
+                <AnimojiMedia
+                  lottieUrl={aset.iconLottieUrl}
+                  iconUrl={aset.iconUrl}
+                  emoji="✨"
+                  size={22}
+                  autoplay={Boolean(aset.iconLottieUrl) && selectedEmojiCat === aset.id}
+                />
+              {:else}
+                ✨
+              {/if}
+            </button>
+          {/each}
           {#each emojiCategories as cat (cat.id)}
             <button
               type="button"
@@ -484,6 +586,79 @@
 
       <div class="emoji-scroll-area" bind:this={emojiScrollEl} on:scroll={handleEmojiScroll}>
         <div class="emoji-content-inner">
+          {#if $recentEmojiEntries.length > 0}
+            <div class="category-block" data-emoji-cat="recent">
+              <div class="category-title">Недавние</div>
+              <div class="emoji-grid">
+                {#each $recentEmojiEntries as entry (entry.type === "animoji" ? `a-${entry.animojiId}` : `e-${entry.emoji}`)}
+                  {#if entry.type === "animoji"}
+                    {@const item = $animojisById.get(Number(entry.animojiId))}
+                    {#if item}
+                      <button
+                        type="button"
+                        class="emoji-item animoji-picker-item"
+                        on:click={() => insertAnimoji(item)}
+                      >
+                        <AnimojiMedia
+                          animojiId={item.id}
+                          lottieUrl={item.lottieUrl}
+                          iconUrl={item.iconUrl}
+                          emoji={item.emoji}
+                          size={28}
+                          autoplay={Boolean($clientSettings.stickersAutoPlay)}
+                          paused={isEmojiScrolling}
+                          budgeted={true}
+                        />
+                      </button>
+                    {:else}
+                      <button
+                        type="button"
+                        class="emoji-item"
+                        on:click={() => insertEmoji(entry.emoji)}
+                      >
+                        {entry.emoji}
+                      </button>
+                    {/if}
+                  {:else}
+                    <button
+                      type="button"
+                      class="emoji-item"
+                      on:click={() => insertEmoji(entry.emoji)}
+                    >
+                      {entry.emoji}
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          {#each animojiSetSections as aset (aset.id)}
+            <div class="category-block" data-emoji-cat={aset.id}>
+              <div class="category-title">{aset.name}</div>
+              <div class="emoji-grid">
+                {#each aset.items as item (item.id)}
+                  <button
+                    type="button"
+                    class="emoji-item animoji-picker-item"
+                    on:click={() => insertAnimoji(item)}
+                  >
+                    <AnimojiMedia
+                      animojiId={item.id}
+                      lottieUrl={item.lottieUrl}
+                      iconUrl={item.iconUrl}
+                      emoji={item.emoji}
+                      size={28}
+                      autoplay={Boolean($clientSettings.stickersAutoPlay)}
+                      paused={isEmojiScrolling}
+                      budgeted={true}
+                    />
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/each}
+
           {#each emojiCategories as cat (cat.id)}
             <div class="category-block" data-emoji-cat={cat.id}>
               <div class="category-title">{cat.name}</div>
