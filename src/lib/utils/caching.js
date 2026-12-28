@@ -6,15 +6,18 @@ import {
 } from "$lib/stores/contacts";
 import { invoke } from "$lib/utils/invoke";
 import { get as sessionGet } from "$lib/stores/session";
-import { get, writable } from "svelte/store";
+import { writable } from "svelte/store";
 
 const empty = writable(null);
+let generation = 0;
 const knownContactIds = new Set();
 const pendingContactIds = new Set();
 const failedContactIds = new Map();
 
 export const clearCachingUtils = () => {
+  generation++;
   knownContactIds.clear();
+  contactBatch = null;
   pendingContactIds.clear();
   failedContactIds.clear();
   clearContactsCache();
@@ -26,70 +29,49 @@ export const updateContact = (contact) => {
     pendingContactIds.delete(Number(contact.id));
     failedContactIds.delete(Number(contact.id));
   }
-  saveToStore(contact);
+  return saveToStore(contact);
 };
 
-export const syncContacts = async (contacts, requireInfo) => {
-  if (!sessionGet("connected") || !sessionGet("sync")) return;
-  contacts.forEach((raw) => {
-    updateContact(raw);
-    requireInfo.delete(+raw.id);
-  });
-
-  const userIds = [...requireInfo].map(Number).filter(id => id > 0);
-  if (!userIds.length) return;
-
-  const CHUNK_SIZE = 50;
-  for (let i = 0; i < userIds.length; i += CHUNK_SIZE) {
-    const chunk = userIds.slice(i, i + CHUNK_SIZE);
-    try {
-      const response = await invoke("fetch_contacts", {
-        userIds: chunk,
-      });
-
-      if (response?.contacts) {
-        response.contacts.forEach(raw => {
-          updateContact(raw);
-        });
-      }
-    } catch {}
-
-    if (i + CHUNK_SIZE < userIds.length) {
-      await new Promise(r => setTimeout(r, 60));
+/** @param {any[]} chats @param {number} myId */
+export const syncContacts = async (chats, myId) => {
+  const revision = generation;
+  const ids = new Set();
+  for (const chat of chats) {
+    if (chat?.type !== "DIALOG" || !chat.participants) continue;
+    for (const key of Object.keys(chat.participants)) {
+      const id = Number(key);
+      if (id > 0 && id !== Number(myId) && !knownContactIds.has(id)) ids.add(id);
     }
   }
+  if (!ids.size) return;
+  await indexCachedContacts(revision);
+  if (revision !== generation) return;
+  for (const id of ids) requestAndCacheContact(id);
 };
+
+/** @param {number} revision */
+async function indexCachedContacts(revision) {
+  const cached = await getCachedContacts();
+  if (revision !== generation) return;
+  for (const contact of cached) {
+    const id = Number(contact?.id ?? contact);
+    if (id > 0) knownContactIds.add(id);
+  }
+}
 
 let contactBatch = null;
 
 export const getContact = contactId => {
   const id = Number(contactId);
   if (!id || id <= 0) return empty;
-
-  if (knownContactIds.has(id)) {
-    return getContactStore(id);
+  const store = getContactStore(id);
+  if (!knownContactIds.has(id)) {
+    const revision = generation;
+    indexCachedContacts(revision).then(() => {
+      if (revision === generation) requestAndCacheContact(id);
+    });
   }
-
-  const failedAt = failedContactIds.get(id);
-  if (failedAt && (Date.now() - failedAt < 15000)) {
-    return getContactStore(id);
-  }
-
-  getCachedContacts().then(contacts => {
-    if (Array.isArray(contacts)) {
-      for (const c of contacts) {
-        const cId = typeof c === 'object' && c !== null ? Number(c.id) : Number(c);
-        if (cId > 0) knownContactIds.add(cId);
-      }
-    }
-    if (!knownContactIds.has(id)) {
-      if (sessionGet("connected") && sessionGet("sync")) {
-        requestAndCacheContact(id);
-      }
-    }
-  });
-
-  return getContactStore(id);
+  return store;
 };
 
 const requestAndCacheContact = async contactId => {
@@ -100,6 +82,8 @@ const requestAndCacheContact = async contactId => {
   const failedAt = failedContactIds.get(id);
   if (failedAt && (Date.now() - failedAt < 15000)) return;
 
+  if (!sessionGet("connected") || !sessionGet("sync")) return;
+  const revision = generation;
   pendingContactIds.add(id);
 
   if (!contactBatch) {
@@ -131,25 +115,28 @@ const requestAndCacheContact = async contactId => {
 
     const CHUNK_SIZE = 50;
     for (let i = 0; i < validIds.length; i += CHUNK_SIZE) {
+      if (revision !== generation) return;
       const chunk = validIds.slice(i, i + CHUNK_SIZE);
       try {
         const response = await invoke("fetch_contacts", {
           userIds: chunk
         });
 
-        if (response?.contacts) {
+        if (revision !== generation) return;
+        if (Array.isArray(response?.contacts)) {
           for (const raw of response.contacts) {
             updateContact(raw);
           }
         }
       } catch {
+        if (revision !== generation) return;
         const now = Date.now();
         for (const cid of chunk) {
           failedContactIds.set(cid, now);
         }
       } finally {
-        for (const cid of chunk) {
-          pendingContactIds.delete(cid);
+        if (revision === generation) {
+          for (const cid of chunk) pendingContactIds.delete(cid);
         }
       }
 
@@ -164,24 +151,11 @@ export const getContactAsync = async contactId => {
   const id = Number(contactId);
   if (!id || id <= 0) return empty;
 
-  if (knownContactIds.has(id)) {
-    return getContactStore(id);
-  }
-
-  const contacts = await getCachedContacts();
-  if (Array.isArray(contacts)) {
-    for (const c of contacts) {
-      const cId = typeof c === 'object' && c !== null ? Number(c.id) : Number(c);
-      if (cId > 0) knownContactIds.add(cId);
-    }
-  }
-
+  const store = getContactStore(id);
   if (!knownContactIds.has(id)) {
-    if (sessionGet("connected") && sessionGet("sync")) {
-      await requestAndCacheContact(id);
-    }
+    const revision = generation;
+    await indexCachedContacts(revision);
+    if (revision === generation) await requestAndCacheContact(id);
   }
-
-  return getContactStore(id);
+  return store;
 };
-

@@ -45,7 +45,7 @@
   import { initKeyboardTracker } from "$lib/stores/keyboard";
   import { lockScreenState, closeLockScreen } from "$lib/stores/lockScreen";
   import LockScreen from "$components/main/auth/LockScreen.svelte";
-  import { isCamouflageLocked, loadCamouflageSettings } from "$lib/camouflage/store";
+  import { isCamouflageLocked, initCamouflageOnStartup } from "$lib/camouflage/store";
   import DecoyApp from "$components/camouflage/DecoyApp.svelte";
   import { openVpnWarningSheet, closeVpnWarningSheet } from "$lib/stores/session";
   import { setupFetchProxyInterceptor } from "$lib/utils/network";
@@ -94,6 +94,8 @@
   let unlistenCallAction = null;
   let unlistenBgNotify = null;
   let unlistenAccountSwitched = null;
+  /** @type {(() => void) | null} */
+  let unlistenLog = null;
   let handleKeydown = null;
   let handleSafeAreaChanged = null;
 
@@ -103,7 +105,7 @@
     setupFetchProxyInterceptor();
     loadProxyConfig();
     checkVpn();
-    loadCamouflageSettings().catch(() => {});
+    initCamouflageOnStartup().catch(() => {});
     initKeyboardTracker();
     initTheme();
     initClientSettings();
@@ -114,9 +116,9 @@
     cleanupDeepLink = await initDeepLink();
     cleanupShareIntake = await initShareIntake();
 
-    listen("max", async (event) => {
+    unlistenLog = await listen("max", (event) => {
       addLog(event.payload);
-    });
+    }).catch(() => null);
 
     unlistenAccountSwitched = await listen("account:switched", async () => {
       reloadClientSettings().catch(() => {});
@@ -294,9 +296,10 @@
     if (unlistenCallAction) unlistenCallAction();
     if (unlistenBgNotify) unlistenBgNotify();
     if (unlistenAccountSwitched) unlistenAccountSwitched();
+    unlistenLog?.();
     if (cleanupDeepLink) cleanupDeepLink();
     if (cleanupShareIntake) cleanupShareIntake();
-    $API.unlisten();
+    $API.unlisten?.();
   });
 
   if (browser) window.alert = showAlert;

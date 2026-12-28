@@ -25,6 +25,8 @@ import {
 } from "$lib/stores/session";
 import {
   syncContacts,
+  updateContact,
+  getContactAsync,
 } from "$lib/utils/caching";
 import { handlePushUpdate } from "$lib/stores/stickers";
 import { ensureReactionsLoaded } from "$lib/stores/reactions";
@@ -53,12 +55,7 @@ import {
 import {
   getContact,
   getContactDirect,
-  updateContact,
-  getCachedContacts,
 } from "$lib/stores/contacts";
-import {
-  getContactAsync,
-} from "$lib/utils/caching";
 import { safeAvatarMapStore, invalidateStegoScan } from "$lib/services/AvatarSyncManager";
 import { clearSafeAvatarImageCache } from "$lib/utils/images";
 import {
@@ -127,13 +124,11 @@ export default class MobileApi extends BaseAPI {
       }, timeoutMs);
     });
     try {
-      if (!this.synchronizedPending && (!sessionGet("connected") || !sessionGet("sync"))) {
-        const current = get(currentUser);
-        if (current !== null && current !== undefined) {
-          this.reconnect().catch(() => {});
-        }
-      }
-      await Promise.race([this.synchronized, timeoutPromise]);
+      // The previous synchronization promise is already settled after a failure.
+      const ready = !this.synchronizedPending && get(currentUser) != null
+        ? this.reconnect()
+        : this.synchronized;
+      await Promise.race([ready, timeoutPromise]);
       if (!sessionGet("connected") || !sessionGet("sync")) {
         throw new Error("Session is not online");
       }
@@ -145,18 +140,10 @@ export default class MobileApi extends BaseAPI {
 
   async reconnect() {
     if (this.reconnectPromise) return this.reconnectPromise;
-
-    this.reconnectPromise = (async () => {
-      try {
-        const current = get(currentUser);
-        if (current === null || current === undefined) {
-          return false;
-        }
-        return await this.init(true, true);
-      } finally {
-        this.reconnectPromise = null;
-      }
-    })();
+    if (get(currentUser) == null) return false;
+    this.reconnectPromise = this.init(true, true).finally(() => {
+      this.reconnectPromise = null;
+    });
 
     return this.reconnectPromise;
   }
@@ -597,18 +584,18 @@ export default class MobileApi extends BaseAPI {
   async init(forceSync = false, isReconnect = false) {
     if (this.initializing) {
       const res = await this.initializing;
-      if (forceSync && !sessionGet("sync")) {
+      if (res && forceSync && !sessionGet("sync")) {
         await this.sync();
       }
       return res;
     }
 
+    if (!isReconnect && this.latest_init && this.latest_init_sync === forceSync && this.latest_init > Date.now() - 3000) {
+      return false;
+    }
+
     this.initializing = (async () => {
       try {
-        if (!isReconnect && this.latest_init && this.latest_init_sync === forceSync && this.latest_init > Date.now() - 3000) {
-          return false;
-        }
-
         const account = await getCurrentAccount();
 
         if (account?.encryption && !account.unlocked) {
@@ -620,7 +607,6 @@ export default class MobileApi extends BaseAPI {
 
         loadAccountNotificationSettings(account.id);
 
-        if (this.unlisten) await this.unlisten();
         await this.startListener();
 
         this.latest_init = Date.now();
@@ -686,6 +672,8 @@ export default class MobileApi extends BaseAPI {
         }
       } catch (e) {
         this.latest_init = 0;
+        this.synchronizedPending = false;
+        this.resolve_sync?.();
         throw e;
       } finally {
         this.initializing = null;
@@ -1093,34 +1081,10 @@ export default class MobileApi extends BaseAPI {
         initDrafts().catch(() => {});
       }
 
-      const cachedContacts = await getCachedContacts();
-      const cachedIds = new Set(
-        (Array.isArray(cachedContacts) ? cachedContacts : [])
-          .map((c) => (typeof c === "object" && c !== null ? Number(c.id) : Number(c)))
-          .filter((id) => id > 0)
-      );
-      let requireInfo = new Set();
-
-      if (Array.isArray(chats) && chats.length) {
-        chats.forEach((chat) => {
-          if (chat.type === "DIALOG" && chat.participants) {
-            Object.keys(chat.participants).forEach((member) => {
-              const memId = Number(member);
-              if (memId > 0 && !cachedIds.has(memId)) {
-                requireInfo.add(memId);
-              }
-            });
-          }
-        });
-      }
-
-      if (Array.isArray(contacts) && contacts.length) {
-        currentRealContacts.set(contacts.map((c) => c.id));
-        contacts.forEach((c) => updateContact(c));
-      }
-
-      if (requireInfo.size) {
-        await syncContacts(contacts, requireInfo);
+      if (Array.isArray(contacts)) {
+        const valid = contacts.filter(c => c?.id);
+        valid.forEach(c => updateContact(c));
+        currentRealContacts.set(valid.map(c => c.id));
       }
 
       const currentChats = Array.isArray(chats) && chats.length ? chats : await loadChats();
@@ -1192,6 +1156,7 @@ export default class MobileApi extends BaseAPI {
 
       setupPushNotifications();
       sessionSet("sync", true);
+      syncContacts(currentChats, myCurrentId).catch(() => {});
       flushPresenceQueue();
     } catch (e) {
       sessionSet("sync", false);
@@ -2896,5 +2861,3 @@ export default class MobileApi extends BaseAPI {
 }
 
 Object.assign(MobileApi.prototype, storiesApiMixin);
-
-

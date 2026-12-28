@@ -2,10 +2,11 @@ import "$lib/utils/browserShim";
 import { invoke } from "@tauri-apps/api/core";
 import { writable, get } from "svelte/store";
 import { goto } from "$app/navigation";
-import { page } from "$app/stores";
+import { getChat, isChatInUserList } from "$lib/stores/messages";
 
 import { currentPresence, clearPresenceCache } from "$lib/stores/presence";
 
+/** @type {import('svelte/store').Writable<number | null | undefined>} */
 export const currentUser = writable(undefined);
 export const currentUserDetails = writable(undefined);
 export const currentSessionCalls = writable(undefined);
@@ -13,6 +14,7 @@ export const currentlySyncing = writable(false);
 export const currentFolders = writable([]);
 export { currentPresence };
 export const serverConfig = writable({});
+/** @type {import('svelte/store').Writable<number[]>} */
 export const currentRealChats = writable([]);
 export const currentRealContacts = writable([]);
 
@@ -37,83 +39,96 @@ if (typeof window !== "undefined") {
 }
 export default writable(API);
 
+let accountRevision = 0;
+
+// The disk read races the network. A late cache must never replace a newer
+// snapshot or populate another account's chat stores.
+/** @param {number} accountId @param {number} userId @param {number} revision */
+async function showCachedChats(accountId, userId, revision) {
+  const chats = await invoke("load_chats", { account: accountId });
+  if (!Array.isArray(chats) || !chats.length || sessionGet("sync")) return;
+  const active = chats.filter(chat => isChatInUserList(chat, userId));
+  if (!active.length) return;
+  const current = await Accounts.getCurrentAccount();
+  if (revision !== accountRevision || current?.id !== accountId ||
+      current.contact?.id !== userId || (current.encryption && !current.unlocked) ||
+      sessionGet("sync") || get(currentRealChats).length || get(isCamouflageLocked)) return;
+
+  for (const chat of active) getChat(chat.id).chatInfo.set(chat);
+  currentRealChats.set(active.map(chat => chat.id));
+  sessionSet("loaded", true);
+}
+
 currentUser.subscribe(async userId => {
+  const revision = ++accountRevision;
   setStoriesCurrentUserId(userId);
   syncFoldersAccount(userId);
   clearCachingUtils();
-  const curAcc = await Accounts.getCurrentAccount().catch(() => null);
-  if (curAcc?.id) {
-    resetImageCaches(curAcc.id);
-  }
+  const account = await Accounts.getCurrentAccount().catch(() => null);
+  if (revision !== accountRevision) return;
+  resetImageCaches(account?.id || 0);
+
   if (userId === undefined) {
-    const account = await Accounts.getCurrentAccount();
+    // current_account_meta already returns the complete account.
     if (!account) return currentUser.set(null);
-    const data = await Accounts.getAccount(account.id);
-    console.log('Loaded current account =', data);
-    if (!data) {
-      currentUser.set(null);
-    }
-    else if (data.encryption && (!data.unlocked || !data.meta?.device)) {
-      const enc = data.encryption;
-
-      if (enc.type !== "pin-1" && enc.type !== "hardware-1") return alert("Данные зашифрованы неизвестным способом!");
-
-      await initCamouflageOnStartup();
-      if (get(isCamouflageLocked)) {
-        sessionSet("loaded", true);
-        return;
-      }
-
-      openLockScreen({ mode: "decrypt", from: "/auth/select" });
-      sessionSet("loaded", true);
-    } else {
-      if (!data?.contact?.id) {
-        try {
-          if (!sessionGet("connected")) {
-            const ok = await API.init(true);
-            if (ok && !sessionGet("sync")) await API.sync();
-          } else if (!sessionGet("sync")) {
-            await API.sync();
-          }
-        } catch (e) {
-          console.error(e);
-        } finally {
-          sessionSet("loaded", true);
+    await initCamouflageOnStartup();
+    if (revision !== accountRevision) return;
+    if (account.encryption && (!account.unlocked || !account.meta?.device)) {
+      if (!get(isCamouflageLocked)) {
+        const type = account.encryption.type;
+        if (type !== "pin-1" && type !== "hardware-1") {
+          alert("Данные зашифрованы неизвестным способом!");
+          return currentUser.set(null);
         }
-      } else {
-        currentUserDetails.set(data.contact);
-        currentUser.set(data.contact.id);
+        openLockScreen({ mode: "decrypt", from: "/auth/select" });
       }
+      sessionSet("loaded", true);
+      return;
     }
-  }
-  else if (userId === null) {
+    if (account.contact?.id) {
+      currentUserDetails.set(account.contact);
+      return currentUser.set(account.contact.id);
+    }
+  } else if (userId === null) {
+    currentRealChats.set([]);
+    currentRealContacts.set([]);
+    currentFolders.set([]);
+    currentSessionCalls.set(undefined);
     sessionSet("sync", false);
     sessionSet("connected", false);
     API.latest_init = 0;
     clearPresenceCache();
     invoke("disconnect").catch(() => {});
-    await openAuth();
+    return openAuth();
   }
-  else {
-    try {
-      if (sessionGet("sync")) return;
-      if (!sessionGet("connected")) {
-        const ok = await API.init(true);
-        if (ok && !sessionGet("sync")) await API.sync();
-      } else {
-        await API.sync();
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      sessionSet("loaded", true);
+
+  if (userId && !sessionGet("loaded") && !isBrowserMode() && !get(isCamouflageLocked) &&
+      account?.contact?.id === userId && account.meta?.device &&
+      (!account.encryption || account.unlocked)) {
+    showCachedChats(account.id, userId, revision).catch(() => {});
+  }
+
+  try {
+    if (sessionGet("sync")) return;
+    if (!sessionGet("connected")) {
+      const ok = await API.init(true);
+      if (ok && !sessionGet("sync")) await API.sync();
+    } else {
+      await API.sync();
+    }
+  } catch (e) {
+    console.error(e);
+  } finally {
+    if (revision === accountRevision) {
+      if (userId === undefined) currentUser.set(null);
+      else sessionSet("loaded", true);
     }
   }
 });
 
 async function openAuth() {
   try {
-    const acs = await Accounts.getAccounts();
+    const acs = await Accounts.getAccounts().catch(() => []);
     const target = "/auth/" + (acs && acs[0] ? "select" : "login");
     await goto(target, { replaceState: true });
   } finally {

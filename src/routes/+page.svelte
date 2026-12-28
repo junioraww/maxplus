@@ -94,9 +94,9 @@
   let isDragging = false;
   let isSnapping = false;
 
-  function ensureNeighborCardsMounted(idx) {
+  function mountCards(idx, includeNeighbors = false) {
     let changed = false;
-    const targets = [idx - 1, idx, idx + 1];
+    const targets = includeNeighbors ? [idx - 1, idx, idx + 1] : [idx];
     for (const t of targets) {
       if (t >= 0 && t < pages.length) {
         const id = pages[t]?.id;
@@ -142,7 +142,7 @@
         activeId = pages[active]?.id;
       }
 
-      ensureNeighborCardsMounted(active);
+      mountCards(active);
     }
   }
 
@@ -154,7 +154,7 @@
     activeId = pages[targetIndex]?.id || activeId;
     dragOffset = 0;
     isDragging = false;
-    ensureNeighborCardsMounted(targetIndex);
+    mountCards(targetIndex);
     if ($adaptiveLayout.isSplitMode) {
       isSnapping = false;
       return;
@@ -176,6 +176,7 @@
   }
 
   function handleDragStart() {
+    mountCards(active, true);
     isDragging = true;
     isSnapping = false;
   }
@@ -206,7 +207,7 @@
 
     active = targetIndex;
     activeId = pages[targetIndex]?.id;
-    ensureNeighborCardsMounted(targetIndex);
+    mountCards(targetIndex);
 
     dragOffset = initialSnapOffset;
     isSnapping = false;
@@ -613,7 +614,6 @@
         getActive: () => active,
         canDrag: () => !$adaptiveLayout.isSplitMode && pages.length > 1 && $Session.openedChats.length === 0,
         ignoreSelector: ".no-panel-drag, [data-no-panel-drag]",
-        onPrepare: () => ensureNeighborCardsMounted(active),
         onDragStart: handleDragStart,
         onDragMove: handleDragMove,
         onDragEnd: handleDragEnd,
