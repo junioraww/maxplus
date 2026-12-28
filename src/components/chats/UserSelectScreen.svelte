@@ -1,5 +1,5 @@
 <script>
-  import { createEventDispatcher, onMount } from "svelte";
+  import { createEventDispatcher, onDestroy } from "svelte";
   import { get } from "svelte/store";
   import Avatar from "$components/main/Avatar.svelte";
   import Signature from "$components/main/Signature.svelte";
@@ -35,51 +35,34 @@
       ? existingMemberIds
       : new Set(Array.isArray(existingMemberIds) ? existingMemberIds : []);
 
-  function loadContacts() {
-    const cached = getCachedContacts();
+  let loadRevision = 0;
+  onDestroy(() => { loadRevision++; });
+
+  async function loadContacts() {
+    const revision = ++loadRevision;
+    const cached = await getCachedContacts();
+    if (revision !== loadRevision) return;
     const map = new Map();
-
-    if (cached && cached.size > 0) {
-      for (const [id, c] of cached.entries()) {
-        if (c && (!excludeCurrentUser || String(id) !== String($currentUser))) {
-          map.set(String(id), {
-            id,
-            name: getContactDisplayName(c) || `Пользователь ${id}`,
-            avatar: c.avatar || null,
-            verified: Boolean(c.verified || (c.options && c.options.includes("OFFICIAL")))
-          });
-        }
-      }
+    for (const contact of cached) {
+      if (contact?.id) map.set(String(contact.id), contact);
     }
-
     for (const id of $currentRealContacts || []) {
-      const key = String(id);
-      if (excludeCurrentUser && key === String($currentUser)) continue;
-      if (!map.has(key)) {
-        const c = get(getContact(id));
-        if (c && c.status !== "REMOVED") {
-          map.set(key, {
-            id,
-            name: getContactDisplayName(c) || `Пользователь ${id}`,
-            avatar: c.avatar || null,
-            verified: Boolean(c.verified || (c.options && c.options.includes("OFFICIAL")))
-          });
-        }
-      }
+      const current = get(getContact(id));
+      if (current) map.set(String(id), current);
     }
 
-    contactsList = Array.from(map.values()).sort((a, b) =>
-      a.name.localeCompare(b.name, "ru")
-    );
+    contactsList = Array.from(map.values())
+      .filter(c => c.status !== "REMOVED" && (!excludeCurrentUser || String(c.id) !== String($currentUser)))
+      .map(c => ({
+        id: c.id,
+        name: getContactDisplayName(c) || `Пользователь ${c.id}`,
+        avatar: c.avatar || null,
+        verified: Boolean(c.verified || c.options?.includes?.("OFFICIAL")),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
   }
 
-  onMount(() => {
-    loadContacts();
-  });
-
-  $: if ($currentRealContacts) {
-    loadContacts();
-  }
+  $: if ($currentRealContacts) loadContacts();
 
   $: filteredContacts = contactsList.filter((c) => {
     if (normalizedExistingIds.has(c.id) || normalizedExistingIds.has(String(c.id))) {

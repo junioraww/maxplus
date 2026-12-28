@@ -5,7 +5,22 @@ import {
   getCurrentAccount
 } from "$lib/stores/accounts";
 
+/** @type {Record<number, { store: import("svelte/store").Writable<any>, unsubscribe?: () => void }>} */
 const cache = {};
+let generation = 0;
+/** @type {ReturnType<typeof getCurrentAccount> | null} */
+let accountRead = null;
+
+// A snapshot can create hundreds of contact stores in one turn.
+function readContactAccount() {
+  if (!accountRead) {
+    const revision = generation;
+    accountRead = getCurrentAccount().finally(() => {
+      if (revision === generation) accountRead = null;
+    });
+  }
+  return accountRead;
+}
 
 const emptyContactStore = writable(null);
 
@@ -17,12 +32,16 @@ export const getContact = contactId => {
   const store = writable(undefined);
   cache[cid] = { store };
 
-  getCurrentAccount().then(async account => {
+  readContactAccount().then(async account => {
+    if (!account?.id || cache[cid]?.store !== store) return;
     try {
-      const cached = await invoke("get_contact", { account: +account.id, contactId: cid });
-      if (cached && get(store) === undefined) store.set(cached);
+      if (get(store) === undefined) {
+        const cached = await invoke("get_contact", { account: +account.id, contactId: cid });
+        if (cached && get(store) === undefined && cache[cid]?.store === store) store.set(cached);
+      }
     } catch {}
 
+    if (cache[cid]?.store !== store) return;
     let initial = true;
     cache[cid].unsubscribe = store.subscribe(async data => {
       if (initial) {
@@ -31,13 +50,10 @@ export const getContact = contactId => {
       }
       if (data !== undefined) {
         try {
-          const _account = await getCurrentAccount();
-          if (_account?.id != null) {
-            await invoke("set_contact", { account: +_account.id, contactId: cid, data });
-          }
-        } catch (err) {
-          console.error("[contacts] Failed to persist contact cache:", err);
-        }
+          const _account = await readContactAccount();
+          if (_account?.id !== account.id || cache[cid]?.store !== store) return;
+          await invoke("set_contact", { account: +account.id, contactId: cid, data });
+        } catch {}
       }
     });
   }).catch(() => {});
@@ -65,6 +81,7 @@ export function getContactAvatarUrl(contact) {
 }
 
 export const getContactDirect = async contactId => {
+  const revision = generation;
   const id = Number(contactId);
   if (!id || id <= 0) return null;
   if (cache[id]) {
@@ -80,6 +97,7 @@ export const getContactDirect = async contactId => {
     const account = await getCurrentAccount();
     if (!account?.id) return null;
     const cached = await invoke("get_contact", { account: +account.id, contactId: id });
+    if (revision !== generation) return null;
     if (cached) {
       const normalized = {
         ...cached,
@@ -91,6 +109,7 @@ export const getContactDirect = async contactId => {
       return normalized;
     }
     const resp = await invoke("fetch_contacts", { userIds: [id] });
+    if (revision !== generation) return null;
     if (resp?.contacts && resp.contacts.length > 0) {
       const raw = resp.contacts[0];
       const contact = {
@@ -107,10 +126,11 @@ export const getContactDirect = async contactId => {
 export const updateContact = async contact => {
   if (!contact) throw new Error("Contact can't be undefined");
   if (!contact.id) throw new Error("No contact id!");
-  const store = await getContact(contact.id);
-  store.set(contact);
-  const idx = cachedContacts.findIndex(c => (typeof c === 'object' && c !== null ? c.id === contact.id : c === contact.id));
-  if (idx === -1) {
+  getContact(contact.id).set(contact);
+  const key = String(contact.id);
+  const idx = contactIndices.get(key);
+  if (idx === undefined) {
+    contactIndices.set(key, cachedContacts.length);
     cachedContacts.push(contact);
   } else {
     cachedContacts[idx] = contact;
@@ -118,43 +138,55 @@ export const updateContact = async contact => {
 };
 
 let contactsLoaded = false;
+/** @type {any[]} */
 let cachedContacts = [];
+/** @type {Map<string, number>} */
+const contactIndices = new Map();
+/** @type {Promise<any[]> | null} */
 let cachedContactsPromise = null;
 
+/** @param {number} id */
+export const hasCachedContact = id => contactIndices.has(String(id));
+
 export const clearContactsCache = () => {
-  for (const cid in cache) {
-    if (cache[cid]?.unsubscribe) {
-      try {
-        cache[cid].unsubscribe();
-      } catch {}
-    }
+  generation++;
+  accountRead = null;
+  for (const cid of Object.keys(cache).map(Number)) {
+    cache[cid].unsubscribe?.();
     delete cache[cid];
   }
   contactsLoaded = false;
   cachedContacts = [];
+  contactIndices.clear();
   cachedContactsPromise = null;
 };
 
 export const getCachedContacts = async () => {
-  if (contactsLoaded && cachedContacts.length > 0) {
-    return cachedContacts;
-  }
+  if (contactsLoaded) return cachedContacts;
   if (cachedContactsPromise) return cachedContactsPromise;
 
+  const revision = generation;
   cachedContactsPromise = (async () => {
     try {
       const account = await getCurrentAccount();
-      if (!account?.id) return [];
+      if (!account?.id || revision !== generation) return [];
       const res = await invoke("get_contacts", { account: +account.id });
+      if (revision !== generation) return [];
       if (Array.isArray(res)) {
-        cachedContacts = res;
+        // Live updates received before this disk read take precedence.
+        for (const contact of res) {
+          const key = String(contact?.id ?? contact);
+          if (!contact || contactIndices.has(key)) continue;
+          contactIndices.set(key, cachedContacts.length);
+          cachedContacts.push(contact);
+        }
         contactsLoaded = true;
       }
       return cachedContacts;
     } catch {
-      return cachedContacts;
+      return revision === generation ? cachedContacts : [];
     } finally {
-      cachedContactsPromise = null;
+      if (revision === generation) cachedContactsPromise = null;
     }
   })();
 
