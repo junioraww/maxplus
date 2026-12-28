@@ -54,6 +54,7 @@ export const getContact = contactId => {
     if (cached && cache[cid] === entry && get(store) === undefined) {
       entry.diskValue = cached;
       store.set(cached);
+      contactsSyncVersion.update((v) => v + 1);
     }
   }).catch(() => {});
 
@@ -123,6 +124,8 @@ export const getContactDirect = async contactId => {
   return null;
 };
 
+export const contactsSyncVersion = writable(0);
+
 export const updateContact = async contact => {
   if (!contact) throw new Error("Contact can't be undefined");
   if (!contact.id) throw new Error("No contact id!");
@@ -135,6 +138,7 @@ export const updateContact = async contact => {
   } else {
     cachedContacts[idx] = contact;
   }
+  contactsSyncVersion.update(v => v + 1);
 };
 
 let contactsLoaded = false;

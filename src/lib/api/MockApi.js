@@ -206,6 +206,7 @@ export default class MockApi extends BaseAPI {
     serverConfig.set({
       max_group_members: 200,
       max_attachment_size: 104857600,
+      "stories-history": true,
     });
 
     for (const contact of this.contacts) {
@@ -672,8 +673,16 @@ export default class MockApi extends BaseAPI {
     return { success: true };
   }
 
-  async markStoryRead(owner, storyId) {
+  async readStory(owner, storyId) {
     return { success: true };
+  }
+
+  async getStoriesHistory(count = 30, marker = 0) {
+    const list = await this.getStoriesByOwners([{ ownerId: this.currentUserId, type: 0 }]);
+    return {
+      stories: list.peerStories[0]?.stories || [],
+      marker: 0
+    };
   }
 
   async sendStory(stories) {
@@ -697,8 +706,16 @@ export default class MockApi extends BaseAPI {
     return { success: true };
   }
 
-  async editStory(storyId, settings) {
-    return { story: { id: storyId, settings } };
+  async getStoriesListByOwners(owners) {
+    return { storiesPreviews: [] };
+  }
+
+  async editStory(storyId, settings, blacklistIds = null) {
+    return { story: { id: storyId, settings, ...(blacklistIds ? { blacklistIds } : {}) } };
+  }
+
+  async setContactStoriesHidden(contactId, hidden) {
+    return { success: true, contactId: Number(contactId), hidden: Boolean(hidden) };
   }
 
   async uploadStoryPhoto(filePath) {

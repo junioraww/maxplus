@@ -6,7 +6,7 @@
     openProfileQrSheet,
     openChat,
   } from "$lib/stores/session";
-  import API, { currentUser, currentUserDetails } from "$lib/stores/api";
+  import API, { currentUser, currentUserDetails, serverConfig } from "$lib/stores/api";
   import Avatar from "$components/main/Avatar.svelte";
   import SettingsSection from "$components/settings/SettingsSection.svelte";
   import SettingsRow from "$components/settings/SettingsRow.svelte";
@@ -18,7 +18,7 @@
   import { disableMaxPlusAvatars, effectiveSnowConfig } from "$lib/stores/clientSettings";
   import SeasonalGarland from "$components/common/SeasonalGarland.svelte";
   import { activeThemeId } from "$lib/stores/theme";
-  import { activeStoryViewer, openStoryComposer, selfStoryPreview } from "$lib/stores/stories";
+  import { openStoriesHistory } from "$lib/stores/stories";
   import { showAlert } from "$lib/utils/alert";
 
   const pluginSettingsSections = getMountStore("settings:section");
@@ -132,12 +132,7 @@
   }
 
   function openMyStories() {
-    const myId = Number($currentUserDetails?.id || $currentUser);
-    if ($selfStoryPreview?.stories?.length && myId) {
-      activeStoryViewer.set({ ownerId: myId, storyId: $selfStoryPreview.stories[0]?.id || null });
-    } else {
-      openStoryComposer();
-    }
+    openStoriesHistory();
   }
 
   async function inviteFriends() {
@@ -261,7 +256,9 @@
 
       <SettingsSection>
         <SettingsRow icon="bookmark.svg" title="Избранное" on:click={openSavedMessages} />
-        <SettingsRow icon="camera.svg" title="Мои истории" on:click={openMyStories} />
+        {#if $serverConfig?.["stories-history"] === true}
+          <SettingsRow icon="camera.svg" title="Мои истории" on:click={openMyStories} />
+        {/if}
       </SettingsSection>
 
       <SettingsSection>

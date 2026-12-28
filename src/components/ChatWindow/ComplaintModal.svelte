@@ -2,11 +2,14 @@
   import { createEventDispatcher, getContext, onMount } from "svelte";
   import { fly, fade } from "svelte/transition";
   import API from "$lib/stores/api";
+  import { isInvokeError } from "$lib/utils/invoke";
 
-  import { complaintReasons, preloadComplaintReasons } from "$lib/stores/complaints";
+  import { complaintReasons, complaintReasonsByType, preloadComplaintReasons } from "$lib/stores/complaints";
 
   export let messageId;
   export let chatId;
+  export let typeId = 2;
+  export let subtitle = "Выберите причину жалобы на сообщение";
   export let close = null;
   export let setBackHandler = null;
   export let onSuccess = null;
@@ -29,7 +32,7 @@
 
   let submitting = false;
 
-  $: reasons = $complaintReasons;
+  $: reasons = $complaintReasonsByType?.[String(typeId)] || $complaintReasons;
 
   onMount(() => {
     preloadComplaintReasons().catch(() => {});
@@ -39,7 +42,10 @@
     if (submitting) return;
     submitting = true;
     try {
-      await $API.sendComplaint(reason.id, 2, [String(messageId)], chatId);
+      const res = await $API.sendComplaint(reason.id, typeId, [String(messageId)], chatId);
+      if (isInvokeError(res)) {
+        throw res;
+      }
       if (typeof onSuccess === "function") onSuccess({ reason });
       dispatch("success", { reason });
       if (typeof close === "function") close({ reason });
@@ -75,7 +81,7 @@
       </div>
       <div class="header-text">
         <h3 class="sheet-title">Пожаловаться</h3>
-        <p class="sheet-subtitle">Выберите причину жалобы на сообщение</p>
+        <p class="sheet-subtitle">{subtitle}</p>
       </div>
       <button type="button" class="btn-close" on:click={handleClose}>✕</button>
     </div>

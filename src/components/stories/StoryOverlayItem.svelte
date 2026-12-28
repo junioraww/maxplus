@@ -232,9 +232,18 @@
   }
 
   function autoFocus(node) {
-    node.focus();
-    const len = node.value.length;
-    node.setSelectionRange(len, len);
+    editStartTime = Date.now();
+    const focusAndPlaceCaret = () => {
+      if (!node.isConnected) return;
+      node.focus();
+      const len = node.value.length;
+      try {
+        node.setSelectionRange(len, len);
+      } catch {}
+    };
+    const rafId = typeof requestAnimationFrame !== "undefined"
+      ? requestAnimationFrame(focusAndPlaceCaret)
+      : setTimeout(focusAndPlaceCaret, 0);
     function resize() {
       node.style.height = "auto";
       node.style.height = node.scrollHeight + "px";
@@ -243,6 +252,11 @@
     node.addEventListener("input", resize);
     return {
       destroy() {
+        if (typeof requestAnimationFrame !== "undefined" && typeof cancelAnimationFrame !== "undefined") {
+          cancelAnimationFrame(rafId);
+        } else {
+          clearTimeout(rafId);
+        }
         node.removeEventListener("input", resize);
       }
     };
@@ -274,7 +288,8 @@
           on:input={(e) => {
             dispatch("change", { ...item, text: e.currentTarget.value });
           }}
-          on:click={handleClick}
+          on:click|stopPropagation
+          on:pointerdown|stopPropagation
           style="
             color: {item.color || '#ffffff'};
             background: {item.bg === 'transparent' ? 'transparent' : (item.bg || 'rgba(0,0,0,0.65)')};
@@ -431,6 +446,9 @@
     overflow: hidden;
     font-family: inherit;
     border-radius: 10px;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
   }
 
   .link-content {

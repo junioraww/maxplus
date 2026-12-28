@@ -83,12 +83,11 @@ export async function downloadRemoteFile({
   }
 
   try {
-    const payload = { url, path };
+    const ch = new Channel();
     if (typeof onProgress === "function") {
-      const ch = new Channel();
       ch.onmessage = onProgress;
-      payload.onProgress = ch;
     }
+    const payload = { url, path, onProgress: ch };
     await invoke("download_to_path", payload);
     return { saved: true, path };
   } catch (err) {

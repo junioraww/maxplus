@@ -1,10 +1,70 @@
 <script>
+  import { onDestroy } from "svelte";
   import { getContact, getContactDisplayName } from "$lib/stores/contacts";
   import { getChat } from "$lib/stores/messages";
+  import { openDropout } from "$lib/services/layerManager";
+  import PeerStoryContextMenu from "./PeerStoryContextMenu.svelte";
   import StoryRing from "./StoryRing.svelte";
 
   export let preview;
   export let onOwnerClick;
+
+  let longPressTimer = null;
+  let suppressNextClick = false;
+  let lastMenuOpenAt = 0;
+
+  function openPeerMenu(rect) {
+    if (!ownerId) return;
+    const now = Date.now();
+    if (now - lastMenuOpenAt < 600) return;
+    lastMenuOpenAt = now;
+    openDropout(
+      PeerStoryContextMenu,
+      { ownerId, ownerType },
+      {
+        coords: {
+          x: Math.max(8, rect?.left ?? 16),
+          y: (rect?.bottom ?? 120) + 6
+        }
+      }
+    );
+  }
+
+  function handleContextMenu(e) {
+    openPeerMenu(e.currentTarget?.getBoundingClientRect?.());
+  }
+
+  function handleTouchStart(e) {
+    clearTimeout(longPressTimer);
+    suppressNextClick = false;
+    const el = e.currentTarget;
+    longPressTimer = setTimeout(() => {
+      suppressNextClick = true;
+      openPeerMenu(el?.getBoundingClientRect?.());
+    }, 480);
+  }
+
+  function handleTouchEnd() {
+    clearTimeout(longPressTimer);
+    if (suppressNextClick) {
+      setTimeout(() => {
+        suppressNextClick = false;
+      }, 350);
+    }
+  }
+
+  onDestroy(() => {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  });
+
+  function handleClick() {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    onOwnerClick(preview);
+  }
 
   $: ownerId = preview?.owner?.ownerId;
   $: ownerType = Number(preview?.owner?.type ?? 0);
@@ -19,7 +79,12 @@
 
 <div
   class="story-item-col"
-  on:click={() => onOwnerClick(preview)}
+  on:click={handleClick}
+  on:contextmenu|preventDefault={handleContextMenu}
+  on:touchstart|passive={handleTouchStart}
+  on:touchend={handleTouchEnd}
+  on:touchcancel={handleTouchEnd}
+  on:touchmove={handleTouchEnd}
   role="button"
   tabindex="0"
 >
@@ -27,7 +92,7 @@
     <StoryRing
       {preview}
       size={62}
-      on:click={() => onOwnerClick(preview)}
+      on:click={handleClick}
     />
   </div>
   <span class="owner-name-label">

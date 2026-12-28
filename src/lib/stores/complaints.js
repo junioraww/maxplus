@@ -15,6 +15,7 @@ const FALLBACK_REASONS = [
 ];
 
 export const complaintReasons = writable(FALLBACK_REASONS);
+export const complaintReasonsByType = writable({});
 
 let cacheLoaded = false;
 async function ensureCacheLoaded() {
@@ -24,11 +25,32 @@ async function ensureCacheLoaded() {
     const saved = await invoke("common_store_load", { store: STORE_NAME });
     if (Array.isArray(saved) && saved.length > 0) {
       complaintReasons.set(saved);
+    } else if (saved && typeof saved === "object") {
+      if (Array.isArray(saved.flat) && saved.flat.length > 0) {
+        complaintReasons.set(saved.flat);
+      }
+      if (saved.byType && typeof saved.byType === "object") {
+        complaintReasonsByType.set(saved.byType);
+      }
     }
   } catch {}
 }
 
 let preloading = null;
+
+function normalizeReasonList(reasons) {
+  const out = [];
+  const seen = new Set();
+  for (const r of reasons || []) {
+    const id = r.reasonId ?? r.id;
+    const title = r.reasonTitle ?? r.title;
+    if (id && title && !seen.has(id)) {
+      seen.add(id);
+      out.push({ id, title: String(title) });
+    }
+  }
+  return out;
+}
 
 export async function preloadComplaintReasons() {
   await ensureCacheLoaded();
@@ -39,33 +61,30 @@ export async function preloadComplaintReasons() {
       if (!api?.getComplaintReasons) return;
       const resp = await api.getComplaintReasons();
       const list = [];
+      const byType = {};
       const complains = resp?.complains;
       if (Array.isArray(complains)) {
         for (const item of complains) {
-          if (Array.isArray(item?.reasons)) {
-            for (const r of item.reasons) {
-              const id = r.reasonId ?? r.id;
-              const title = r.reasonTitle ?? r.title;
-              if (id && title) {
-                list.push({ id, title: String(title) });
-              }
-            }
+          const normalized = normalizeReasonList(item?.reasons);
+          if (item?.typeId != null && normalized.length > 0) {
+            const key = String(item.typeId);
+            byType[key] = normalizeReasonList([...(byType[key] || []), ...normalized]);
           }
+          list.push(...normalized);
         }
       }
-      if (list.length > 0) {
-        const unique = [];
-        const seen = new Set();
-        for (const r of list) {
-          if (!seen.has(r.id)) {
-            seen.add(r.id);
-            unique.push(r);
-          }
-        }
+      const unique = normalizeReasonList(list);
+      if (unique.length > 0) {
         complaintReasons.set(unique);
-        if (browser) {
-          invoke("common_store_save", { store: STORE_NAME, data: unique }).catch(() => {});
-        }
+      }
+      if (Object.keys(byType).length > 0) {
+        complaintReasonsByType.set(byType);
+      }
+      if ((unique.length > 0 || Object.keys(byType).length > 0) && browser) {
+        invoke("common_store_save", {
+          store: STORE_NAME,
+          data: { flat: unique, byType }
+        }).catch(() => {});
       }
     } catch (e) {
       console.warn("Failed to preload complaint reasons:", e);

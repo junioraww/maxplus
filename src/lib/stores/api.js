@@ -26,7 +26,7 @@ import {
 } from "$lib/stores/session";
 import { openLockScreen } from "$lib/stores/lockScreen";
 import { initCamouflageOnStartup, isCamouflageLocked } from "$lib/camouflage/store";
-import { setStoriesCurrentUserId } from "$lib/stores/stories";
+import { setStoriesCurrentUserId, setStoriesLocalAccountId } from "$lib/stores/stories";
 import { syncFoldersAccount } from "$lib/stores/foldersState";
 import { resetImageCaches } from "$lib/utils/images";
 import { clearCachingUtils } from "$lib/utils/caching";
@@ -37,13 +37,19 @@ if (typeof window !== "undefined") {
 }
 export default writable(API);
 
+let currentUserSubRevision = 0;
+
 currentUser.subscribe(async userId => {
+  const subRev = ++currentUserSubRevision;
   setStoriesCurrentUserId(userId);
   syncFoldersAccount(userId);
   clearCachingUtils();
   const curAcc = await Accounts.getCurrentAccount().catch(() => null);
-  if (curAcc?.id) {
-    resetImageCaches(curAcc.id);
+  if (subRev === currentUserSubRevision) {
+    setStoriesLocalAccountId(curAcc?.id || 0);
+    if (curAcc?.id) {
+      resetImageCaches(curAcc.id);
+    }
   }
   if (userId === undefined) {
     const account = await Accounts.getCurrentAccount();

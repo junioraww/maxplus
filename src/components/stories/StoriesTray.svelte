@@ -13,6 +13,8 @@
     storiesFeedGeneration
   } from "$lib/stores/stories";
   import API, { currentUser } from "$lib/stores/api";
+  import { openDropout } from "$lib/services/layerManager";
+  import OwnStoryContextMenu from "./OwnStoryContextMenu.svelte";
   import StoryRing from "./StoryRing.svelte";
   import StoriesTrayItem from "./StoriesTrayItem.svelte";
 
@@ -159,7 +161,50 @@
   );
   $: hasStories = otherPreviews.length > 0 || (selfPreview && (selfPreview.totalCount || 0) > 0);
 
+  let selfLongPressTimer = null;
+  let suppressNextSelfClick = false;
+  let lastOwnMenuOpenAt = 0;
+
+  function openOwnStoryMenu(rect) {
+    const now = Date.now();
+    if (now - lastOwnMenuOpenAt < 600) return;
+    lastOwnMenuOpenAt = now;
+    const coords = {
+      x: Math.max(8, rect?.left ?? 16),
+      y: (rect?.bottom ?? 120) + 6
+    };
+    openDropout(OwnStoryContextMenu, {}, { coords });
+  }
+
+  function handleSelfContextMenu(e) {
+    const rect = e.currentTarget?.getBoundingClientRect?.();
+    openOwnStoryMenu(rect);
+  }
+
+  function handleSelfTouchStart(e) {
+    clearTimeout(selfLongPressTimer);
+    suppressNextSelfClick = false;
+    const targetEl = e.currentTarget;
+    selfLongPressTimer = setTimeout(() => {
+      suppressNextSelfClick = true;
+      openOwnStoryMenu(targetEl?.getBoundingClientRect?.());
+    }, 480);
+  }
+
+  function handleSelfTouchEnd() {
+    clearTimeout(selfLongPressTimer);
+    if (suppressNextSelfClick) {
+      setTimeout(() => {
+        suppressNextSelfClick = false;
+      }, 350);
+    }
+  }
+
   function handleSelfClick() {
+    if (suppressNextSelfClick) {
+      suppressNextSelfClick = false;
+      return;
+    }
     if (selfPreview && (selfPreview.totalCount || 0) > 0) {
       openStoriesViewer(myId);
     } else {
@@ -226,7 +271,17 @@
     style="opacity: {contentOpacity}; transform: translate3d(0, {contentTranslateY}px, 0);"
   >
     <div class="stories-scroll-row" bind:this={scrollRowEl} use:horizontalWheel on:scroll={handleTrayScroll}>
-      <div class="story-item-col" on:click={handleSelfClick} role="button" tabindex="0">
+      <div
+        class="story-item-col"
+        on:click={handleSelfClick}
+        on:contextmenu|preventDefault={handleSelfContextMenu}
+        on:touchstart|passive={handleSelfTouchStart}
+        on:touchend={handleSelfTouchEnd}
+        on:touchcancel={handleSelfTouchEnd}
+        on:touchmove={handleSelfTouchEnd}
+        role="button"
+        tabindex="0"
+      >
         <div class="ring-container self-ring-wrap">
           <StoryRing
             preview={selfPreview}
@@ -338,7 +393,7 @@
     cursor: pointer;
     padding: 0;
     transition: transform 0.15s;
-    z-index: 2;
+    z-index: var(--z-panel, 2);
   }
 
   .add-badge-btn:hover {

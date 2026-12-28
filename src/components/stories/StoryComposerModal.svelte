@@ -2,14 +2,18 @@
   import { onMount, onDestroy, createEventDispatcher, tick } from "svelte";
   import { fade, fly, slide } from "svelte/transition";
   import { invoke } from "@tauri-apps/api/core";
+  import { isInvokeError } from "$lib/utils/invoke";
   import { pickFile } from "$lib/utils/filePicker";
   import API, { currentUser } from "$lib/stores/api";
+  import { getCachedContacts, getContactDisplayName } from "$lib/stores/contacts";
   import {
     addStoryLocally,
+    updateStoryPreviewFromPush,
     refreshStoriesFeed,
     storyComposerState,
     closeStoryComposer
   } from "$lib/stores/stories";
+  import StoryPublishSettingsSheet from "./StoryPublishSettingsSheet.svelte";
   import { getProxiedMediaUrl } from "$lib/utils/images";
   import { cropVideoToMp4 } from "$lib/utils/videoEncoder";
   import { registerBackHandler } from "$lib/utils/backButton";
@@ -50,19 +54,37 @@
 
   let mode = "camera";
   let cameraStream = null;
+
+  function dismissCameraPluginOverlays() {
+    if (typeof document === "undefined") return;
+    const dismissEl = document.querySelector(".plugin-global-modal #mxp-wa-dismiss");
+    if (dismissEl instanceof HTMLElement && dismissEl.offsetParent !== null) {
+      dismissEl.click();
+    }
+  }
+
+  $: if (typeof document !== "undefined") {
+    document.body.classList.toggle("story-camera-active", Boolean(isOpen && mode === "camera"));
+  }
   let videoPreviewEl = null;
   let videoMainEl = null;
   let facingMode = "user";
 
   let isRecording = false;
+  let isStoppingRecord = false;
   let mediaRecorder = null;
   let mp4Encoder = null;
+  let recordStartPromise = null;
+  let stopRequestedDuringStart = false;
+  let recordAttemptId = 0;
+  let photoCaptureSeq = 0;
   let recordedChunks = [];
   let recordStartTime = 0;
   let recordTimerId = null;
   let recordDurationSec = 0;
   const MAX_RECORD_SEC = 60;
   let isVideoHold = false;
+  let activeShutterPointerId = null;
   let holdTimeout = null;
   let lastRecordEndTime = 0;
 
@@ -185,8 +207,66 @@
   let resizeObserver = null;
 
   let audience = 1;
-  let showAudienceModal = false;
+  let storyTtlHours = 24;
+  let blacklistIds = [];
+  let isTextStory = false;
+  let textBgIndex = 0;
+  const TEXT_BG_PRESETS = [
+    ["#1971ff", "#c640eb"],
+    ["#00b9e4", "#1971ff"],
+    ["#ff5f6d", "#ffc371"],
+    ["#11998e", "#38ef7d"],
+    ["#7f00ff", "#e100ff"],
+    ["#232526", "#414345"]
+  ];
   let isPublishing = false;
+
+  function openAudienceSettingsModal() {
+    openSheet(StoryPublishSettingsSheet, {
+      audience,
+      storyTtlHours,
+      blacklistIds,
+      onChange: (next) => {
+        if (next?.audience != null) audience = next.audience;
+        if (next?.storyTtlHours != null) storyTtlHours = next.storyTtlHours;
+        if (Array.isArray(next?.blacklistIds)) blacklistIds = next.blacklistIds;
+      }
+    });
+  }
+
+  function enterTextStoryMode() {
+    if (isRecording || isStoppingRecord || isProcessingRecord || recordStartPromise) return;
+    photoCaptureSeq++;
+    dismissCameraPluginOverlays();
+    stopCamera();
+    stopPlaybackLoop();
+    if (mediaUrl && mediaUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(mediaUrl);
+    }
+    isGif = false;
+    gifDecoder = null;
+    isTextStory = true;
+    textBgIndex = 0;
+    mediaType = "photo";
+    mediaUrl = "";
+    mediaFile = null;
+    mediaNaturalWidth = 1080;
+    mediaNaturalHeight = 1920;
+    mediaZoom = 1.0;
+    mediaPanX = 0;
+    mediaPanY = 0;
+    capturedMedia = {
+      name: "text_story.jpg",
+      isVideo: false,
+      isTextStory: true
+    };
+    mode = "edit";
+    toggleDrawer("text");
+  }
+
+  function cycleTextStoryBg() {
+    textBgIndex = (textBgIndex + 1) % TEXT_BG_PRESETS.length;
+  }
   let statusMessage = "";
 
   let cropOverlayRef = null;
@@ -336,6 +416,8 @@
       return false;
     }
     if (mode === "edit" && !(composerState?.file || composerState?.attach || isAttachmentMode)) {
+      isTextStory = false;
+      capturedMedia = null;
       mode = "camera";
       startCamera();
       return false;
@@ -362,6 +444,8 @@
       if (composerState?.file || composerState?.attach || isAttachmentMode) {
         handleClose();
       } else {
+        isTextStory = false;
+        capturedMedia = null;
         mode = "camera";
         startCamera();
       }
@@ -513,12 +597,29 @@
   });
 
   onDestroy(() => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerup", handleShutterPointerUp);
+      window.removeEventListener("pointercancel", handleShutterPointerUp);
+    }
+    if (holdTimeout) {
+      clearTimeout(holdTimeout);
+      holdTimeout = null;
+    }
+    if (typeof document !== "undefined") {
+      document.body.classList.remove("story-camera-active");
+    }
+    dismissCameraPluginOverlays();
     if (unsubPipeline) {
       unsubPipeline();
       unsubPipeline = null;
     }
     stopCamera();
+    recordAttemptId++;
+    photoCaptureSeq++;
     stopVideoRecording();
+    isVideoHold = false;
+    activeShutterPointerId = null;
+    recordStartPromise = null;
     stopPlaybackLoop();
     if (mediaUrl && mediaUrl.startsWith("blob:")) {
       URL.revokeObjectURL(mediaUrl);
@@ -584,6 +685,8 @@
   async function loadMediaSource(source) {
     if (!source) return;
     stopCamera();
+    recordAttemptId++;
+    photoCaptureSeq++;
     stopVideoRecording();
 
     const target = source?.attach || source;
@@ -592,6 +695,7 @@
     if (!meta) return;
 
     isGif = meta.isGif;
+    isTextStory = false;
     mediaType = meta.mediaType;
     mediaFile = file;
     mediaNaturalWidth = Number(target?.width) > 0 ? Number(target.width) : 0;
@@ -739,6 +843,7 @@
       else if (/front|user|selfie/i.test(nextDev.label)) facingMode = "user";
     }
 
+    mediaSourceToken++;
     cameraStream = stream;
     cameraFreezeSnapshotUrl = "";
     if (videoPreviewEl) {
@@ -754,30 +859,38 @@
   }
 
   let cameraFreezeSnapshotUrl = "";
+  let mediaSourceToken = 0;
   let isProcessingRecord = false;
 
   function stopCamera() {
     cameraSeq++;
+    const sourceToken = mediaSourceToken;
     mediaPipeline.setActiveVideoElement?.(null);
     mediaPipeline.setOutputCanvas?.(null);
     mediaPipeline.clearOutputProfile?.();
-    mediaPipeline.clearSourceTracks();
+    const tracksToStop = [];
     if (cameraStream) {
-      cameraStream.getTracks().forEach((track) => {
-        try { track.stop(); } catch {}
-      });
+      tracksToStop.push(...cameraStream.getTracks());
       cameraStream = null;
     }
     if (videoPreviewEl) {
+      try { videoPreviewEl.pause?.(); } catch {}
       if (videoPreviewEl.srcObject) {
         try {
-          videoPreviewEl.srcObject.getTracks().forEach((track) => {
-            try { track.stop(); } catch {}
-          });
+          tracksToStop.push(...videoPreviewEl.srcObject.getTracks());
         } catch {}
       }
       videoPreviewEl.srcObject = null;
     }
+    // Defer track/pipeline teardown past WebKitGTK's synchronous DOM unmount to avoid GStreamer pipeline deadlocks.
+    setTimeout(() => {
+      if (mediaSourceToken === sourceToken) {
+        mediaPipeline.clearSourceTracks();
+      }
+      for (const track of tracksToStop) {
+        try { track.stop(); } catch {}
+      }
+    }, 0);
   }
 
   function toggleCamera() {
@@ -800,6 +913,7 @@
     if (isVideoHold || isRecording || (performance.now() - lastRecordEndTime < 450)) return;
     const sourceEl = (isEffectsActive && effectsCanvasEl) ? effectsCanvasEl : videoPreviewEl;
     if (!sourceEl) return;
+    const captureSeq = ++photoCaptureSeq;
     const canvas = document.createElement("canvas");
     canvas.width = sourceEl.videoWidth || sourceEl.width || 1080;
     canvas.height = sourceEl.videoHeight || sourceEl.height || 1920;
@@ -818,7 +932,8 @@
     ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
 
     canvas.toBlob((blob) => {
-      if (!blob) return;
+      if (!blob || captureSeq !== photoCaptureSeq || isTextStory || mode !== "camera") return;
+      dismissCameraPluginOverlays();
       stopCamera();
       capturedMedia = {
         blob,
@@ -835,16 +950,41 @@
     }, "image/jpeg", 0.95);
   }
 
-  function handleShutterPointerDown() {
+  function handleShutterPointerDown(e) {
+    if (isRecording || isStoppingRecord || isProcessingRecord || recordStartPromise) return;
     isVideoHold = false;
+    activeShutterPointerId = e?.pointerId ?? null;
+    stopRequestedDuringStart = false;
     if (holdTimeout) clearTimeout(holdTimeout);
+    try {
+      e?.currentTarget?.setPointerCapture?.(e.pointerId);
+    } catch {}
+    if (typeof window !== "undefined") {
+      window.addEventListener("pointerup", handleShutterPointerUp);
+      window.addEventListener("pointercancel", handleShutterPointerUp);
+    }
     holdTimeout = setTimeout(() => {
+      holdTimeout = null;
+      if (isRecording || isStoppingRecord || isProcessingRecord || recordStartPromise) return;
       isVideoHold = true;
-      startVideoRecording();
+      const startPromise = startVideoRecording();
+      recordStartPromise = startPromise;
+      startPromise.finally(() => {
+        if (recordStartPromise === startPromise) recordStartPromise = null;
+        if (!isRecording) isVideoHold = false;
+      });
     }, 250);
   }
 
-  function handleShutterPointerUp() {
+  function handleShutterPointerUp(e) {
+    if (activeShutterPointerId != null && e?.pointerId != null && e.pointerId !== activeShutterPointerId) {
+      return;
+    }
+    activeShutterPointerId = null;
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerup", handleShutterPointerUp);
+      window.removeEventListener("pointercancel", handleShutterPointerUp);
+    }
     if (holdTimeout) {
       clearTimeout(holdTimeout);
       holdTimeout = null;
@@ -856,7 +996,8 @@
   }
 
   async function startVideoRecording() {
-    if (isRecording || !cameraStream) return;
+    if (isRecording || isStoppingRecord || isProcessingRecord || !cameraStream) return;
+    const attemptId = ++recordAttemptId;
     isRecording = true;
     recordStartTime = performance.now();
     recordDurationSec = 0;
@@ -890,38 +1031,88 @@
 
     if (isWebCodecsMp4Available()) {
       try {
-        mp4Encoder = new Mp4Encoder({
+        const encoder = new Mp4Encoder({
           width: 540,
           height: 960,
           fps: 30,
           mirror: facingMode === "user"
         });
-        await mp4Encoder.start(effectiveStream);
+        await encoder.start(effectiveStream);
+        if (attemptId !== recordAttemptId || stopRequestedDuringStart || !isRecording) {
+          try { encoder.abort(); } catch {}
+          return;
+        }
+        mp4Encoder = encoder;
         return;
       } catch (err) {
+        console.warn("[StoryComposerModal] WebCodecs Mp4Encoder failed, falling back to MediaRecorder:", err);
+        if (attemptId !== recordAttemptId) return;
         mp4Encoder = null;
+        if (stopRequestedDuringStart || !isRecording) return;
       }
     }
 
-    recordedChunks = [];
-    let mimeType = "video/mp4;codecs=avc1,mp4a.40.2";
-    if (typeof MediaRecorder !== "undefined") {
-      if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = "video/mp4;codecs=avc1";
-      if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = "video/mp4";
-      if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = "video/webm;codecs=vp8,opus";
-      if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = "video/webm";
+    if (typeof MediaRecorder === "undefined") {
+      isRecording = false;
+      if (recordTimerId) {
+        clearInterval(recordTimerId);
+        recordTimerId = null;
+      }
+      showAlert("Запись видео не поддерживается в этом окружении");
+      return;
     }
+
+    recordedChunks = [];
+    const candidateMimeTypes = [
+      "video/mp4;codecs=avc1,mp4a.40.2",
+      "video/mp4;codecs=avc1",
+      "video/mp4",
+      "video/webm;codecs=vp8,opus",
+      "video/webm;codecs=vp9,opus",
+      "video/webm",
+      "video/x-matroska"
+    ];
+    let mimeType = "";
+    if (typeof MediaRecorder.isTypeSupported === "function") {
+      mimeType = candidateMimeTypes.find((t) => {
+        try {
+          return MediaRecorder.isTypeSupported(t);
+        } catch {
+          return false;
+        }
+      }) || "";
+    }
+
     try {
       mediaRecorder = new MediaRecorder(effectiveStream, mimeType ? { mimeType } : {});
       mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) recordedChunks.push(e.data);
       };
+      mediaRecorder.onerror = (e) => {
+        console.warn("[StoryComposerModal] MediaRecorder error:", e?.error || e);
+        isRecording = false;
+        isProcessingRecord = false;
+        if (recordTimerId) {
+          clearInterval(recordTimerId);
+          recordTimerId = null;
+        }
+        showAlert("Ошибка записи видео");
+      };
       mediaRecorder.onstop = () => {
-        const fullBlob = new Blob(recordedChunks, { type: mimeType || "video/mp4" });
+        isProcessingRecord = false;
+        const resolvedMime = mediaRecorder?.mimeType || mimeType || "video/webm";
+        const fullBlob = new Blob(recordedChunks, { type: resolvedMime });
+        mediaRecorder = null;
+        if (!fullBlob || fullBlob.size === 0) {
+          showAlert("Не удалось записать видео (пустой файл)");
+          return;
+        }
+        if (attemptId !== recordAttemptId || isTextStory || mode !== "camera") return;
         stopCamera();
+        const ext = resolvedMime.includes("mp4") ? "mp4" : "webm";
         capturedMedia = {
           blob: fullBlob,
-          name: `video_${Date.now()}.mp4`,
+          name: `video_${Date.now()}.${ext}`,
           isVideo: true
         };
         mediaType = "video";
@@ -929,51 +1120,84 @@
         resetFraming();
         mode = "edit";
       };
-      mediaRecorder.start();
-    } catch (_) {
+      mediaRecorder.start(250);
+    } catch (err) {
+      console.warn("[StoryComposerModal] MediaRecorder start failed:", err);
+      mediaRecorder = null;
       isRecording = false;
       if (recordTimerId) {
         clearInterval(recordTimerId);
         recordTimerId = null;
       }
+      showAlert("Не удалось запустить запись видео");
     }
   }
 
   async function stopVideoRecording() {
-    if (!isRecording) return;
+    if (!isRecording || isStoppingRecord) return;
+    const attemptId = recordAttemptId;
+    isStoppingRecord = true;
+    stopRequestedDuringStart = true;
     isRecording = false;
     if (recordTimerId) {
       clearInterval(recordTimerId);
       recordTimerId = null;
     }
 
-    isProcessingRecord = true;
-    if (mp4Encoder) {
-      try {
-        const mp4Blob = await mp4Encoder.stop();
-        mp4Encoder = null;
-        stopCamera();
-        capturedMedia = {
-          blob: mp4Blob,
-          name: `video_${Date.now()}.mp4`,
-          isVideo: true
-        };
-        mediaType = "video";
-        mediaUrl = URL.createObjectURL(mp4Blob);
-        resetFraming();
-        mode = "edit";
-      } catch (err) {
-        mp4Encoder = null;
-      } finally {
+    try {
+      if (recordStartPromise) {
+        try {
+          await recordStartPromise;
+        } catch {}
+        recordStartPromise = null;
+      }
+
+      isProcessingRecord = true;
+      if (mp4Encoder) {
+        try {
+          const mp4Blob = await mp4Encoder.stop();
+          mp4Encoder = null;
+          if (!mp4Blob || mp4Blob.size === 0) {
+            showAlert("Не удалось сохранить записанное видео");
+            return;
+          }
+          if (attemptId !== recordAttemptId || isTextStory || mode !== "camera") return;
+          stopCamera();
+          capturedMedia = {
+            blob: mp4Blob,
+            name: `video_${Date.now()}.mp4`,
+            isVideo: true
+          };
+          mediaType = "video";
+          mediaUrl = URL.createObjectURL(mp4Blob);
+          resetFraming();
+          mode = "edit";
+        } catch (err) {
+          console.warn("[StoryComposerModal] Mp4Encoder stop failed:", err);
+          mp4Encoder = null;
+          showAlert("Ошибка обработки записанного видео");
+        } finally {
+          isProcessingRecord = false;
+        }
+        return;
+      }
+
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        try {
+          try { mediaRecorder.requestData?.(); } catch {}
+          mediaRecorder.stop();
+        } catch (err) {
+          console.warn("[StoryComposerModal] MediaRecorder stop failed:", err);
+          mediaRecorder = null;
+          isProcessingRecord = false;
+          showAlert("Не удалось остановить запись видео");
+        }
+      } else {
         isProcessingRecord = false;
       }
-      return;
+    } finally {
+      isStoppingRecord = false;
     }
-
-    if (mediaRecorder && mediaRecorder.state !== "inactive") {
-      mediaRecorder.stop();
-    }
-    isProcessingRecord = false;
   }
 
   function initGifDecoder(arrayBuffer) {
@@ -1770,6 +1994,15 @@
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    if (isTextStory && !mediaUrl) {
+      const [c1, c2] = TEXT_BG_PRESETS[textBgIndex] || TEXT_BG_PRESETS[0];
+      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      grad.addColorStop(0, c1);
+      grad.addColorStop(1, c2);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
     if (mediaUrl) {
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -1856,7 +2089,7 @@
     );
 
     return await new Promise((resolve) => {
-      canvas.toBlob(resolve, isAttachmentMode && mediaUrl.endsWith(".png") ? "image/png" : "image/jpeg", 0.96);
+      canvas.toBlob(resolve, isAttachmentMode && (mediaUrl || "").endsWith(".png") ? "image/png" : "image/jpeg", 0.96);
     });
   }
 
@@ -1944,7 +2177,7 @@
   }
 
   async function handlePublish() {
-    if (isPublishing || !capturedMedia) return;
+    if (isPublishing || (!capturedMedia && !isTextStory)) return;
     isPublishing = true;
     statusMessage = composerState?.onSave ? "Сохранение..." : "Подготовка...";
 
@@ -2058,6 +2291,8 @@
           clickableLink: { url: l.url }
         }));
 
+      let publishResp = null;
+      const storyExpirationMs = storyTtlHours * 3600000;
       if (mediaType === "video" || (mediaType === "photo" && (isPhotoToVideo || audioTrackFile))) {
         statusMessage = "Обработка видео...";
         const exportBlob = await prepareFinalVideoBlob();
@@ -2066,17 +2301,25 @@
           "mp4",
           true
         );
-        const durMs = Math.round((trimEnd - trimStart || videoDuration || photoVideoDuration || 15) * 1000);
+        const isPhotoVideoExport = mediaType === "photo" && (isPhotoToVideo || Boolean(audioTrackFile));
+        const durMs = Math.round(
+          (isPhotoVideoExport ? (photoVideoDuration || 5) : (trimEnd - trimStart || videoDuration || photoVideoDuration || 15)) * 1000
+        );
 
         statusMessage = "Загрузка видео...";
         const tokenObj = await $API.uploadStoryVideo(tempPath, durMs);
-        await $API.publishVideoStory({
+        publishResp = await $API.publishVideoStory({
           videoToken: tokenObj.token,
           durationMs: durMs,
           settings: audience,
+          expiration: storyExpirationMs,
           layers: payloadLayers,
-          isMuted: isAudioMuted
+          isMuted: isAudioMuted,
+          blacklistIds
         });
+        if (isInvokeError(publishResp)) {
+          throw new Error(publishResp?.error || "Публикация отклонена сервером");
+        }
       } else {
         statusMessage = "Создание фото-истории...";
         const finalPhotoBlob = await compositePhotoBlob();
@@ -2084,18 +2327,42 @@
 
         statusMessage = "Загрузка фото...";
         const token = await $API.uploadStoryPhoto(tempPath);
-        await $API.publishPhotoStory({
+        publishResp = await $API.publishPhotoStory({
           photoToken: token,
           settings: audience,
-          layers: payloadLayers
+          expiration: storyExpirationMs,
+          layers: payloadLayers,
+          blacklistIds
         });
+        if (isInvokeError(publishResp)) {
+          throw new Error(publishResp?.error || "Публикация отклонена сервером");
+        }
+        if (!Array.isArray(publishResp?.stories) || !publishResp.stories[0]) {
+          publishResp = { ...(publishResp || {}), _fallbackPhotoBlob: finalPhotoBlob };
+        }
       }
 
       const myId = Number($currentUser);
       const isVid = mediaType === "video" || isPhotoToVideo || Boolean(audioTrackFile);
-      const newStoryItem = {
+      const serverStory = Array.isArray(publishResp?.stories) ? publishResp.stories[0] : null;
+      const fallbackPhotoUrl = !serverStory && !isVid && !mediaUrl && publishResp?._fallbackPhotoBlob
+        ? await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+            reader.onerror = () => resolve("");
+            reader.readAsDataURL(publishResp._fallbackPhotoBlob);
+          })
+        : "";
+      const newStoryItem = serverStory
+        ? {
+            ...serverStory,
+            settings: serverStory.settings ?? audience,
+            expiration: serverStory.expiration ?? storyExpirationMs
+          }
+        : {
         id: Date.now(),
         cid: Date.now(),
+        time: Date.now(),
         media: isVid
           ? {
               _type: "VIDEO",
@@ -2104,15 +2371,19 @@
             }
           : {
               _type: "PHOTO",
-              baseUrl: mediaUrl || "",
+              baseUrl: mediaUrl || fallbackPhotoUrl,
               path: mediaFile?.path || null
             },
         layers: payloadLayers,
         settings: audience,
-        expiration: 172800000
+        expiration: storyExpirationMs
       };
       if (myId) {
         addStoryLocally(myId, newStoryItem);
+      }
+
+      if (publishResp?.storiesPreview) {
+        updateStoryPreviewFromPush(publishResp.storiesPreview);
       }
 
       await refreshStoriesFeed($API);
@@ -2162,12 +2433,22 @@
   }
 
   function handleClose() {
+    if (typeof document !== "undefined") {
+      document.body.classList.remove("story-camera-active");
+    }
+    dismissCameraPluginOverlays();
+    isTextStory = false;
     if (activeStickerSheetLayerId) {
       dismissLayer(activeStickerSheetLayerId);
       activeStickerSheetLayerId = null;
     }
     stopCamera();
+    recordAttemptId++;
+    photoCaptureSeq++;
     stopVideoRecording();
+    isVideoHold = false;
+    activeShutterPointerId = null;
+    recordStartPromise = null;
     stopPlaybackLoop();
     if (mediaUrl && mediaUrl.startsWith("blob:")) {
       URL.revokeObjectURL(mediaUrl);
@@ -2275,22 +2556,41 @@
             </div>
           {/if}
 
-          <div class="camera-floating-controls">
+          <div class="camera-top-actions">
+            {#each $pluginStoryActions as item (item.id)}
+              <PluginMountSlot {item} context={{}} className="plugin-story-action-wrapper" />
+            {/each}
+
             <button
               type="button"
-              class="gallery-picker-btn"
-              title="Выбрать файл"
-              on:click={handlePickGalleryMedia}
+              class="camera-top-btn"
+              disabled={isRecording || isStoppingRecord || isProcessingRecord}
+              on:click={enterTextStoryMode}
+              title="Текстовая история"
+              aria-label="Текстовая история"
             >
-              <img src="/icons/stories/gallery.svg" alt="" width="22" height="22" />
+              <span class="text-story-mode-icon">Aa</span>
             </button>
-            <input
-              bind:this={fallbackFileInput}
-              type="file"
-              accept="image/*,video/*"
-              on:change={handleFileSelected}
-              style="display: none;"
-            />
+          </div>
+
+          <div class="camera-floating-controls">
+            <div class="camera-controls-left">
+              <button
+                type="button"
+                class="gallery-picker-btn"
+                title="Выбрать файл"
+                on:click={handlePickGalleryMedia}
+              >
+                <img src="/icons/stories/gallery.svg" alt="" width="22" height="22" />
+              </button>
+              <input
+                bind:this={fallbackFileInput}
+                type="file"
+                accept="image/*,video/*"
+                on:change={handleFileSelected}
+                style="display: none;"
+              />
+            </div>
 
             <button
               type="button"
@@ -2318,10 +2618,6 @@
             </button>
 
             <div class="camera-floating-side-actions">
-              {#each $pluginStoryActions as item (item.id)}
-                <PluginMountSlot {item} context={{}} className="plugin-story-action-wrapper" />
-              {/each}
-
               <button
                 type="button"
                 class="camera-switch-btn"
@@ -2366,7 +2662,7 @@
                   src={composerState?.attach?.thumbnail || filterThumbnailUrl}
                   alt=""
                   class="story-main-media"
-                  style="z-index: 1; {mediaClipStyle} filter: {selectedFilter !== 'none' ? FILTERS.find(x => x.id === selectedFilter)?.css : 'none'};"
+                  style="z-index: var(--z-base, 1); {mediaClipStyle} filter: {selectedFilter !== 'none' ? FILTERS.find(x => x.id === selectedFilter)?.css : 'none'};"
                 />
               {/if}
               <video
@@ -2393,8 +2689,22 @@
                 on:pause={stopPlayheadSync}
                 on:ended={handleVideoEnded}
                 on:timeupdate={handleVideoTimeUpdate}
-                style="z-index: 2; visibility: {isVideoFrameReady ? 'visible' : 'hidden'}; {mediaClipStyle} filter: {selectedFilter !== 'none' ? FILTERS.find(x => x.id === selectedFilter)?.css : 'none'};"
+                style="z-index: var(--z-panel, 2); visibility: {isVideoFrameReady ? 'visible' : 'hidden'}; {mediaClipStyle} filter: {selectedFilter !== 'none' ? FILTERS.find(x => x.id === selectedFilter)?.css : 'none'};"
               ></video>
+            {:else if isTextStory}
+              {@const [bg1, bg2] = TEXT_BG_PRESETS[textBgIndex] || TEXT_BG_PRESETS[0]}
+              <div
+                class="story-main-media text-story-canvas-bg"
+                style="background: linear-gradient(135deg, {bg1}, {bg2});"
+              ></div>
+              <button
+                type="button"
+                class="text-bg-cycle-pill interactive-ctrl"
+                on:click|stopPropagation={cycleTextStoryBg}
+                title="Сменить фон"
+              >
+                Фон
+              </button>
             {:else}
               <img
                 src={mediaUrl}
@@ -2544,15 +2854,17 @@
                 <img src="/icons/smile.svg" alt="" width="20" height="20" />
               </button>
 
-              <button
-                type="button"
-                class="att-tool-btn"
-                on:click={() => toggleDrawer("filters")}
-                title="Фильтры"
-                aria-label="Фильтры"
-              >
-                <img src="/icons/stories/filters.svg" alt="" width="20" height="20" />
-              </button>
+              {#if !isTextStory}
+                <button
+                  type="button"
+                  class="att-tool-btn"
+                  on:click={() => toggleDrawer("filters")}
+                  title="Фильтры"
+                  aria-label="Фильтры"
+                >
+                  <img src="/icons/stories/filters.svg" alt="" width="20" height="20" />
+                </button>
+              {/if}
 
               {#if mediaType === "video"}
                 <button
@@ -2737,50 +3049,15 @@
             <button
               type="button"
               class="audience-modal-btn"
-              on:click={() => (showAudienceModal = true)}
-              title="Кто может видеть историю"
+              on:click={openAudienceSettingsModal}
+              title="Настройки публикации"
             >
-              <span>{audience === 2 ? "Контакты" : "Все"}</span>
+              <span>{audience === 2 ? "Контакты" : "Все"} · {storyTtlHours}ч</span>
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9" />
               </svg>
             </button>
           </div>
-
-          {#if showAudienceModal}
-            <!-- svelte-ignore a11y-click-events-have-key-events -->
-            <!-- svelte-ignore a11y-no-static-element-interactions -->
-            <div class="sub-modal-backdrop" on:click|self={() => (showAudienceModal = false)}>
-              <div class="sub-modal-card">
-                <h3>Кто видит историю</h3>
-                <div class="audience-options">
-                  <button
-                    type="button"
-                    class="audience-option-btn"
-                    class:active={audience === 1}
-                    on:click={() => { audience = 1; showAudienceModal = false; }}
-                  >
-                    <span>Все</span>
-                    <span class="audience-opt-sub">Видна всем пользователям</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="audience-option-btn"
-                    class:active={audience === 2}
-                    on:click={() => { audience = 2; showAudienceModal = false; }}
-                  >
-                    <span>Контакты</span>
-                    <span class="audience-opt-sub">Только ваши контакты</span>
-                  </button>
-                </div>
-                <div class="sub-modal-buttons">
-                  <button type="button" class="sub-modal-cancel" on:click={() => (showAudienceModal = false)}>
-                    Закрыть
-                  </button>
-                </div>
-              </div>
-            </div>
-          {/if}
 
           <button
             type="button"
@@ -2899,7 +3176,7 @@
     position: absolute;
     inset: 0;
     opacity: 0.72;
-    z-index: 1;
+    z-index: var(--z-base, 1);
     pointer-events: none;
   }
 
@@ -2943,12 +3220,12 @@
     height: 100%;
     object-fit: cover;
     pointer-events: none;
-    z-index: 1;
+    z-index: var(--z-base, 1);
   }
 
   .camera-record-badge {
     position: absolute;
-    top: calc(16px + var(--safe-area-top, var(--safe-top, 0px)));
+    top: calc(62px + var(--safe-area-top, var(--safe-top, 0px)));
     left: 50%;
     transform: translateX(-50%);
     background: rgba(0, 0, 0, 0.65);
@@ -2978,16 +3255,64 @@
     50% { opacity: 0.3; transform: scale(0.85); }
   }
 
-  .camera-floating-controls {
+  .camera-top-actions {
     position: absolute;
-    bottom: calc(32px + var(--safe-area-bottom, var(--safe-bottom, 0px)));
-    left: 0;
-    right: 0;
+    top: calc(9px + var(--safe-area-top, var(--safe-top, 0px)));
+    right: calc(12px + var(--safe-right, 0px));
+    display: flex;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100% - 76px);
+    z-index: calc(var(--z-header, 4) + 1);
+    pointer-events: none;
+  }
+
+  .camera-top-btn {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    margin: 0;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--viewer-control-bg);
+    border: 1px solid var(--viewer-control-border);
+    color: var(--viewer-text);
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 0 32px;
+    justify-content: center;
+    outline: none;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: transform 0.15s, background-color 0.15s;
+  }
+  .camera-top-btn:hover {
+    background: var(--viewer-control-hover);
+    transform: scale(1.06);
+  }
+
+  .camera-floating-controls {
+    position: absolute;
+    bottom: calc(28px + var(--safe-area-bottom, var(--safe-bottom, 0px)));
+    left: 0;
+    right: 0;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    padding: 0 24px;
+    box-sizing: border-box;
     z-index: var(--z-header, 4);
+    pointer-events: none;
+  }
+
+  .camera-controls-left {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 0;
     pointer-events: none;
   }
 
@@ -2998,23 +3323,32 @@
   .camera-floating-side-actions {
     display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: flex-end;
+    gap: 10px;
+    min-width: 0;
     pointer-events: auto;
   }
 
   .camera-shutter-btn {
-    position: absolute;
-    left: 50%;
-    translate: -50% 0;
+    position: relative;
+    justify-self: center;
+    flex-shrink: 0;
     width: 76px;
     height: 76px;
+    padding: 0;
+    margin: 0;
+    box-sizing: border-box;
     border-radius: 50%;
     background: transparent;
-    border: 4px solid #ffffff;
+    border: 4px solid var(--viewer-text, #ffffff);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    line-height: 0;
+    outline: none;
     transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
     pointer-events: auto;
   }
@@ -3022,18 +3356,20 @@
     transform: scale(0.92);
   }
   .camera-shutter-btn.recording {
-    border-color: #ef4444;
+    border-color: var(--status-danger, #ce4257);
     animation: shutterPulse 1s infinite;
   }
   .shutter-inner-dot {
     width: 60px;
     height: 60px;
+    flex-shrink: 0;
+    display: block;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--viewer-text, #ffffff);
     transition: transform 0.18s, border-radius 0.18s, background 0.18s;
   }
   .camera-shutter-btn.recording .shutter-inner-dot {
-    background: #ef4444;
+    background: var(--status-danger, #ce4257);
     transform: scale(0.65);
     border-radius: 8px;
   }
@@ -3049,7 +3385,7 @@
 
   .progress-ring-circle {
     fill: none;
-    stroke: #ef4444;
+    stroke: var(--status-danger, #ce4257);
     stroke-width: 4px;
     stroke-dasharray: 226.19;
     stroke-linecap: round;
@@ -3064,31 +3400,41 @@
   .gallery-picker-btn {
     width: 48px;
     height: 48px;
+    padding: 0;
+    margin: 0;
+    box-sizing: border-box;
+    flex-shrink: 0;
     border-radius: 50%;
-    background: rgba(0, 0, 0, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: #ffffff;
+    background: var(--viewer-control-bg);
+    border: 1px solid var(--viewer-control-border);
+    color: var(--viewer-text);
     display: flex;
     align-items: center;
     justify-content: center;
+    outline: none;
     cursor: pointer;
   }
 
   .camera-switch-btn {
     width: 48px;
     height: 48px;
+    padding: 0;
+    margin: 0;
+    box-sizing: border-box;
+    flex-shrink: 0;
     border-radius: 50%;
-    background: rgba(0, 0, 0, 0.75);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: #ffffff;
+    background: var(--viewer-control-bg);
+    border: 1px solid var(--viewer-control-border);
+    color: var(--viewer-text);
     display: flex;
     align-items: center;
     justify-content: center;
+    outline: none;
     cursor: pointer;
     transition: transform 0.15s, background-color 0.15s;
   }
   .camera-switch-btn:hover {
-    background: rgba(0, 0, 0, 0.85);
+    background: var(--viewer-control-hover);
     transform: scale(1.08);
   }
 
@@ -3096,6 +3442,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
+    pointer-events: auto;
+  }
+
+  :global(body.story-camera-active .plugin-global-modal .mxp-wa-backdrop-dismiss) {
+    bottom: calc(116px + var(--safe-area-bottom, var(--safe-bottom, 0px)));
   }
 
   .story-preview-wrapper {
@@ -3547,5 +3899,113 @@
     border-radius: 18px;
     padding: 16px;
     border: 1px solid var(--border-subtle);
+  }
+
+  .audience-settings-card {
+    max-height: 82dvh;
+    overflow-y: auto;
+  }
+
+  .audience-section-label {
+    margin: 12px 0 6px;
+    font-size: var(--font-size-caption-dynamic, 13px);
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .ttl-chips-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .ttl-chip-btn {
+    flex: 1;
+    padding: 8px 6px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-size-caption-dynamic, 13px);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .ttl-chip-btn.active {
+    background: var(--accent-primary);
+    color: var(--accent-contrast, var(--viewer-text));
+    border-color: var(--accent-primary);
+  }
+
+  .blacklist-search-input {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-size-caption-dynamic, 13px);
+    box-sizing: border-box;
+    margin-bottom: 6px;
+    outline: none;
+  }
+
+  .blacklist-contacts-scroll {
+    max-height: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+
+  .blacklist-contact-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: none;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-size-caption-dynamic, 13px);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .blacklist-contact-row.active {
+    background: var(--accent-subtle, var(--bg-tertiary));
+    color: var(--accent-primary);
+  }
+
+  .blacklist-contact-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .text-story-mode-icon {
+    font-size: var(--font-size-subtitle-dynamic, 15px);
+    font-weight: 700;
+  }
+
+  .text-story-canvas-bg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .text-bg-cycle-pill {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--viewer-control-border);
+    background: var(--viewer-pill-bg);
+    color: var(--viewer-text);
+    font-size: var(--font-size-caption-dynamic, 12px);
+    font-weight: 600;
+    cursor: pointer;
+    z-index: var(--z-floating, 5);
   }
 </style>

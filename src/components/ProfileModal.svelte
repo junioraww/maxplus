@@ -8,6 +8,7 @@
   } from "svelte";
   import { get } from "svelte/store";
   import { registerBackHandler } from "$lib/utils/backButton";
+  import { showAlert } from "$lib/utils/alert";
   import Signature from "$components/main/Signature.svelte";
   import Avatar from "$components/main/Avatar.svelte";
   import GroupAdminModal from "$components/chats/GroupAdminModal.svelte";
@@ -15,7 +16,7 @@
   import GroupJoinRequestsModal from "$components/chats/GroupJoinRequestsModal.svelte";
 
   import { getContact } from "$lib/utils/caching";
-  import { getContactDisplayName } from "$lib/stores/contacts";
+  import { getContactDisplayName, contactsSyncVersion } from "$lib/stores/contacts";
   import { safeAvatarMapStore } from "$lib/services/AvatarSyncManager";
   import { getSafeAvatarMediaUrl } from "$lib/services/uplink";
   import { disableMaxPlusAvatars, autoDownloadEncryptedMedia } from "$lib/stores/clientSettings";
@@ -23,7 +24,7 @@
   import { dict } from "$lib/crypto/text-codec";
   import { isChatMuted } from "$lib/utils/notifications";
   import { CallService } from "$lib/services/CallService";
-  import { getStoryPreviewForUser, openStoriesViewer } from "$lib/stores/stories";
+  import { getStoryPreviewForUser, openStoriesViewer, storiesPreviews, toggleHideStoryOwner, isStoryOwnerHidden, hiddenStoryOwners } from "$lib/stores/stories";
   import Switch from "$components/common/Switch.svelte";
   import { switchEnc } from "$components/ChatWindow/e2e";
   import { getChatSettings, getChat } from "$lib/stores/messages";
@@ -411,10 +412,34 @@
   let isDeletingAvatar = false;
   let avatarWrapEl;
 
-  $: targetProfileEntityId = Number((chat?.id && chat.id !== 0 ? chat.id : null) ?? (userId || $contact?.id || (isOwnProfile ? ($currentUserDetails?.id || $currentUser) : 0)));
+  $: profileOwnerType = chat?.id && !isOwnProfile
+    ? (chat.type === "CHANNEL" ? 2 : chat.type === "CHAT" ? 1 : 0)
+    : 0;
+  $: targetProfileEntityId = Number(
+    profileOwnerType !== 0
+      ? (chat?.id ?? 0)
+      : (userId || $contact?.id || (isOwnProfile ? ($currentUserDetails?.id || $currentUser) : 0))
+  );
   $: profileSafeAvatarUid = !$disableMaxPlusAvatars && targetProfileEntityId ? ($safeAvatarMapStore.get(Number(targetProfileEntityId)) || $safeAvatarMapStore.get(Math.abs(Number(targetProfileEntityId))) || $safeAvatarMapStore.get(String(targetProfileEntityId)) || (isOwnProfile ? ($safeAvatarMapStore.get(Number($currentUserDetails?.id)) || $safeAvatarMapStore.get(Number($currentUser))) : null) || null) : null;
-  $: profileStoryPreview = targetProfileEntityId ? getStoryPreviewForUser(targetProfileEntityId) : null;
+  $: profileStoryPreview = targetProfileEntityId
+    ? getStoryPreviewForUser(targetProfileEntityId, profileOwnerType, $storiesPreviews)
+    : null;
   $: hasProfileStories = Boolean(profileStoryPreview && (profileStoryPreview.totalCount || 0) > 0);
+
+  $: isAuthorStoriesHidden = profileOwnerType === 0 && targetProfileEntityId
+    ? isStoryOwnerHidden(targetProfileEntityId, 0, $hiddenStoryOwners, $contactsSyncVersion)
+    : false;
+
+  async function toggleProfileStoriesHidden() {
+    if (!targetProfileEntityId || profileOwnerType !== 0) return;
+    showMenu = false;
+    try {
+      const hidden = await toggleHideStoryOwner(targetProfileEntityId, 0, $API);
+      showAlert(hidden ? "Истории автора скрыты" : "Истории автора снова видны");
+    } catch (_) {
+      showAlert("Не удалось обновить настройки историй");
+    }
+  }
 
   function openAvatarGallery(e) {
     const highResSafeUrl = profileSafeAvatarUid ? getSafeAvatarMediaUrl(profileSafeAvatarUid) : null;
@@ -1596,7 +1621,7 @@
           <button
             type="button"
             class="profile-story-pill"
-            on:click={() => openStoriesViewer(targetProfileEntityId)}
+            on:click={() => openStoriesViewer(targetProfileEntityId, null, profileOwnerType)}
           >
             <span class="profile-story-dot"></span>
             <span>{profileStoryPreview.totalCount} {profileStoryPreview.totalCount === 1 ? "история" : profileStoryPreview.totalCount < 5 ? "истории" : "историй"}</span>
@@ -1662,6 +1687,12 @@
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 18px; height: 18px;"></span>
                     <span>Очистить историю</span>
                   </button>
+                  {#if !isGroupChat && !isChannel && !isOwnProfile && targetProfileEntityId}
+                    <button type="button" class="profile-dropdown-item" on:click={toggleProfileStoriesHidden}>
+                      <span class="mask-icon" style="-webkit-mask-image: url('/icons/stories/eye.svg'); mask-image: url('/icons/stories/eye.svg'); width: 18px; height: 18px;"></span>
+                      <span>{isAuthorStoriesHidden ? "Не скрывать истории" : "Скрыть истории автора"}</span>
+                    </button>
+                  {/if}
                   {#if isChannelOwner}
                     <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; promptDeleteChat(); }}>
                       <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 18px; height: 18px;"></span>
@@ -1752,6 +1783,12 @@
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 18px; height: 18px;"></span>
                     <span>Очистить историю</span>
                   </button>
+                  {#if !isGroupChat && !isChannel && !isOwnProfile && targetProfileEntityId}
+                    <button type="button" class="profile-dropdown-item" on:click={toggleProfileStoriesHidden}>
+                      <span class="mask-icon" style="-webkit-mask-image: url('/icons/stories/eye.svg'); mask-image: url('/icons/stories/eye.svg'); width: 18px; height: 18px;"></span>
+                      <span>{isAuthorStoriesHidden ? "Не скрывать истории" : "Скрыть истории автора"}</span>
+                    </button>
+                  {/if}
                   {#if isGroupOwner}
                     <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; promptDeleteChat(); }}>
                       <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 18px; height: 18px;"></span>
@@ -1842,6 +1879,12 @@
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/recent.svg'); mask-image: url('/icons/recent.svg'); width: 18px; height: 18px;"></span>
                     <span>Очистить историю</span>
                   </button>
+                  {#if !isGroupChat && !isChannel && !isOwnProfile && targetProfileEntityId}
+                    <button type="button" class="profile-dropdown-item" on:click={toggleProfileStoriesHidden}>
+                      <span class="mask-icon" style="-webkit-mask-image: url('/icons/stories/eye.svg'); mask-image: url('/icons/stories/eye.svg'); width: 18px; height: 18px;"></span>
+                      <span>{isAuthorStoriesHidden ? "Не скрывать истории" : "Скрыть истории автора"}</span>
+                    </button>
+                  {/if}
                   <button type="button" class="profile-dropdown-item danger" on:click={() => { showMenu = false; promptDeleteChat(); }}>
                     <span class="mask-icon" style="-webkit-mask-image: url('/icons/trash.svg'); mask-image: url('/icons/trash.svg'); width: 18px; height: 18px;"></span>
                     <span>Удалить чат</span>

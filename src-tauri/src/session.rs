@@ -1118,6 +1118,57 @@ impl SessionManager {
                     }
                 }
             }
+            216 => {
+                if let Some(preview) = payload.get("storiesPreview").cloned() {
+                    if let (Some(owner_id), Some(total_count)) = (
+                        preview.pointer("/owner/ownerId").and_then(|v| v.as_i64()),
+                        preview.get("totalCount").and_then(|v| v.as_i64()),
+                    ) {
+                        let owner_type = preview.pointer("/owner/type").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let store_path = paths.root.join("stories_cache");
+                        let _stories_guard = crate::stores::generic::STORIES_CACHE_LOCK
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        let account_exists = paths.root.exists()
+                            && self
+                                .app_handle
+                                .read()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .is_none_or(|app| {
+                                    crate::stores::load_accounts(&app)
+                                        .get("accounts")
+                                        .and_then(|a| a.as_array())
+                                        .is_some_and(|arr| {
+                                            arr.iter().any(|x| {
+                                                x.get("id").and_then(|v| v.as_u64())
+                                                    == Some(local_id)
+                                            })
+                                        })
+                                });
+                        if account_exists {
+                            let storage = Storage::new(key);
+                            let mut cache: Value = storage.load(&store_path).unwrap_or_else(|| json!({}));
+                            let mut previews = cache
+                                .get("previews")
+                                .and_then(|v| v.as_array())
+                                .cloned()
+                                .unwrap_or_default();
+                            previews.retain(|p| {
+                                !(p.pointer("/owner/ownerId").and_then(|v| v.as_i64()) == Some(owner_id)
+                                    && p.pointer("/owner/type").and_then(|v| v.as_i64()).unwrap_or(0) == owner_type)
+                            });
+                            if total_count > 0 {
+                                previews.push(preview);
+                            }
+                            if let Some(obj) = cache.as_object_mut() {
+                                obj.insert("previews".to_string(), Value::Array(previews));
+                            }
+                            let _ = storage.save(&store_path, &cache);
+                        }
+                    }
+                }
+            }
             277 => {
                 if let Some(f) = payload.get("folders").or_else(|| payload.pointer("/folderSync/folders")).cloned() {
                     let _ = Storage::new(key).save(paths.folders(), &f);

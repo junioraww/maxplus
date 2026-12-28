@@ -8,19 +8,35 @@
     fetchStoriesForOwner,
     markStoryAsRead,
     removeStoryLocally,
+    updateStoryPreviewFromPush,
+    updateStoryReactionLocally,
+    updateStorySettingsLocally,
+    toggleHideStoryOwner,
+    toggleStoryAudienceQueued,
+    sendStoryReactionQueued,
+    isStoryOwnerHidden,
+    hiddenStoryOwners,
     sortedStoriesFeed,
     getStoryPreviewForUser,
     lastViewedStories
   } from "$lib/stores/stories";
   import API, { currentUser } from "$lib/stores/api";
-  import { getContact, getContactDisplayName } from "$lib/stores/contacts";
+  import { showConfirm, openProfile } from "$lib/stores/session";
+  import { reactionEmojis, reactionAnimojiIds, ensureReactionsLoaded, getEmojiForAnimojiId } from "$lib/stores/reactions";
+  import { openDropout, openSheet, openDialog, layerStack } from "$lib/services/layerManager";
+  import StoryViewerMenu from "./StoryViewerMenu.svelte";
+  import StoryStatsSheet from "./StoryStatsSheet.svelte";
+  import ComplaintModal from "$components/ChatWindow/ComplaintModal.svelte";
+  import { showAlert } from "$lib/utils/alert";
+  import { isInvokeError } from "$lib/utils/invoke";
+  import { getContact, getContactDisplayName, contactsSyncVersion } from "$lib/stores/contacts";
   import { getChat } from "$lib/stores/messages";
   import { getProxiedMediaUrl } from "$lib/utils/images";
+  import { openLinkWithPolicy } from "$lib/utils/linkHandler";
   import Avatar from "$components/main/Avatar.svelte";
   import { registerBackHandler } from "$lib/utils/backButton";
 
   let unregisterViewerBack = null;
-  let unregisterStatsBack = null;
 
   let stories = [];
   let currentIndex = 0;
@@ -42,8 +58,13 @@
   let isDragging = false;
 
   let statsModalOpen = false;
-  let statsList = [];
-  let statsLoading = false;
+  let storyStatsMap = {};
+  let isMuted = false;
+  let isSavingStory = false;
+  let replyText = "";
+  let replyInputEl = null;
+  let isSendingReply = false;
+  let isLoadingMoreHistory = false;
   let pointerDownTime = 0;
   let wasLongPress = false;
   let holdTimer = null;
@@ -53,10 +74,13 @@
   let videoCache = {};
   let isVideoLoading = false;
   let activeStoryId = null;
+  let stageEl = null;
+  let selectedReactions = {};
   let requestedVideoIds = new Set();
   let failedVideoIds = new Set();
 
   $: active = $activeStoryViewer;
+  $: isHistoryMode = active?.mode === "history";
   $: ownerId = active?.ownerId;
   $: ownerType = Number(active?.ownerType ?? 0);
   $: isMe = ownerType === 0 && Number(ownerId) === Number($currentUser);
@@ -65,11 +89,103 @@
   $: contact = contactStore ? $contactStore : null;
   $: chatStore = ownerId && ownerType !== 0 ? getChat(ownerId)?.chatInfo : null;
   $: chatInfo = chatStore ? $chatStore : null;
+
+  function toMs(val) {
+    const n = Number(val || 0);
+    if (!n || n <= 0) return 0;
+    return n < 1000000000000 ? n * 1000 : n;
+  }
+
+  function isStoryExpired(story) {
+    if (!story) return false;
+    const expMs = Number(story.expiration || 0);
+    const created = toMs(story.time || story.createTime || story.updateTime);
+    if (!expMs || !created) return false;
+    return Date.now() >= created + expMs;
+  }
+
+  function formatHistoryDate(story) {
+    const ts = toMs(story?.time || story?.createTime || story?.updateTime);
+    if (!ts) return "";
+    const d = new Date(ts);
+    const now = new Date();
+    const sameYear = d.getFullYear() === now.getFullYear();
+    try {
+      const datePart = new Intl.DateTimeFormat("ru-RU", {
+        day: "numeric",
+        month: "short",
+        ...(sameYear ? {} : { year: "numeric" })
+      }).format(d).replace(/\.$/, "");
+      const timePart = new Intl.DateTimeFormat("ru-RU", {
+        hour: "2-digit",
+        minute: "2-digit"
+      }).format(d);
+      return `${datePart} в ${timePart}`;
+    } catch {
+      return d.toLocaleDateString("ru-RU");
+    }
+  }
+
+  function formatRelativeTime(story) {
+    const ts = toMs(story?.time || story?.createTime || story?.updateTime);
+    if (!ts) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return "только что";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin} мин. назад`;
+    const diffHours = Math.floor(diffMin / 60);
+    return `${diffHours} ч. назад`;
+  }
+
+  function formatRemainingTtl(story) {
+    const expMs = Number(story?.expiration || 0);
+    const created = toMs(story?.time || story?.createTime || story?.updateTime);
+    if (!expMs || !created) return "";
+    const remMs = created + expMs - Date.now();
+    if (remMs <= 0) return "";
+    const remHours = Math.floor(remMs / 3600000);
+    if (remHours >= 1) return `${remHours} ч`;
+    const remMins = Math.max(1, Math.floor(remMs / 60000));
+    return `${remMins} мин`;
+  }
+
+  async function fetchStoryStatsSummary(storyId) {
+    if (!storyId || !isMe || isHistoryMode) return;
+    try {
+      const res = await $API.getStoryStats(storyId);
+      const entry = Array.isArray(res?.storyStats)
+        ? res.storyStats[0]
+        : (Array.isArray(res?.storiesStats)
+          ? res.storiesStats[0]
+          : (res?.stats?.[0] || (res && typeof res === "object" && ("viewsCount" in res || "views" in res || "reactionsCount" in res || "reactions" in res) ? res : null)));
+      if (entry && typeof entry === "object") {
+        storyStatsMap = {
+          ...storyStatsMap,
+          [storyId]: {
+            viewsCount: Number(entry.viewsCount ?? entry.views ?? 0),
+            reactionsCount: Number(entry.reactionsCount ?? entry.reactions ?? 0)
+          }
+        };
+      }
+    } catch (_) {}
+  }
+
+  $: storySettingsMask = Number(currentStory?.settings ?? 0);
+  $: hasSupportedMedia = Boolean(currentMedia && (currentMedia.src || currentMedia.videoId || currentMedia.poster));
+  $: canReactStory = hasSupportedMedia && !isMe && !isHistoryMode && (storySettingsMask & 4) === 0;
+  $: canReplyStory = hasSupportedMedia && !isMe && !isHistoryMode && ownerType === 0 && (storySettingsMask & 8) === 0;
+  $: canOpenAuthorProfile = !isMe && (storySettingsMask & 16) === 0;
+  $: canHideAuthor = !isMe && ownerType === 0 && (storySettingsMask & 32) === 0;
+  $: canSaveStory = isMe || (storySettingsMask & 64) === 0;
+  $: canReportStory = !isMe && (storySettingsMask & 128) === 0;
+  $: hasOverflowMenu = isMe ? (canSaveStory || !isHistoryMode) : (canOpenAuthorProfile || canHideAuthor || canSaveStory || canReportStory);
+  $: quickReactions = ($reactionEmojis && $reactionEmojis.length > 0 ? $reactionEmojis : ["❤️", "🔥", "👍", "😂", "😮", "😢"]).slice(0, 8);
   $: ownerTitle = isMe
-    ? "Ваша история"
+    ? (isHistoryMode && isStoryExpired(currentStory) ? "Ваше воспоминание" : "Ваша история")
     : ownerType !== 0
       ? (chatInfo?.title || `ID ${ownerId}`)
       : (getContactDisplayName(contact) || contact?.name || `ID ${ownerId}`);
+  $: ownerSubtitle = isHistoryMode ? formatHistoryDate(currentStory) : formatRelativeTime(currentStory);
   function describeStoryMedia(story, cache) {
     const m = story?.media;
     if (!m) return null;
@@ -153,20 +269,64 @@
     resolveStoryVideo(currentMedia.videoId, currentMedia.token);
   }
 
+  function resolveStoryReactionEmoji(story, animojiMap) {
+    const raw = story?.reaction ?? story?.yourReaction ?? null;
+    if (!raw) return null;
+    if (Number(raw.reactionType ?? 0) === 1) {
+      return getEmojiForAnimojiId(raw.id, animojiMap) || null;
+    }
+    return raw.id || null;
+  }
+
   $: if (currentStory && currentStory.id !== activeStoryId) {
     activeStoryId = currentStory.id;
+    const existingReaction = resolveStoryReactionEmoji(currentStory, $reactionAnimojiIds);
+    isMuted = Boolean(currentStory?.media?.isMuted || currentStory?.media?.mute);
+    if (existingReaction && selectedReactions[currentStory.id] === undefined) {
+      selectedReactions = { ...selectedReactions, [currentStory.id]: existingReaction };
+    }
+    if (isMe && !isHistoryMode) {
+      fetchStoryStatsSummary(currentStory.id);
+    }
     startCurrentStory();
   }
 
-  $: if (ownerId) {
-    loadOwnerStories(ownerId, ownerType);
+  let loadGen = 0;
+  let lastActiveKey = "";
+
+  $: activeKey = active
+    ? `${active.ownerId}:${Number(active.ownerType ?? 0)}:${active.storyId ?? ""}:${active.mode || "default"}`
+    : "";
+
+  $: if (active && activeKey !== lastActiveKey) {
+    lastActiveKey = activeKey;
+    loadOwnerStories(ownerId, ownerType, active?.initialStories || null);
+  } else if (!active) {
+    lastActiveKey = "";
+    loadGen++;
+    selectedReactions = {};
+    storyStatsMap = {};
   }
 
-  async function loadOwnerStories(oid, oType = 0) {
+  async function loadOwnerStories(oid, oType = 0, preloadedStories = null) {
+    const gen = ++loadGen;
     stopPlayback();
+    activeStoryId = null;
+    stories = [];
+    currentIndex = 0;
     requestedVideoIds.clear();
     failedVideoIds.clear();
-    stories = await fetchStoriesForOwner($API, oid, oType);
+    let loaded;
+    if (Array.isArray(preloadedStories) && preloadedStories.length > 0) {
+      loaded = preloadedStories;
+    } else if (isHistoryMode) {
+      handleClose();
+      return;
+    } else {
+      loaded = await fetchStoriesForOwner($API, oid, oType);
+    }
+    if (gen !== loadGen) return;
+    stories = loaded;
     if (!stories || stories.length === 0) {
       handleClose();
       return;
@@ -181,6 +341,7 @@
       const lastIdx = lastId ? stories.findIndex((s) => Number(s.id) === Number(lastId)) : -1;
       currentIndex = lastIdx >= 0 && lastIdx + 1 < stories.length ? lastIdx + 1 : 0;
     }
+    maybePrefetchHistory();
   }
 
   function startCurrentStory() {
@@ -192,7 +353,9 @@
     }
     if (!currentStory) return;
 
-    markStoryAsRead($API, ownerId, currentStory.id, ownerType);
+    if (!isHistoryMode) {
+      markStoryAsRead($API, ownerId, currentStory.id, ownerType);
+    }
 
     progressRatio = 0;
     elapsedBeforePause = 0;
@@ -299,19 +462,54 @@
     }
   }
 
+  async function maybePrefetchHistory() {
+    if (!isHistoryMode || isLoadingMoreHistory || typeof active?.onLoadMoreHistory !== "function") return;
+    if (currentIndex < stories.length - 3) return;
+    isLoadingMoreHistory = true;
+    try {
+      const res = await active.onLoadMoreHistory();
+      if (Array.isArray(res?.stories) && res.stories.length > stories.length) {
+        stories = res.stories;
+      }
+    } catch (_) {
+    } finally {
+      isLoadingMoreHistory = false;
+    }
+  }
+
   function prevStory() {
     if (currentIndex > 0) {
       currentIndex--;
-    } else {
+    } else if (!isHistoryMode) {
       moveToNeighborUser(-1);
     }
   }
 
-  function nextStory() {
+  async function nextStory() {
     if (currentIndex < stories.length - 1) {
       currentIndex++;
-    } else {
+      maybePrefetchHistory();
+    } else if (isHistoryMode && typeof active?.onLoadMoreHistory === "function") {
+      const prevActive = active;
+      isLoadingMoreHistory = true;
+      try {
+        const res = await active.onLoadMoreHistory();
+        if (isDestroyed || active !== prevActive) return;
+        if (Array.isArray(res?.stories) && res.stories.length > stories.length) {
+          stories = res.stories;
+          currentIndex++;
+          return;
+        }
+      } catch (_) {
+        if (isDestroyed || active !== prevActive) return;
+      } finally {
+        isLoadingMoreHistory = false;
+      }
+      handleClose();
+    } else if (!isHistoryMode) {
       moveToNeighborUser(1);
+    } else {
+      handleClose();
     }
   }
 
@@ -449,66 +647,355 @@
     }
     if (isDragging || currentDragDy > 10) return;
     if (e.target.closest(".interactive-ctrl")) return;
+    if (!stageEl) return;
 
-    const w = window.innerWidth;
-    const x = e.clientX;
-    if (x < w * 0.35) {
+    const rect = stageEl.getBoundingClientRect();
+    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
+      return;
+    }
+    const relX = e.clientX - rect.left;
+    if (relX < rect.width * 0.25) {
       prevStory();
     } else {
       nextStory();
     }
   }
 
+  function handleKeyDown(e) {
+    if (!active || statsModalOpen) return;
+    if (get(layerStack).some((l) => l.type === "dialog" || l.type === "sheet" || l.type === "dropout")) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.isContentEditable ||
+        target.closest?.("input, textarea, select, button, a, [contenteditable], [role='button']"))
+    ) {
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      prevStory();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      nextStory();
+    } else if (e.key === " ") {
+      e.preventDefault();
+      if (isPaused) {
+        resumePlayback();
+      } else {
+        pausePlayback();
+      }
+    } else if (e.key === "m" || e.key === "M") {
+      if (isVideoStory) {
+        e.preventDefault();
+        isMuted = !isMuted;
+      }
+    }
+  }
+
+  function toggleMute() {
+    isMuted = !isMuted;
+  }
+
+  async function handleSaveCurrentStory() {
+    if (isSavingStory || !currentMedia) return;
+    const url = currentMedia.src;
+    if (!url) {
+      showAlert("Медиа ещё загружается");
+      resumePlayback();
+      return;
+    }
+    isSavingStory = true;
+    pausePlayback();
+    try {
+      const { downloadRemoteFile } = await import("$lib/utils/fileTransfer");
+      const ext = currentMedia.isVideo ? "mp4" : "jpg";
+      const saveRes = await downloadRemoteFile({
+        url,
+        defaultName: `story_${currentStory?.id || Date.now()}.${ext}`,
+        filters: currentMedia.isVideo
+          ? [{ name: "Videos", extensions: ["mp4", "webm", "mov"] }]
+          : [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }]
+      });
+      if (saveRes?.saved !== false && !saveRes?.cancelled) {
+        showAlert("Сохранено");
+      }
+    } catch (err) {
+      console.warn("[StoryViewerModal] save failed:", err);
+      showAlert("Не удалось сохранить историю");
+    } finally {
+      isSavingStory = false;
+      resumePlayback();
+    }
+  }
+
+  async function handleSendReply() {
+    const sentRaw = replyText;
+    const text = sentRaw.trim();
+    if (!text || isSendingReply || !ownerId || ownerType !== 0 || !$currentUser || !currentStory?.id) return;
+    isSendingReply = true;
+    try {
+      const dmChatId = Number(BigInt(ownerId) ^ BigInt($currentUser));
+      const res = await $API.sendMessage(text, dmChatId, {
+        cid: Date.now(),
+        attaches: [
+          {
+            _type: "STORY_REPLY",
+            owner: { ownerId: Number(ownerId), type: ownerType },
+            storyId: Number(currentStory.id)
+          }
+        ]
+      });
+      if (isInvokeError(res)) {
+        throw res;
+      }
+      if (replyText === sentRaw) {
+        replyText = "";
+      }
+      showAlert("Отправили сообщение");
+    } catch (err) {
+      console.warn("[StoryViewerModal] reply failed:", err);
+      showAlert("Не удалось отправить ответ");
+    } finally {
+      isSendingReply = false;
+      if (typeof document === "undefined" || document.activeElement !== replyInputEl) {
+        resumePlayback();
+      }
+    }
+  }
+
+  function handleOpenAuthorProfile() {
+    if (!ownerId) return;
+    handleClose();
+    if (ownerType === 0) {
+      openProfile({ userId: Number(ownerId) });
+    } else {
+      openProfile({ chatId: Number(ownerId) });
+    }
+  }
+
+  async function handleToggleHideAuthor() {
+    if (!ownerId || ownerType !== 0) return;
+    const targetOwnerId = ownerId;
+    const targetOwnerType = ownerType;
+    try {
+      const hidden = await toggleHideStoryOwner(targetOwnerId, targetOwnerType, $API);
+      showAlert(hidden ? "Истории автора скрыты" : "Истории автора снова видны");
+      if (hidden && Number(ownerId) === Number(targetOwnerId) && Number(ownerType) === Number(targetOwnerType)) {
+        handleClose();
+      }
+    } catch (_) {
+      showAlert("Не удалось обновить настройки историй");
+    }
+  }
+
+  async function handleToggleAudience() {
+    if (!isMe || isHistoryMode || !currentStory?.id) return;
+    const targetStoryId = currentStory.id;
+    const targetOwnerId = ownerId;
+    const targetOwnerType = ownerType;
+    const curSettings = Number(currentStory.settings ?? 1);
+    const blacklistIds = currentStory.blacklistIds ?? null;
+
+    return toggleStoryAudienceQueued($API, {
+      ownerId: targetOwnerId,
+      ownerType: targetOwnerType,
+      storyId: targetStoryId,
+      curSettings,
+      blacklistIds,
+      onOptimistic: (nextSettings) => {
+        stories = stories.map((s) =>
+          Number(s.id) === Number(targetStoryId) ? { ...s, settings: nextSettings } : s
+        );
+      },
+      onSuccess: (nextSettings) => {
+        if (Number(ownerId) === Number(targetOwnerId) && Number(ownerType) === Number(targetOwnerType)) {
+          stories = stories.map((s) =>
+            Number(s.id) === Number(targetStoryId) ? { ...s, settings: nextSettings } : s
+          );
+        }
+        showAlert((nextSettings & 1) !== 0 ? "История видна всем" : "История видна только контактам");
+      },
+      onRollback: (rollbackSettings) => {
+        if (Number(ownerId) === Number(targetOwnerId) && Number(ownerType) === Number(targetOwnerType)) {
+          stories = stories.map((s) =>
+            Number(s.id) === Number(targetStoryId) ? { ...s, settings: rollbackSettings } : s
+          );
+        }
+        showAlert("Не удалось изменить приватность");
+      }
+    });
+  }
+
+  function handleReportStory() {
+    if (!ownerId || !currentStory?.id) return;
+    pausePlayback();
+    openDialog(
+      ComplaintModal,
+      {
+        messageId: currentStory.id,
+        chatId: Number(ownerId),
+        typeId: 9,
+        subtitle: "Выберите причину жалобы на историю",
+        onSuccess: () => showAlert("Жалоба отправлена"),
+        onError: () => showAlert("Не удалось отправить жалобу")
+      },
+      {
+        onClose: () => {
+          if (!statsModalOpen) resumePlayback();
+        }
+      }
+    );
+  }
+
+  function openViewerMenu(e) {
+    if (!hasOverflowMenu) return;
+    pausePlayback();
+    let menuHandedOff = false;
+    const rect = e?.currentTarget?.getBoundingClientRect?.();
+    const menuWidth = 230;
+    const x = Math.max(8, Math.min((window.innerWidth || 400) - menuWidth - 8, (rect?.right ?? 360) - menuWidth));
+    const y = (rect?.bottom ?? 72) + 6;
+    openDropout(
+      StoryViewerMenu,
+      {
+        isMe,
+        isHistoryMode,
+        canSave: canSaveStory,
+        canDelete: isMe && !isHistoryMode,
+        canOpenProfile: canOpenAuthorProfile,
+        canHideAuthor,
+        isAuthorHidden: isStoryOwnerHidden(ownerId, ownerType, $hiddenStoryOwners, $contactsSyncVersion),
+        canReport: canReportStory,
+        onSave: () => {
+          menuHandedOff = true;
+          return handleSaveCurrentStory();
+        },
+        onDelete: () => {
+          menuHandedOff = true;
+          return handleDeleteCurrentStory();
+        },
+        onOpenProfile: () => {
+          menuHandedOff = true;
+          return handleOpenAuthorProfile();
+        },
+        onToggleHideAuthor: handleToggleHideAuthor,
+        onReport: () => {
+          menuHandedOff = true;
+          return handleReportStory();
+        }
+      },
+      {
+        coords: { x, y },
+        onClose: () => {
+          if (!statsModalOpen && !menuHandedOff) resumePlayback();
+        }
+      }
+    );
+  }
+
   async function handleSendReaction(emoji) {
     if (!currentStory?.id) return;
-    try {
-      await $API.reactStory({ ownerId, type: ownerType }, currentStory.id, emoji);
-    } catch (_) {}
+    const storyId = currentStory.id;
+    const targetOwnerId = ownerId;
+    const targetOwnerType = ownerType;
+    const baseReaction = resolveStoryReactionEmoji(currentStory, $reactionAnimojiIds);
+    const hasLocal = Object.prototype.hasOwnProperty.call(selectedReactions, storyId);
+    const prev = hasLocal ? selectedReactions[storyId] : baseReaction;
+    const next = prev === emoji ? null : emoji;
+
+    return sendStoryReactionQueued($API, {
+      ownerId: targetOwnerId,
+      ownerType: targetOwnerType,
+      storyId,
+      baseReaction,
+      nextReaction: next,
+      buildPayload: (emo) => {
+        if (!emo) return null;
+        const animojiId = $reactionAnimojiIds?.get?.(emo);
+        return animojiId ? { reactionType: 1, id: String(animojiId) } : { reactionType: 0, id: emo };
+      },
+      onOptimistic: (nextReaction) => {
+        selectedReactions = { ...selectedReactions, [storyId]: nextReaction };
+      },
+      onRollback: (rollbackReaction) => {
+        selectedReactions = { ...selectedReactions, [storyId]: rollbackReaction };
+      }
+    });
   }
 
   async function handleDeleteCurrentStory() {
-    if (!currentStory?.id || !isMe) return;
+    if (!currentStory?.id || !isMe || isHistoryMode) return;
+    const deletedId = currentStory.id;
+    const targetOwnerId = ownerId;
+    pausePlayback();
+    const ok = await showConfirm({
+      title: "Удалить историю?",
+      message: "Эта история будет удалена без возможности восстановления.",
+      confirmText: "Удалить",
+      cancelText: "Отмена",
+      danger: true
+    });
+    if (!ok) {
+      resumePlayback();
+      return;
+    }
     try {
-      const deletedId = currentStory.id;
-      await $API.deleteStories([deletedId]);
-      removeStoryLocally(ownerId, deletedId);
+      const res = await $API.deleteStories([deletedId]);
+      if (isInvokeError(res)) {
+        throw res;
+      }
+      removeStoryLocally(targetOwnerId, deletedId);
+      if (res?.storiesPreview) {
+        updateStoryPreviewFromPush(res.storiesPreview);
+      }
       stories = stories.filter((s) => s.id !== deletedId);
       if (stories.length === 0) {
         handleClose();
       } else {
         currentIndex = Math.min(currentIndex, stories.length - 1);
+        isPaused = false;
         startCurrentStory();
       }
-    } catch (_) {}
-  }
-
-  async function openStats() {
-    if (!currentStory?.id) return;
-    pausePlayback();
-    statsModalOpen = true;
-    statsLoading = true;
-    try {
-      const resp = await $API.getStoryDetailedStats(currentStory.id, 0, 0);
-      statsList = resp?.storyDetailedStats || [];
     } catch (_) {
-      statsList = [];
-    } finally {
-      statsLoading = false;
+      resumePlayback();
     }
   }
 
-  function closeStats() {
-    statsModalOpen = false;
-    resumePlayback();
+  function openStats(initialTab = 0) {
+    if (!currentStory?.id || statsModalOpen) return;
+    pausePlayback();
+    statsModalOpen = true;
+    const st = storyStatsMap[currentStory.id] || {
+      viewsCount: currentStory.viewsCount ?? 0,
+      reactionsCount: currentStory.reactionsCount ?? 0
+    };
+    openSheet(
+      StoryStatsSheet,
+      {
+        storyId: currentStory.id,
+        initialTab,
+        viewsCount: st.viewsCount,
+        reactionsCount: st.reactionsCount
+      },
+      {
+        onClose: () => {
+          statsModalOpen = false;
+          resumePlayback();
+        }
+      }
+    );
   }
 
   function handleClose() {
     stopPlayback();
+    isPaused = false;
     activeStoryId = null;
     closeStoriesViewer();
   }
 
   $: if (active && !unregisterViewerBack) {
+    ensureReactionsLoaded().catch(() => {});
     unregisterViewerBack = registerBackHandler(() => {
       handleClose();
     });
@@ -517,28 +1004,20 @@
     unregisterViewerBack = null;
   }
 
-  $: if (statsModalOpen && !unregisterStatsBack) {
-    unregisterStatsBack = registerBackHandler(() => {
-      closeStats();
-    });
-  } else if (!statsModalOpen && unregisterStatsBack) {
-    unregisterStatsBack();
-    unregisterStatsBack = null;
-  }
+  let isDestroyed = false;
 
   onDestroy(() => {
+    isDestroyed = true;
     stopPlayback();
     activeStoryId = null;
-    if (unregisterStatsBack) {
-      unregisterStatsBack();
-      unregisterStatsBack = null;
-    }
     if (unregisterViewerBack) {
       unregisterViewerBack();
       unregisterViewerBack = null;
     }
   });
 </script>
+
+<svelte:window on:keydown={handleKeyDown} />
 
 {#if active}
   <div
@@ -557,7 +1036,8 @@
         <div class="loader-circle-spinner"></div>
       </div>
     {:else}
-      <div class="story-viewer-stage">
+      <div class="story-viewer-stage" bind:this={stageEl}>
+        <div class="viewer-top-scrim" aria-hidden="true"></div>
         <div class="progress-bar-row interactive-ctrl">
           {#each stories as s, i}
             <div class="progress-track">
@@ -576,24 +1056,90 @@
           on:click|stopPropagation
           role="presentation"
         >
-          <div class="owner-pill">
-            <Avatar
-              size={34}
-              chat={ownerType !== 0 ? { id: ownerId } : {}}
-              contactId={ownerType === 0 ? ownerId : undefined}
-              userId={ownerType === 0 ? ownerId : undefined}
-              isSelf={isMe}
-            />
-            <span class="owner-title">{ownerTitle}</span>
-          </div>
+          {#if canOpenAuthorProfile && ownerType === 0}
+            <button type="button" class="owner-pill owner-pill-clickable" on:click|stopPropagation={handleOpenAuthorProfile}>
+              <Avatar
+                size={34}
+                chat={{}}
+                contactId={ownerId}
+                userId={ownerId}
+                isSelf={false}
+              />
+              <div class="owner-text-col">
+                <span class="owner-title">{ownerTitle}</span>
+                {#if ownerSubtitle}
+                  <span class="owner-subtitle">{ownerSubtitle}</span>
+                {/if}
+              </div>
+            </button>
+          {:else}
+            <div class="owner-pill">
+              <Avatar
+                size={34}
+                chat={ownerType !== 0 ? (chatInfo || { id: ownerId, type: ownerType === 2 ? "CHANNEL" : "CHAT" }) : {}}
+                contactId={ownerType === 0 ? ownerId : undefined}
+                userId={ownerType === 0 ? ownerId : undefined}
+                isSelf={isMe}
+              />
+              <div class="owner-text-col">
+                <span class="owner-title">{ownerTitle}</span>
+                {#if ownerSubtitle}
+                  <span class="owner-subtitle">{ownerSubtitle}</span>
+                {/if}
+              </div>
+            </div>
+          {/if}
 
           <div class="header-actions">
-            {#if isMe}
-              <button type="button" class="action-circle-btn" on:click|stopPropagation={openStats} title="Статистика">
-                <img src="/icons/stories/eye.svg" alt="" width="18" height="18" />
+            {#if isVideoStory}
+              <button type="button" class="action-circle-btn" on:click|stopPropagation={toggleMute} title={isMuted ? "Включить звук" : "Выключить звук"}>
+                {#if isMuted}
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <line x1="23" y1="9" x2="17" y2="15"></line>
+                    <line x1="17" y1="9" x2="23" y2="15"></line>
+                  </svg>
+                {:else}
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  </svg>
+                {/if}
               </button>
-              <button type="button" class="action-circle-btn" on:click|stopPropagation={handleDeleteCurrentStory} title="Удалить">
-                <img src="/icons/trash.svg" alt="" width="18" height="18" />
+            {/if}
+
+            {#if isMe && !isHistoryMode}
+              {@const isAudienceAll = (storySettingsMask & 1) !== 0}
+              <button
+                type="button"
+                class="action-circle-btn"
+                on:click|stopPropagation={handleToggleAudience}
+                title={isAudienceAll ? "Видна всем (нажмите, чтобы изменить)" : "Видна контактам (нажмите, чтобы изменить)"}
+                aria-label="Приватность истории"
+              >
+                {#if isAudienceAll}
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 11l18-5v12L3 14v-3z"></path>
+                    <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>
+                  </svg>
+                {:else}
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                  </svg>
+                {/if}
+              </button>
+            {/if}
+
+            {#if hasOverflowMenu}
+              <button type="button" class="action-circle-btn" on:click|stopPropagation={openViewerMenu} title="Ещё" aria-label="Меню">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <circle cx="12" cy="5" r="2"></circle>
+                  <circle cx="12" cy="12" r="2"></circle>
+                  <circle cx="12" cy="19" r="2"></circle>
+                </svg>
               </button>
             {/if}
 
@@ -621,6 +1167,7 @@
                 src={currentMedia.src}
                 autoplay
                 playsinline
+                muted={isMuted}
                 poster="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'/>"
                 on:loadeddata={handleVideoLoadedMetadata}
                 on:waiting={handleVideoWaiting}
@@ -670,73 +1217,107 @@
           {#if currentStory.layers && currentStory.layers.length > 0}
             {#each currentStory.layers as layer}
               {#if layer.clickableLink?.url}
-                <a
-                  href={layer.clickableLink.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
                   class="interactive-ctrl story-link-layer"
                   style="left: {(layer.coordinates?.x || 0.5) * 100}%; top: {(layer.coordinates?.y || 0.85) * 100}%; transform: translate(-50%, -50%) rotate({layer.coordinates?.rotation || 0}deg);"
-                  on:click|stopPropagation
+                  on:click|stopPropagation={() => {
+                    pausePlayback();
+                    openLinkWithPolicy(layer.clickableLink.url, {
+                      checkResult: layer.clickableLink.checkResult ?? 0
+                    }).finally(() => {
+                      if (!statsModalOpen) resumePlayback();
+                    });
+                  }}
                 >
                   <img src="/icons/link.svg" alt="" width="16" height="16" />
                   <span>{layer.clickableLink.url.replace(/^https?:\/\//, "")}</span>
-                </a>
+                </button>
               {/if}
             {/each}
           {/if}
         </div>
 
-        {#if !isMe}
-          <div class="reaction-tray interactive-ctrl" on:pointerdown|stopPropagation>
-            {#each ["❤️", "🔥", "👍", "😂", "😮", "😢"] as emo}
-              <button
-                type="button"
-                class="reaction-emo-btn"
-                on:click={() => handleSendReaction(emo)}
-              >
-                {emo}
-              </button>
-            {/each}
+        {#if isMe && !isHistoryMode}
+          {@const st = storyStatsMap[currentStory?.id] || { viewsCount: currentStory?.viewsCount ?? 0, reactionsCount: currentStory?.reactionsCount ?? 0 }}
+          {@const ttlText = formatRemainingTtl(currentStory)}
+          <div class="own-bottom-bar interactive-ctrl" on:pointerdown|stopPropagation on:click|stopPropagation role="presentation">
+            {#if st.viewsCount > 0 || st.reactionsCount > 0}
+              {#if st.viewsCount > 0}
+                <button type="button" class="own-stat-pill" on:click={() => openStats(0)}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <span>{st.viewsCount}</span>
+                </button>
+              {/if}
+              {#if st.reactionsCount > 0}
+                <button type="button" class="own-stat-pill" on:click={() => openStats(1)}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+                  </svg>
+                  <span>{st.reactionsCount}</span>
+                </button>
+              {/if}
+            {:else}
+              <span class="own-no-views">
+                Пока нет просмотров
+              </span>
+            {/if}
+            {#if ttlText}
+              <span class="own-ttl-pill">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>{ttlText}</span>
+              </span>
+            {/if}
           </div>
-        {/if}
-      </div>
-
-    {#if statsModalOpen}
-      <div
-        class="stats-dimmer interactive-ctrl"
-        transition:fade={{ duration: 160 }}
-        on:pointerdown|stopPropagation
-        on:click|stopPropagation={closeStats}
-        role="presentation"
-      ></div>
-      <div class="stats-sheet interactive-ctrl" on:pointerdown|stopPropagation>
-        <div class="stats-header">
-          <h3>Просмотры истории</h3>
-          <button type="button" class="close-btn" on:click={closeStats}>✕</button>
-        </div>
-        {#if statsLoading}
-          <div class="stats-empty">Загрузка...</div>
-        {:else if statsList.length === 0}
-          <div class="stats-empty">Пока никто не посмотрел</div>
-        {:else}
-          <div class="stats-list-scroll">
-            {#each statsList as item}
-              <div class="stats-user-row">
-                <Avatar size={36} contactId={item.userId} userId={item.userId} />
-                <span class="stats-user-name">
-                  {getContactDisplayName(get(getContact(item.userId))) || get(getContact(item.userId))?.name || `Пользователь ${item.userId}`}
-                </span>
-                {#if item.reaction}
-                  <span class="stats-reaction-icon">
-                    {item.reaction.id || "❤️"}
-                  </span>
-                {/if}
+        {:else if canReactStory || canReplyStory}
+          <div class="viewer-bottom-stack interactive-ctrl" on:pointerdown|stopPropagation on:click|stopPropagation role="presentation">
+            {#if canReactStory}
+              <div class="reaction-tray">
+                {#each quickReactions as emo (emo)}
+                  {@const hasLocal = Object.prototype.hasOwnProperty.call(selectedReactions, currentStory?.id)}
+                  {@const activeEmo = hasLocal ? selectedReactions[currentStory?.id] : resolveStoryReactionEmoji(currentStory, $reactionAnimojiIds)}
+                  {@const isSelectedEmo = activeEmo === emo}
+                  <button
+                    type="button"
+                    class="reaction-emo-btn"
+                    class:selected={isSelectedEmo}
+                    on:click={() => handleSendReaction(emo)}
+                  >
+                    {emo}
+                  </button>
+                {/each}
               </div>
-            {/each}
+            {/if}
+            {#if canReplyStory}
+              <form class="reply-bar" on:submit|preventDefault={handleSendReply}>
+                <input
+                  bind:this={replyInputEl}
+                  type="text"
+                  class="reply-input"
+                  placeholder="Ответить на историю..."
+                  bind:value={replyText}
+                  on:focus={pausePlayback}
+                  on:blur={resumePlayback}
+                />
+                {#if replyText.trim()}
+                  <button type="submit" class="reply-send-btn" disabled={isSendingReply} aria-label="Отправить">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13"></line>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    </svg>
+                  </button>
+                {/if}
+              </form>
+            {/if}
           </div>
         {/if}
       </div>
-    {/if}
     {/if}
   </div>
 {/if}
@@ -753,8 +1334,8 @@
   .loader-circle-spinner {
     width: 44px;
     height: 44px;
-    border: 3px solid rgba(255, 255, 255, 0.2);
-    border-top-color: #3b82f6;
+    border: 3px solid var(--viewer-control-border);
+    border-top-color: var(--accent-primary);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
@@ -767,7 +1348,7 @@
     position: fixed;
     inset: 0;
     z-index: var(--z-viewer, 100);
-    background: #000000;
+    background: var(--viewer-bg);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -779,14 +1360,14 @@
     position: relative;
     width: 100%;
     height: 100%;
-    max-width: min(calc(100vh * 9 / 16), 100vw);
-    max-height: 100vh;
+    max-width: min(calc(100dvh * 9 / 16), 100vw);
+    max-height: 100dvh;
     aspect-ratio: 9 / 16;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     overflow: hidden;
-    background: #000000;
+    background: var(--viewer-bg);
   }
 
   .story-viewer-blurred-bg {
@@ -795,7 +1376,7 @@
     z-index: var(--z-base, 1);
     overflow: hidden;
     pointer-events: none;
-    background: #000000;
+    background: var(--viewer-bg);
   }
 
   .viewer-blurred-img {
@@ -806,6 +1387,17 @@
     -webkit-filter: blur(28px) brightness(0.65);
     filter: blur(28px) brightness(0.65);
     opacity: 0.85;
+  }
+
+  .viewer-top-scrim {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: calc(108px + var(--safe-area-top, var(--safe-top, 0px)));
+    background: linear-gradient(to bottom, var(--viewer-control-bg) 0%, transparent 100%);
+    pointer-events: none;
+    z-index: var(--z-chat, 3);
   }
 
   .progress-bar-row {
@@ -821,7 +1413,7 @@
   .progress-track {
     flex: 1;
     height: 3px;
-    background: rgba(255, 255, 255, 0.3);
+    background: var(--viewer-shimmer-mid);
     border-radius: 2px;
     overflow: hidden;
   }
@@ -829,7 +1421,7 @@
   .progress-fill {
     width: 100%;
     height: 100%;
-    background: #ffffff;
+    background: var(--viewer-text);
     transform-origin: left center;
     will-change: transform;
   }
@@ -849,15 +1441,32 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    background: rgba(18, 19, 24, 0.88);
-    padding: 4px 12px 4px 4px;
-    border-radius: 24px;
+    padding: 2px 4px;
+    background: transparent;
+    border: none;
+    text-align: left;
+  }
+
+  .owner-pill-clickable {
+    cursor: pointer;
+  }
+
+  .owner-text-col {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
   }
 
   .owner-title {
-    color: #ffffff;
+    color: var(--viewer-text);
     font-size: var(--font-size-subtitle-dynamic, 14px);
     font-weight: 600;
+  }
+
+  .owner-subtitle {
+    color: var(--viewer-text-muted);
+    font-size: var(--font-size-caption-dynamic, 11px);
+    font-weight: 400;
   }
 
   .header-actions {
@@ -870,8 +1479,8 @@
     width: 36px;
     height: 36px;
     border-radius: 50%;
-    background: rgba(18, 19, 24, 0.88);
-    color: #ffffff;
+    background: var(--viewer-control-bg);
+    color: var(--viewer-text);
     border: none;
     display: flex;
     align-items: center;
@@ -926,8 +1535,10 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    background: rgba(255, 255, 255, 0.9);
-    color: #0f172a;
+    background: var(--editor-tool-active-bg);
+    color: var(--editor-tool-active-fg);
+    border: none;
+    cursor: pointer;
     padding: 8px 16px;
     border-radius: 20px;
     font-size: var(--font-size-subtitle-dynamic, 14px);
@@ -941,18 +1552,115 @@
     transform: translate(-50%, -50%) scale(1.05);
   }
 
-  .reaction-tray {
+  .own-bottom-bar {
     position: absolute;
-    bottom: calc(24px + var(--safe-area-bottom, var(--safe-bottom, 0px)));
-    left: 50%;
-    transform: translateX(-50%);
+    bottom: calc(14px + var(--safe-area-bottom, var(--safe-bottom, 0px)));
+    left: 16px;
+    right: 16px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    z-index: var(--z-floating, 5);
+  }
+
+  .own-stat-pill,
+  .own-ttl-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 2px;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--viewer-text);
+    border: none;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
+    font-weight: 600;
+  }
+
+  .own-stat-pill {
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+
+  .own-stat-pill:hover {
+    opacity: 0.8;
+  }
+
+  .own-ttl-pill {
+    margin-left: auto;
+    color: var(--viewer-text-muted);
+    font-weight: 500;
+  }
+
+  .own-no-views {
+    color: var(--viewer-text);
+    opacity: 0.44;
+    font-size: var(--font-size-subtitle-dynamic, 14px);
+    font-weight: 500;
+    user-select: none;
+  }
+
+  .viewer-bottom-stack {
+    position: absolute;
+    bottom: calc(16px + var(--safe-area-bottom, var(--safe-bottom, 0px)));
+    left: 12px;
+    right: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    z-index: var(--z-floating, 5);
+  }
+
+  .reaction-tray {
     display: flex;
     align-items: center;
     gap: 10px;
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--viewer-control-bg);
     padding: 6px 14px;
     border-radius: 32px;
-    z-index: var(--z-floating, 5);
+  }
+
+  .reply-bar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--viewer-pill-bg);
+    border: 1px solid var(--viewer-control-border);
+    border-radius: 24px;
+    padding: 4px 6px 4px 14px;
+    box-sizing: border-box;
+  }
+
+  .reply-input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--viewer-text);
+    font-size: var(--font-size-subtitle-dynamic, 14px);
+    padding: 6px 0;
+  }
+
+  .reply-input::placeholder {
+    color: var(--viewer-text-muted);
+  }
+
+  .reply-send-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    background: var(--accent-primary);
+    color: var(--accent-contrast, var(--viewer-text));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
   }
 
   .reaction-emo-btn {
@@ -960,85 +1668,17 @@
     border: none;
     font-size: var(--font-size-title-1, 24px);
     cursor: pointer;
-    transition: transform 0.15s;
+    transition: transform 0.15s, background-color 0.15s;
     padding: 4px;
+    border-radius: 50%;
+  }
+
+  .reaction-emo-btn.selected {
+    background: var(--viewer-control-hover);
+    transform: scale(1.15);
   }
 
   .reaction-emo-btn:active {
     transform: scale(1.3);
-  }
-
-  .stats-dimmer {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.65);
-    z-index: var(--z-modal-backdrop, 6);
-  }
-
-  .stats-sheet {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    max-height: 55vh;
-    background: #181920;
-    border-top-left-radius: 20px;
-    border-top-right-radius: 20px;
-    padding: 16px 16px calc(16px + var(--safe-area-bottom, var(--safe-bottom, 0px))) 16px;
-    z-index: var(--z-sheet, 7);
-    display: flex;
-    flex-direction: column;
-  }
-
-  .stats-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-  }
-
-  .stats-header h3 {
-    margin: 0;
-    color: #fff;
-    font-size: var(--font-size-body-dynamic, 16px);
-  }
-
-  .close-btn {
-    background: transparent;
-    border: none;
-    color: #aaa;
-    font-size: var(--font-size-toolbar, 18px);
-    cursor: pointer;
-  }
-
-  .stats-list-scroll {
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .stats-user-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 6px 0;
-  }
-
-  .stats-user-name {
-    color: #fff;
-    font-size: var(--font-size-subtitle-dynamic, 14px);
-    flex: 1;
-  }
-
-  .stats-reaction-icon {
-    font-size: var(--font-size-toolbar, 18px);
-  }
-
-  .stats-empty {
-    text-align: center;
-    padding: 24px 0;
-    color: #888;
-    font-size: var(--font-size-subtitle-dynamic, 14px);
   }
 </style>

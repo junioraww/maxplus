@@ -159,7 +159,8 @@ delegate_cmd!(get_audio_upload(count: i64) => get_audio_upload(count));
 delegate_cmd!(get_video_note_upload(count: i64) => get_video_note_upload(count));
 delegate_cmd!(get_story_photo_upload(count: i64) => get_story_photo_upload(count));
 delegate_cmd!(get_story_video_upload(count: i64) => get_story_video_upload(count));
-delegate_cmd!(get_stories_feed(cursor: Option<String>, count: i64, prefetch_count: Option<i64>) => get_stories_feed(cursor, count, prefetch_count));
+delegate_cmd!(get_stories_feed(cursor: Option<String>, count: i64, prefetch_count: Option<i64>) => get_stories_feed_with_prefetch(cursor, count, prefetch_count));
+delegate_cmd!(get_stories_list_by_owners(owners: Vec<rumax::models::StoryOwner>) => get_stories_list_by_owners(owners));
 delegate_cmd!(get_stories_by_owners(owners: Vec<rumax::models::StoryOwner>) => get_stories_by_owners(owners));
 delegate_cmd!(get_stories_by_id(owner: rumax::models::StoryOwner, story_ids: Vec<u64>) => get_stories_by_id(owner, story_ids));
 delegate_cmd!(get_stories_history(count: i64, marker: Option<i64>) => get_stories_history(count, marker));
@@ -168,7 +169,7 @@ delegate_cmd!(get_story_detailed_stats(story_id: u64, filter: i64, marker: i64) 
 delegate_cmd!(react_story(owner: rumax::models::StoryOwner, story_id: u64, reaction: Option<Value>) => react_story(owner, story_id, reaction));
 delegate_cmd!(mark_story_read(owner: rumax::models::StoryOwner, story_id: u64) => mark_story_read(owner, story_id));
 delegate_cmd!(send_story(stories: Vec<Value>) => send_story(stories));
-delegate_cmd!(edit_story(story_id: u64, settings: i64) => edit_story(story_id, settings));
+delegate_cmd!(edit_story(story_id: u64, settings: i64, blacklist_ids: Option<Vec<u64>>) => edit_story_with_blacklist(story_id, settings, blacklist_ids));
 delegate_cmd!(delete_stories(story_ids: Vec<u64>) => delete_stories(story_ids));
 delegate_cmd!(update_profile(first_name: String, last_name: String, description: Option<String>, avatar_token: Option<String>) =>
     update_profile(first_name, last_name, description, avatar_token));
@@ -623,6 +624,16 @@ pub async fn remove_from_blacklist(
     contact_id: u64,
 ) -> Result<Value, Value> {
     let r = state.client().remove_from_blacklist(contact_id).await.map_err(|e| e.to_json())?;
+    Ok(r.payload)
+}
+
+#[tauri::command]
+pub async fn set_contact_stories_hidden(
+    state: State<'_, AppState>,
+    contact_id: u64,
+    hidden: bool,
+) -> Result<Value, Value> {
+    let r = state.client().set_contact_stories_hidden(contact_id, hidden).await.map_err(|e| e.to_json())?;
     Ok(r.payload)
 }
 

@@ -6,7 +6,7 @@
   import { getSafeAvatarMediaUrl, getSafeAvatarPreviewUrl } from "$lib/services/uplink";
   import { disableMaxPlusAvatars } from "$lib/stores/clientSettings";
   import MediaCanvas from "$components/main/MediaCanvas.svelte";
-  import { getStoryPreviewForUser, openStoriesViewer } from "$lib/stores/stories";
+  import { getStoryPreviewForUser, openStoriesViewer, storiesPreviews } from "$lib/stores/stories";
 
   export let size = 50;
   export let selectionMode = false;
@@ -33,7 +33,12 @@
   $: isMe = isSelf || Boolean(effectiveContactId && (Number(effectiveContactId) === myEntityId || Number(effectiveContactId) === Number($currentUser)));
   $: selfDetails = isMe ? $currentUserDetails : null;
 
-  $: storyPreview = canShowStory && effectiveContactId ? getStoryPreviewForUser(effectiveContactId) : null;
+  $: storyOwnerType = !isMe && chat?.id
+    ? (chat.type === "CHANNEL" ? 2 : chat.type === "CHAT" ? 1 : 0)
+    : 0;
+  $: storyPreview = canShowStory && effectiveContactId
+    ? getStoryPreviewForUser(effectiveContactId, storyOwnerType, $storiesPreviews)
+    : null;
   $: hasStory = Boolean(storyPreview && (storyPreview.totalCount || 0) > 0);
   $: storyTotal = Math.max(1, storyPreview?.totalCount || 1);
   $: storyRead = Math.min(storyTotal, storyPreview?.readCount || 0);
@@ -46,7 +51,7 @@
   function handleStoryClick(e) {
     if (!hasStory || !effectiveContactId) return;
     e.stopPropagation();
-    openStoriesViewer(effectiveContactId);
+    openStoriesViewer(effectiveContactId, null, storyOwnerType);
   }
 
   $: isOnline = !isSelf && Boolean(

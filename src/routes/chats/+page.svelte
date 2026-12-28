@@ -878,11 +878,14 @@
               >
                 {#if topStoryAvatars.length > 0}
                   <div class="peanut-avatars-stack">
-                    {#each topStoryAvatars as item, idx (item.owner?.ownerId || idx)}
-                      <div class="peanut-avatar-wrap" style="z-index: {4 - idx};">
+                    {#each topStoryAvatars as item, idx (`${Number(item.owner?.type ?? 0)}:${Number(item.owner?.ownerId || idx)}`)}
+                      {@const oType = Number(item.owner?.type ?? 0)}
+                      {@const ownerChatInfo = oType !== 0 ? getChat(item.owner?.ownerId)?.getInfo?.() : null}
+                      <div class="peanut-avatar-wrap" style="z-index: calc(var(--z-base, 1) + {3 - idx});">
                         <Avatar
-                          userId={item.owner?.ownerId}
-                          contactId={item.owner?.ownerId}
+                          chat={oType !== 0 ? (ownerChatInfo || { id: item.owner?.ownerId, type: oType === 2 ? "CHANNEL" : "CHAT" }) : {}}
+                          userId={oType === 0 ? item.owner?.ownerId : undefined}
+                          contactId={oType === 0 ? item.owner?.ownerId : undefined}
                           size={24}
                           enableStoryRing={false}
                         />

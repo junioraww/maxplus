@@ -7,6 +7,10 @@
   } from "$lib/services/layerManager";
   import { registerBackHandler } from "$lib/utils/backButton";
   import { getSafeAreaInsets } from "$lib/utils/safeArea";
+  import { getMountStore } from "$lib/plugins/mount-registry";
+  import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
+
+  const pluginGlobalModals = getMountStore("global:modal");
 
   setContext("appPortalHost", true);
 
@@ -123,8 +127,8 @@
     return -1;
   })();
 
-  function getLayerZIndex(layer, idx) {
-    const offset =
+  function getBaseOffset(layer) {
+    const defaultOffset =
       layer.type === "screen"
         ? 1
         : layer.type === "drawer"
@@ -132,17 +136,56 @@
         : layer.type === "sheet"
         ? 4
         : layer.type === "dialog"
-        ? 6
+        ? 25
         : layer.type === "dropout"
         ? 15
         : layer.type === "viewer"
         ? 20
         : 25;
-    return `calc(var(--z-modal) + ${idx * 30 + offset})`;
+    return typeof layer.options?.zOffset === "number" ? layer.options.zOffset : defaultOffset;
+  }
+
+  function isAbovePluginModal(layer) {
+    return layer.type === "dialog" || (typeof layer.options?.zOffset === "number" && layer.options.zOffset >= 28);
+  }
+
+  $: maxBelowPluginOffset = $layerStack.reduce((max, layer, idx) => {
+    if (isAbovePluginModal(layer)) return max;
+    return Math.max(max, idx * 30 + getBaseOffset(layer));
+  }, 0);
+
+  $: pluginModalOffset = Math.max(22, maxBelowPluginOffset + 2);
+
+  $: effectiveLayerOffsets = (() => {
+    const offsets = [];
+    let prev = -1;
+    for (let idx = 0; idx < $layerStack.length; idx++) {
+      const layer = $layerStack[idx];
+      let val = idx * 30 + getBaseOffset(layer);
+      if (isAbovePluginModal(layer)) {
+        const minAbove = pluginModalOffset + (layer.type === "dialog" ? 3 : 5);
+        if (val < minAbove) val = minAbove;
+      }
+      if (prev >= 0 && val <= prev) {
+        val = prev + 2;
+      }
+      offsets.push(val);
+      prev = val;
+    }
+    return offsets;
+  })();
+
+  function getLayerZIndex(layer, idx, offsets = effectiveLayerOffsets) {
+    const val = typeof offsets?.[idx] === "number" ? offsets[idx] : idx * 30 + getBaseOffset(layer);
+    return `calc(var(--z-modal) + ${val})`;
   }
 
   $: scrimZIndex = topDimLayerIndex >= 0
-    ? `calc(var(--z-modal) + ${topDimLayerIndex * 30})`
+    ? `calc(var(--z-modal) + ${
+        topDimLayer?.type === "dialog"
+          ? Math.max(topDimLayerIndex * 30 + 24, (effectiveLayerOffsets[topDimLayerIndex] ?? (topDimLayerIndex * 30 + 25)) - 1)
+          : (topDimLayerIndex > 0 ? Math.max(topDimLayerIndex * 30, (effectiveLayerOffsets[topDimLayerIndex - 1] ?? 0) + 1) : topDimLayerIndex * 30)
+      })`
     : "var(--z-modal-backdrop)";
 
   let activeSwipeLayerId = null;
@@ -435,7 +478,7 @@
 
 <svelte:window on:keydown={handleKeyDown} />
 
-{#if $layerStack.length > 0}
+{#if $layerStack.length > 0 || $pluginGlobalModals.length > 0}
   <div class="portal-root" role="region" aria-label="Portals">
     {#if hasDimmingLayer}
       <div
@@ -461,7 +504,7 @@
           class:layer-no-anim={layer.options?.noAnimation}
           class:swiping={activeSwipeLayerId === layer.id && isSwiping}
           inert={isDormant || layer.isClosing ? true : null}
-          style="z-index: {getLayerZIndex(layer, idx)}; {activeSwipeLayerId === layer.id && isSwiping ? `transform: translate3d(${swipeOffsetX}px, 0, 0); opacity: ${isFinishingSwipe && swipeOffsetX > 0 ? 0 : Math.max(0, 1 - (swipeOffsetX / (typeof window !== 'undefined' ? window.innerWidth : 380)) * 0.9)}; ${isFinishingSwipe ? 'transition: transform 210ms cubic-bezier(0.15, 0.9, 0.25, 1), opacity 210ms ease;' : 'transition: none;'}` : isDirectlyUnderSwiping ? `transform: translate3d(${-14 + (swipeOffsetX / (typeof window !== 'undefined' ? window.innerWidth : 380)) * 14}px, 0, 0); opacity: 1; visibility: visible; ${isFinishingSwipe ? 'transition: transform 210ms cubic-bezier(0.15, 0.9, 0.25, 1);' : 'transition: none;'}` : ''}"
+          style="z-index: {getLayerZIndex(layer, idx, effectiveLayerOffsets)}; {activeSwipeLayerId === layer.id && isSwiping ? `transform: translate3d(${swipeOffsetX}px, 0, 0); opacity: ${isFinishingSwipe && swipeOffsetX > 0 ? 0 : Math.max(0, 1 - (swipeOffsetX / (typeof window !== 'undefined' ? window.innerWidth : 380)) * 0.9)}; ${isFinishingSwipe ? 'transition: transform 210ms cubic-bezier(0.15, 0.9, 0.25, 1), opacity 210ms ease;' : 'transition: none;'}` : isDirectlyUnderSwiping ? `transform: translate3d(${-14 + (swipeOffsetX / (typeof window !== 'undefined' ? window.innerWidth : 380)) * 14}px, 0, 0); opacity: 1; visibility: visible; ${isFinishingSwipe ? 'transition: transform 210ms cubic-bezier(0.15, 0.9, 0.25, 1);' : 'transition: none;'}` : ''}"
           on:pointerdown={(e) => onScreenPointerDown(e, layer)}
           on:touchmove={(e) => onScreenTouchMove(e, layer)}
           on:pointermove={(e) => onScreenPointerMove(e, layer)}
@@ -492,7 +535,7 @@
         <div
           class="portal-layer-sheet-container"
           class:layer-closing={layer.isClosing}
-          style="z-index: {getLayerZIndex(layer, idx)};"
+          style="z-index: {getLayerZIndex(layer, idx, effectiveLayerOffsets)};"
           on:transitionend={(e) => onTransitionEnd(e, layer)}
           on:animationend={(e) => onTransitionEnd(e, layer)}
         >
@@ -530,7 +573,7 @@
         <div
           class="portal-layer-dialog-container"
           class:layer-closing={layer.isClosing}
-          style="z-index: {getLayerZIndex(layer, idx)};"
+          style="z-index: {getLayerZIndex(layer, idx, effectiveLayerOffsets)};"
           on:transitionend={(e) => onTransitionEnd(e, layer)}
           on:animationend={(e) => onTransitionEnd(e, layer)}
         >
@@ -552,7 +595,7 @@
         <div
           class="portal-layer-dropout-container"
           class:layer-closing={layer.isClosing}
-          style="z-index: {getLayerZIndex(layer, idx)};"
+          style="z-index: {getLayerZIndex(layer, idx, effectiveLayerOffsets)};"
           on:transitionend={(e) => onTransitionEnd(e, layer)}
           on:animationend={(e) => onTransitionEnd(e, layer)}
         >
@@ -588,7 +631,7 @@
           class="portal-layer-drawer-container"
           class:drawer-left={isLeftDrawer}
           class:layer-closing={layer.isClosing}
-          style="z-index: {getLayerZIndex(layer, idx)};"
+          style="z-index: {getLayerZIndex(layer, idx, effectiveLayerOffsets)};"
           on:transitionend={(e) => onTransitionEnd(e, layer)}
           on:animationend={(e) => onTransitionEnd(e, layer)}
         >
@@ -632,7 +675,7 @@
           class:viewer-swiping={viewerDragging}
           class:viewer-finishing={viewerDragging && isFinishingSheet}
           class:viewer-dismissing={viewerDragging && isFinishingSheet && sheetCurrentDy > 0}
-          style="z-index: {getLayerZIndex(layer, idx)}; --viewer-dy: {viewerDragging ? sheetCurrentDy : 0}px;"
+          style="z-index: {getLayerZIndex(layer, idx, effectiveLayerOffsets)}; --viewer-dy: {viewerDragging ? sheetCurrentDy : 0}px;"
           on:pointerdown={(e) => onSheetPointerDown(e, layer)}
           on:touchmove={(e) => onSheetTouchMove(e, layer)}
           on:pointermove={(e) => onSheetPointerMove(e, layer)}
@@ -656,6 +699,12 @@
         </div>
       {/if}
     {/each}
+
+    {#each $pluginGlobalModals as item (item.id)}
+      <div class="plugin-global-modal-layer" style="z-index: calc(var(--z-modal) + {pluginModalOffset});">
+        <PluginMountSlot {item} context={{}} className="plugin-global-modal" />
+      </div>
+    {/each}
   </div>
 {/if}
 
@@ -666,6 +715,22 @@
     z-index: var(--z-modal);
     pointer-events: none;
     user-select: none;
+  }
+
+  .plugin-global-modal-layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  :global(.plugin-global-modal) {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  :global(.plugin-global-modal > *) {
+    pointer-events: auto;
   }
 
   .portal-global-scrim {
