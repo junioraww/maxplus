@@ -1143,6 +1143,11 @@
   }
 
   let isMountedReady = false;
+  let deferredHistory = false;
+  $: if (deferredHistory && isMountedReady && $Session.sync) {
+    deferredHistory = false;
+    syncMissedMessages(true);
+  }
   $: if (isMountedReady && $pendingChatJump) {
     const activeId = String(chat?.id ?? chatId ?? "");
     if (activeId && String($pendingChatJump.chatId) === activeId) {
@@ -1209,7 +1214,7 @@
       loader.all_loaded_newer = false;
       showScrollDown = true;
       await loader.loadHistory(true, initialFrom, BATCH_SIZE, BATCH_SIZE);
-    } else if (unreadCount > 0) {
+    } else {
       const myId = Number($currentUser);
       const myMark = Number(currentChat?.participants?.[myId] || 0);
       if (myMark > 0 && unreadCount >= BATCH_SIZE) {
@@ -1219,15 +1224,20 @@
         await loader.loadHistory(true, initialFrom, BATCH_SIZE, BATCH_SIZE);
       } else {
         loader.all_loaded_newer = true;
-        await loader.loadHistory(true, initialFrom, BATCH_SIZE, 0);
+        const result = await loader.loadHistory(true, initialFrom, BATCH_SIZE, 0, true);
+        deferredHistory = Boolean(result?.needsRefresh);
       }
-    } else {
-      loader.all_loaded_newer = true;
-      await loader.loadHistory(true, initialFrom, BATCH_SIZE, 0);
     }
 
+    if (isDestroyed) return;
     await tick();
-
+    // Measure the first page before positioning. Otherwise the first upward
+    // scroll replaces estimated placeholders above the viewport with rich media.
+    visibleMessages = Object.fromEntries(
+      uniqueMessages.slice(-BATCH_SIZE).map(msg => [msg.id, true])
+    );
+    await tick();
+    if (isDestroyed) return;
     virtualScroll.measureAllHeights(innerList, containerWidth);
     virtualScroll.computeCumulativeHeights($messages, containerWidth, dateSeparators);
 
@@ -1291,9 +1301,10 @@
     await tick();
     await updateVisibleMessages();
 
-    await new Promise((r) => setTimeout(r, 60));
+    if (isDestroyed) return;
     allRendered = true;
     await tick();
+    if (isDestroyed) return;
     if (!hasSavedScroll && !hasTargetJump && unreadCount === 0 && scrollElement && !scrollController.userHasScrolled) {
       scrollElement.scrollTop = scrollElement.scrollHeight;
       showScrollDown = false;

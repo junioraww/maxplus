@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 
+/** @param {number} chatId */
 function generateRichDataset(chatId, count = 100) {
   const messages = [];
   const oneDayMs = 86400 * 1000;
@@ -13,6 +14,7 @@ function generateRichDataset(chatId, count = 100) {
     const typeCase = i % 12;
 
     let text = `Message #${i}`;
+    /** @type {Record<string, unknown>[]} */
     let attaches = [];
     let link = null;
     let reactionInfo = null;
@@ -169,29 +171,32 @@ function generateRichDataset(chatId, count = 100) {
   return messages;
 }
 
+/** @param {import("@playwright/test").Page} page @param {number | null} fontSizeTier */
 async function runRealisticScrollTest(page, fontSizeTier = null) {
-  if (fontSizeTier !== null) {
-    await page.addInitScript((tier) => {
-      try {
-        localStorage.setItem("store_client_settings", JSON.stringify({ fontSizeTier: tier }));
-      } catch {}
-    }, fontSizeTier);
-  }
-
   await page.goto("/");
   await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
   await expect(page.locator(".chat-list-inner").first()).toBeVisible();
+  if (fontSizeTier !== null) {
+    const applied = await page.evaluate(async tier => {
+      const path = "/src/lib/stores/clientSettings.js";
+      const { updateClientSetting } = await import(path);
+      await updateClientSetting("fontSizeTier", tier);
+      return document.documentElement.style.getPropertyValue("--msg-font-size");
+    }, fontSizeTier);
+    expect(applied).toBe(fontSizeTier === -1 ? "13px" : "32px");
+  }
 
     const chatId = 50001;
     const richMessages = generateRichDataset(chatId, 100);
 
     // Inject 100 rich messages of all 12 types into the mock API
     await page.evaluate(({ cId, msgs }) => {
-      window.__API.messages[cId] = msgs;
-      const targetChat = window.__API.chats.find((c) => Number(c.id) === Number(cId));
+      const api = Reflect.get(window, "__API");
+      api.messages[cId] = msgs;
+      const targetChat = api.chats.find(/** @param {{id: number}} c */ (c) => Number(c.id) === Number(cId));
       if (targetChat) {
         targetChat.lastMessage = msgs[msgs.length - 1];
-        targetChat.participants[window.__API.currentUserId] = msgs[msgs.length - 1].time;
+        targetChat.participants[api.currentUserId] = msgs[msgs.length - 1].time;
       }
     }, { cId: chatId, msgs: richMessages });
 
@@ -203,7 +208,7 @@ async function runRealisticScrollTest(page, fontSizeTier = null) {
     await page.waitForTimeout(400);
 
     const scrollBox = await scrollEl.boundingBox();
-    expect(scrollBox).toBeTruthy();
+    if (!scrollBox) throw new Error("Chat viewport is not visible");
 
     // Start from the bottom
     await scrollEl.evaluate((el) => {

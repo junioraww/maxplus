@@ -211,7 +211,8 @@ export function createMessagesLoader({
     isInitial = false,
     from = Date.now() + sessionGet("drift"),
     backward = BATCH_SIZE,
-    forward = 0
+    forward = 0,
+    preferCache = false
   ) {
     const currentChatId = getChatObj()?.id ?? getChatId();
     if (loading) return;
@@ -229,6 +230,9 @@ export function createMessagesLoader({
           onAnchorCapture();
         }
         await mergeMessages(cached, false);
+        if (preferCache && isInitial && !forward && !sessionGet("sync")) {
+          return { needsRefresh: true };
+        }
         if (!isInitial && typeof onAnchorRestore === "function") {
           await onAnchorRestore();
         }

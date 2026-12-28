@@ -9,6 +9,8 @@ const data = writable({
   activeChat: null,
   openedChats: [],
   loaded: false,
+  connected: false,
+  sync: false,
   drift: 0,
 });
 
