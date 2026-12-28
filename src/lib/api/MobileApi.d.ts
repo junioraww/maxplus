@@ -76,6 +76,7 @@ export interface StoriesApiMethods {
 }
 
 declare class MobileApi implements StoriesApiMethods {
+  getBotInfo(botId: number): Promise<Record<string, any>>;
   getStoriesFeed(cursor?: string, count?: number, prefetchCount?: number | null): Promise<{ storiesPreviews: StoryPreview[]; peerStories?: Array<{ owner: StoryOwner; stories: StoryItem[] }>; cursor?: string }>;
   getStoriesHistory(count?: number, marker?: number): Promise<{ stories?: StoryItem[]; marker?: number }>;
   getStoriesByOwners(owners: StoryOwner | StoryOwner[]): Promise<{ peerStories: Array<{ owner: StoryOwner; stories: StoryItem[] }>; storiesPreviews?: StoryPreview[] }>;

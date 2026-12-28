@@ -47,6 +47,27 @@ export function isChatBot(chat, contact) {
   );
 }
 
+const appFlags = ['HAS_WEBAPP', 'HAS_WEB_APP', 'WEBAPP', 'WEB_APP', 'APP', 'hasWebApp'];
+
+/** @param {any} data */
+function hasAppMetadata(data) {
+  return Boolean(data && (
+    data.webApp || data.app || data.hasWebApp || data.webAppUrl ||
+    appFlags.some(flag => hasOptionFlag(data.options, flag))
+  ));
+}
+
+/**
+ * @param {number | null | undefined} botId
+ * @param {...any} sources
+ */
+export function hasBotWebApp(botId, ...sources) {
+  // The profile recovery bot opens directly, even without app metadata.
+  return botId === 353984730 || sources.some(data =>
+    hasAppMetadata(data) || hasAppMetadata(data?.bot) || hasAppMetadata(data?.contact)
+  );
+}
+
 export function isServiceAccount(chat, contact) {
   if (isChatBot(chat, contact)) return false;
   return hasOptionFlag(contact?.options, 'SERVICE_ACCOUNT') || hasOptionFlag(chat?.options, 'SERVICE_ACCOUNT');
