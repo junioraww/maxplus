@@ -44,7 +44,6 @@
   import {
     hasPromptedAddressBook,
     isMobileAddressBookSupported,
-    markAddressBookPrompted,
   } from "$lib/services/addressBook";
   import { getCurrentAccount, getAccounts, setCurrentAccount } from "$lib/stores/accounts";
   import { openLockScreen } from "$lib/stores/lockScreen";
@@ -231,28 +230,22 @@
     return set;
   })();
 
-  /** @type {number | string | null} */
-  let checkedAddressBookForUser = null;
-  onDestroy(() => {
-    checkedAddressBookForUser = null;
-  });
+  let promptRevision = 0;
+  onDestroy(() => { promptRevision++; });
 
-  $: if ($currentUser && checkedAddressBookForUser !== $currentUser) {
-    checkedAddressBookForUser = $currentUser;
-    maybePromptAddressBook($currentUser);
-  }
+  $: maybePromptAddressBook($currentUser);
 
-  /** @param {number | string} accountId */
+  /** @param {number | string | null | undefined} accountId */
   async function maybePromptAddressBook(accountId) {
-    const isCurrent = () => checkedAddressBookForUser === accountId && $currentUser === accountId;
+    const revision = ++promptRevision;
+    if (!accountId) return;
+    const isCurrent = () => revision === promptRevision && $currentUser === accountId;
     try {
       const supported = await isMobileAddressBookSupported();
       if (!supported) return;
       const alreadyPrompted = await hasPromptedAddressBook(accountId);
       if (alreadyPrompted || !isCurrent()) return;
-      await markAddressBookPrompted(accountId);
-      if (!isCurrent()) return;
-      await openContactsImport();
+      await openContactsImport({ automatic: true }, isCurrent);
     } catch {}
   }
 

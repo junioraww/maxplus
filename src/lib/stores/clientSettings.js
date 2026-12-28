@@ -48,6 +48,7 @@ export const clientSettings = writable({ ...DEFAULTS });
 
 /** @type {Promise<void> | null} */
 let settingsLoad = null;
+let settingsRevision = 0;
 let listening = false;
 
 function isAndroidPlatform() {
@@ -162,11 +163,12 @@ export const effectiveSnowConfig = derived([clientSettings, dayKey], ([$s]) => {
 
 export async function reloadClientSettings() {
   if (!browser) return;
-  settingsLoad = loadClientSettings();
+  settingsLoad = loadClientSettings(++settingsRevision);
   return settingsLoad;
 }
 
-async function loadClientSettings() {
+/** @param {number} revision */
+async function loadClientSettings(revision) {
   try {
     const [res, lang, avatarRes] = await Promise.all([
       invoke("common_store_load", { store: STORE_NAME }).catch(() => null),
@@ -182,18 +184,19 @@ async function loadClientSettings() {
     }
     next.fontSizeTier = clampFontTier(next.fontSizeTier);
     next.fontSize = getMsgFontSizeForTier(next.fontSizeTier);
-    applyTypographyTier(next.fontSizeTier);
     if (typeof lang === "string" && lang.trim()) {
       next.language = lang;
-    }
-    if (avatarRes && typeof avatarRes.disableMaxPlusAvatars === "boolean") {
-      avatarDisabledStore.set(avatarRes.disableMaxPlusAvatars);
     }
     if (isAndroidPlatform()) {
       const bgEnabled = await invoke("get_background_notifications_enabled").catch(() => null);
       if (typeof bgEnabled === "boolean") {
         next.androidBackgroundNotifications = bgEnabled;
       }
+    }
+    if (revision !== settingsRevision) return;
+    applyTypographyTier(next.fontSizeTier);
+    if (avatarRes && typeof avatarRes.disableMaxPlusAvatars === "boolean") {
+      avatarDisabledStore.set(avatarRes.disableMaxPlusAvatars);
     }
     clientSettings.set(next);
   } catch (e) {
@@ -221,7 +224,12 @@ export async function initClientSettings() {
     }).catch(() => {});
   }
   // The home screen can check the import prompt while startup or an account switch is loading settings.
-  await (settingsLoad ?? reloadClientSettings());
+  if (!settingsLoad) reloadClientSettings();
+  let pending;
+  do {
+    pending = settingsLoad;
+    await pending;
+  } while (pending !== settingsLoad);
 }
 
 export async function setAndroidBackgroundNotifications(enabled) {

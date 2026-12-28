@@ -100,3 +100,64 @@ test("a new account sees one prompt and can request access once", async ({ page 
     "plugin:addressbook|request_permission",
   ]);
 });
+
+test("an older settings read cannot replace the latest account settings", async ({ page }) => {
+  const { finishLoad } = await startWithDelayedSettings(page);
+  finishLoad({ 10001: true });
+  const result = await page.evaluate(async (path) => {
+    const { reloadClientSettings, clientSettings, initClientSettings } = await import(path);
+    await initClientSettings();
+    const bridge = Reflect.get(window, "__TAURI_INTERNALS__");
+    const invoke = bridge.invoke;
+    const delayed = Promise.withResolvers();
+    let first = true;
+    bridge.invoke = async (/** @type {string} */ command, /** @type {any} */ args) => {
+      if (command === "common_store_load" && args.store === "client_settings") {
+        if (first) {
+          first = false;
+          return delayed.promise;
+        }
+        return { contactsImportPromptedByAccount: { 10002: true }, fontSizeTier: 1 };
+      }
+      return invoke(command, args);
+    };
+    const previous = reloadClientSettings();
+    await reloadClientSettings();
+    delayed.resolve({ contactsImportPromptedByAccount: { 10001: true }, fontSizeTier: -1 });
+    await previous;
+    return new Promise(resolve => clientSettings.subscribe(resolve));
+  }, "/src/lib/stores/clientSettings.js");
+  expect(result).toMatchObject({ contactsImportPromptedByAccount: { 10002: true }, fontSizeTier: 1 });
+});
+
+test("returning to the first account only opens the latest prompt", async ({ page }) => {
+  const { calls, finishLoad } = await startWithDelayedSettings(page);
+  await page.evaluate(async (path) => {
+    const { currentUser } = await import(path);
+    currentUser.set(10002);
+    await Promise.resolve();
+    currentUser.set(10001);
+    await Promise.resolve();
+  }, "/src/lib/stores/api.js");
+  finishLoad({ 10002: true });
+  await expect(page.locator(".import-screen")).toHaveCount(1);
+  await page.getByRole("button", { name: "Не сейчас" }).click();
+  await expect(page.locator(".import-screen")).toHaveCount(0);
+  expect(calls).toEqual(["plugin:addressbook|check_permission"]);
+});
+
+test("the prompt opens even if saving its marker is still pending", async ({ page }) => {
+  const { finishLoad } = await startWithDelayedSettings(page);
+  await page.evaluate(() => {
+    const bridge = Reflect.get(window, "__TAURI_INTERNALS__");
+    const invoke = bridge.invoke;
+    bridge.invoke = async (/** @type {string} */ command, /** @type {any} */ args) => {
+      if (command === "common_store_save" && args.store === "client_settings") {
+        return new Promise(() => {});
+      }
+      return invoke(command, args);
+    };
+  });
+  finishLoad({});
+  await expect(page.locator(".import-screen")).toHaveCount(1);
+});
