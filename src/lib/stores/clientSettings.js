@@ -46,7 +46,8 @@ const DEFAULTS = {
 
 export const clientSettings = writable({ ...DEFAULTS });
 
-let loaded = false;
+/** @type {Promise<void> | null} */
+let settingsLoad = null;
 let listening = false;
 
 function isAndroidPlatform() {
@@ -161,7 +162,11 @@ export const effectiveSnowConfig = derived([clientSettings, dayKey], ([$s]) => {
 
 export async function reloadClientSettings() {
   if (!browser) return;
-  loaded = true;
+  settingsLoad = loadClientSettings();
+  return settingsLoad;
+}
+
+async function loadClientSettings() {
   try {
     const [res, lang, avatarRes] = await Promise.all([
       invoke("common_store_load", { store: STORE_NAME }).catch(() => null),
@@ -215,8 +220,8 @@ export async function initClientSettings() {
       }
     }).catch(() => {});
   }
-  if (loaded) return;
-  await reloadClientSettings();
+  // The home screen can check the import prompt while startup or an account switch is loading settings.
+  await (settingsLoad ?? reloadClientSettings());
 }
 
 export async function setAndroidBackgroundNotifications(enabled) {

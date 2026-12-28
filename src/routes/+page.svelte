@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { invoke } from "@tauri-apps/api/core";
   import Chats from "./chats/+page.svelte";
@@ -231,20 +231,27 @@
     return set;
   })();
 
+  /** @type {number | string | null} */
   let checkedAddressBookForUser = null;
+  onDestroy(() => {
+    checkedAddressBookForUser = null;
+  });
 
   $: if ($currentUser && checkedAddressBookForUser !== $currentUser) {
     checkedAddressBookForUser = $currentUser;
     maybePromptAddressBook($currentUser);
   }
 
+  /** @param {number | string} accountId */
   async function maybePromptAddressBook(accountId) {
+    const isCurrent = () => checkedAddressBookForUser === accountId && $currentUser === accountId;
     try {
       const supported = await isMobileAddressBookSupported();
       if (!supported) return;
       const alreadyPrompted = await hasPromptedAddressBook(accountId);
-      if (alreadyPrompted) return;
+      if (alreadyPrompted || !isCurrent()) return;
       await markAddressBookPrompted(accountId);
+      if (!isCurrent()) return;
       await openContactsImport();
     } catch {}
   }
