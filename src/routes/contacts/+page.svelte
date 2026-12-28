@@ -1,5 +1,6 @@
 <script>
-  import { writable, derived } from "svelte/store";
+  import { derived } from "svelte/store";
+  import { getDialogId } from "$lib/utils/chatMeta";
   import API, { currentRealContacts, currentUser, currentUserDetails } from "$lib/stores/api";
   import { getContact, getContactDisplayName } from "$lib/stores/contacts";
   import { openChat, showConfirm, openContactAdd } from "$lib/stores/session";
@@ -14,23 +15,22 @@
   export let hideHeader = false;
 
   let filter = "";
-  const contactStores = writable([]);
-
-  $: contactStores.set(($currentRealContacts || []).map((id) => getContact(id)));
-
   const contactsStore = derived(
-    contactStores,
-    ($stores, set) => {
-      const values = [];
-      const unsubs = $stores.map((s, idx) =>
-        s.subscribe((val) => {
+    currentRealContacts,
+    (ids, set) => {
+      const values = new Array(ids.length);
+      let initializing = true;
+      const unsubs = ids.map((id, idx) =>
+        getContact(id).subscribe((val) => {
           values[idx] = val;
-          set([...values]);
+          if (!initializing) set([...values]);
         })
       );
+      initializing = false;
+      set([...values]);
       return () => unsubs.forEach((u) => u());
     },
-    []
+    /** @type {any[]} */ ([])
   );
 
   $: grouped = $contactsStore
@@ -52,8 +52,8 @@
     }, {});
 
   function openDirect(contact) {
-    const dialogId = Number(BigInt($currentUser) ^ BigInt(contact.id));
-    openChat(dialogId);
+    const dialogId = getDialogId($currentUser, contact?.id);
+    if (dialogId != null) openChat(dialogId);
   }
 
   async function handleDeleteContact(contact, event) {

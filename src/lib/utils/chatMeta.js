@@ -10,6 +10,15 @@ function hasOptionFlag(options, flag) {
   return false;
 }
 
+/** @param {unknown} selfId @param {unknown} peerId */
+export function getDialogId(selfId, peerId) {
+  const self = Number(selfId);
+  const peer = Number(peerId);
+  if (!Number.isSafeInteger(self) || self <= 0 || !Number.isSafeInteger(peer) || peer <= 0) return null;
+  // Number's bitwise operators truncate IDs to signed 32-bit integers.
+  return Number(BigInt(self) ^ BigInt(peer));
+}
+
 export function getDialogPeerId(chat, selfUid) {
   if (!chat) return null;
   const rawType = String(chat.type || '').toUpperCase();
@@ -64,8 +73,7 @@ export function getChatListSummaries() {
   const selfUid = get(currentUser);
   const typeOrder = { DIALOG: 0, CHAT: 1, CHANNEL: 2 };
   return ids
-    .map((item) => {
-      const id = typeof item === 'object' && item !== null ? item.id : item;
+    .map((id) => {
       const info = get(getChat(id).chatInfo);
       const type = info?.type || 'DIALOG';
       const peerId = id !== 0 ? getDialogPeerId(info || { id, type }, selfUid) : null;

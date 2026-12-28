@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { derived } from "svelte/store";
   import { fade } from "svelte/transition";
   import Avatar from "$components/main/Avatar.svelte";
   import Signature from "$components/main/Signature.svelte";
@@ -41,7 +41,7 @@
   $: channelAdminPerms = (() => {
     if (!chat || !isAdmin) return 0;
     if (isOwner) return 0x7fffffff;
-    const myAdminObj = chat.adminParticipants?.[$currentUser] || chat.adminParticipants?.[String($currentUser)];
+    const myAdminObj = chat.adminParticipants?.[String($currentUser)];
     return Number(myAdminObj?.permissions ?? 0);
   })();
 
@@ -50,18 +50,15 @@
     const list = [];
     const ownerId = Number(chat.owner);
     if (ownerId) {
-      const c = getContact(ownerId);
-      list.push({ id: ownerId, contact: c, isOwner: true, alias: "владелец" });
+      list.push({ id: ownerId, isOwner: true, alias: "владелец" });
     }
-    const adminIds = Array.isArray(chat.admins) ? chat.admins : [];
+    const adminIds = new Set(Array.isArray(chat.admins) ? chat.admins.map(Number) : []);
     for (const rawId of adminIds) {
       const id = Number(rawId);
       if (!id || id === ownerId) continue;
-      const c = getContact(id);
       const adminMeta = chat.adminParticipants?.[id] || chat.adminParticipants?.[String(id)];
       list.push({
         id,
-        contact: c,
         isOwner: false,
         alias: adminMeta?.alias || "админ",
         permissions: Number(adminMeta?.permissions ?? 0),
@@ -69,6 +66,8 @@
     }
     return list;
   })();
+
+  $: adminContacts = derived(channelAdmins.map(item => getContact(item.id)), contacts => contacts);
 
   let toastMessage = "";
   let toastTimer = null;
@@ -366,7 +365,8 @@
             </div>
           {/if}
 
-          {#each channelAdmins as adminItem}
+          {#each channelAdmins as admin, index (admin.id)}
+            {@const adminItem = { ...admin, contact: $adminContacts[index] }}
             <div class="edit-item-row" on:click={() => openGroupAdminDialog(adminItem)}>
               <Avatar
                 contactId={adminItem.id}

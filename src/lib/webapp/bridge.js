@@ -102,7 +102,7 @@ function getMethodSlug(method) {
 export function createBridgeClient({
   botId,
   entryPoint = "web_app",
-  userId = null,
+  userId = /** @type {string | number | null} */ (null),
   deviceId = "",
   getViewportSize = () => ({ width: window.innerWidth, height: window.innerHeight }),
   onClose = () => {},

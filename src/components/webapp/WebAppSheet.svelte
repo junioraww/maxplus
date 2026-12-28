@@ -1,4 +1,5 @@
 <script>
+  import { getDialogId } from "$lib/utils/chatMeta";
   import { onMount, onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -426,8 +427,8 @@
 
   function handleShowBot() {
     showMenu = false;
-    const botChatId = app.chatId || (Number($currentUser) ^ Number(app.botId));
-    openChat(botChatId);
+    const botChatId = app.chatId ?? getDialogId($currentUser, app.botId);
+    if (botChatId != null) openChat(botChatId);
   }
 
   function handleOpenSettings() {

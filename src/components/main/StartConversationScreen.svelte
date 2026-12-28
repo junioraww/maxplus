@@ -1,4 +1,5 @@
 <script>
+  import { getDialogId } from "$lib/utils/chatMeta";
   import { createEventDispatcher, onMount } from "svelte";
   import { fly, fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
@@ -166,7 +167,8 @@
   }
 
   function handleOpenDirect(contact) {
-    const dialogId = Number(BigInt($currentUser) ^ BigInt(contact.id));
+    const dialogId = getDialogId($currentUser, contact?.id);
+    if (dialogId == null) return;
     openChat(dialogId);
     handleClose();
   }

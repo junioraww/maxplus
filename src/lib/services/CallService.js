@@ -741,8 +741,7 @@ class MaxCallSession {
       }
     }
     if (!myCallUserId) {
-      const curUser = get(currentUser);
-      const uid = curUser?.id ?? curUser?.userId ?? (typeof curUser === 'number' || typeof curUser === 'string' ? curUser : null);
+      const uid = get(currentUser);
       if (uid) myCallUserId = String(uid);
     }
     this.#myCallUserId = myCallUserId ? String(myCallUserId) : null;
@@ -912,7 +911,7 @@ class MaxCallSession {
         return;
       }
 
-      const myId = String(this.#myCallUserId || get(currentUser)?.id || '');
+      const myId = String(this.#myCallUserId || get(currentUser) || '');
       const participants = get(activeCall).participants || [];
       const remoteParticipant = participants.find(p => String(p.id) !== myId);
       const targetPeerId = (this.#contactPeerId && String(this.#contactPeerId) !== myId ? this.#contactPeerId : null)
@@ -3321,8 +3320,7 @@ function _closeMatchingChat(targetPeerId) {
     const curSession = get(Session);
     const opened = curSession?.openedChats || [];
     if (!opened.length) return;
-    const account = get(currentUser);
-    const myId = Number(account?.id || account || 0);
+    const myId = Number(get(currentUser) || 0);
     const peerIdNum = Number(targetPeerId || 0);
     let xorChatId = null;
     if (myId && peerIdNum) {
