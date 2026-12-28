@@ -43,6 +43,21 @@ export function consumeRecentLocalReaction(msgId, reaction) {
 export const reactionEmojis = writable(FALLBACK_REACTIONS);
 export const reactionAnimojiIds = writable(new Map());
 
+export function getEmojiForAnimojiId(id, animojiMap = null) {
+  const target = Number(id);
+  if (!Number.isFinite(target) || target <= 0) return null;
+  const catalogItem = get(animojisById)?.get(target);
+  if (typeof catalogItem?.emoji === "string" && catalogItem.emoji.trim().length > 0) {
+    return catalogItem.emoji.trim();
+  }
+  const map = animojiMap || get(reactionAnimojiIds);
+  if (!(map instanceof Map)) return null;
+  for (const [emoji, animojiId] of map.entries()) {
+    if (Number(animojiId) === target) return emoji;
+  }
+  return null;
+}
+
 function persistState(emojis, popularIds) {
   if (typeof window === "undefined") return;
   invoke("common_store_save", {
@@ -158,9 +173,11 @@ function chunkArray(arr, size) {
 
 export async function ensureReactionsLoaded(forceRefresh = false) {
   if (ongoingFetch) return ongoingFetch;
+  const epoch = storeEpoch;
   if (cacheLoadPromise) {
     await cacheLoadPromise.catch(() => {});
   }
+  if (epoch !== storeEpoch) return;
   if (ongoingFetch) return ongoingFetch;
   const catalogBefore = get(animojisById);
   if (cachedPopularIds.length > 0 && get(reactionAnimojiIds).size === 0) {
@@ -172,7 +189,6 @@ export async function ensureReactionsLoaded(forceRefresh = false) {
     return;
   }
 
-  const epoch = storeEpoch;
   ongoingFetch = (async () => {
     try {
       const syncArg = forceRefresh || cachedPopularIds.length === 0 ? 0 : lastServerSync;

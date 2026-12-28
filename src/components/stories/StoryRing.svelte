@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from "svelte";
   import Avatar from "$components/main/Avatar.svelte";
+  import { getChat } from "$lib/stores/messages";
 
   export let preview = null;
   export let size = 56;
@@ -9,7 +10,10 @@
 
   const dispatch = createEventDispatcher();
 
+  $: ownerId = preview?.owner?.ownerId;
   $: ownerType = Number(preview?.owner?.type ?? 0);
+  $: chatStore = ownerId && ownerType !== 0 ? getChat(ownerId)?.chatInfo : null;
+  $: chatInfo = chatStore ? $chatStore : null;
   $: total = preview?.totalCount || 0;
   $: hasStory = Boolean(total > 0);
   $: read = Math.min(total, preview?.readCount || 0);
@@ -19,7 +23,7 @@
   $: radius = (size - strokeWidth) / 2;
   $: circumference = 2 * Math.PI * radius;
 
-  $: segmentGap = total > 1 ? 4 : 0;
+  $: segmentGap = total > 1 ? 5 : 0;
   $: totalGaps = total * segmentGap;
   $: segmentLength = total > 0 ? Math.max(2, (circumference - totalGaps) / total) : 0;
 
@@ -82,7 +86,7 @@
     {:else if preview?.owner}
       <Avatar
         size={hasStory ? size - (strokeWidth + 2) * 2 : size}
-        chat={ownerType !== 0 ? { id: preview.owner.ownerId } : {}}
+        chat={ownerType !== 0 ? (chatInfo || { id: preview.owner.ownerId, type: ownerType === 2 ? "CHANNEL" : "CHAT" }) : {}}
         contactId={ownerType === 0 ? preview.owner.ownerId : undefined}
         userId={ownerType === 0 ? preview.owner.ownerId : undefined}
         enableStoryRing={false}
@@ -129,6 +133,5 @@
   }
 
   .unread-seg {
-    filter: drop-shadow(0 0 4px var(--accent-subtle-hover));
   }
 </style>

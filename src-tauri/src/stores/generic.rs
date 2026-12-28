@@ -8,6 +8,7 @@ use super::storage::{crypto_key, get_crypto_key, Paths, Storage};
 
 static SETTINGS_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static PLUGIN_KV_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+pub(crate) static STORIES_CACHE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 const GLOBAL_SETTINGS_KEYS: &[&str] = &[
     "theme",
@@ -114,7 +115,7 @@ fn load_legacy_common_key(root: &Path, store: &str) -> Option<Value> {
     }
 }
 
-fn common_store_path(app: &AppHandle, store: &str) -> Result<PathBuf, String> {
+fn common_store_path(app: &AppHandle, store: &str, acc: u64) -> Result<PathBuf, String> {
     let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     match store {
         "device" => Ok(app_dir.join("data").join("device")),
@@ -124,7 +125,6 @@ fn common_store_path(app: &AppHandle, store: &str) -> Result<PathBuf, String> {
         "plugin_settings" => Ok(app_dir.join("data").join("common").join("plugin_settings")),
         "app_version_tracker" => Ok(app_dir.join("data").join("common").join("app_version_tracker")),
         "stories_cache" => {
-            let acc = load_accounts(app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
             if acc > 0 {
                 Ok(Paths::new(app, acc).root.join("stories_cache"))
             } else {
@@ -135,7 +135,6 @@ fn common_store_path(app: &AppHandle, store: &str) -> Result<PathBuf, String> {
         "safe_avatar_map" => Ok(app_dir.join("data").join("common").join("safe_avatar_map")),
         "chat_backgrounds" => Ok(app_dir.join("data").join("common").join("chat_backgrounds")),
         "chat_drafts" => {
-            let acc = load_accounts(app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
             if acc > 0 {
                 Ok(Paths::new(app, acc).root.join("drafts"))
             } else {
@@ -155,7 +154,7 @@ pub async fn common_store_load(
     let pre_path = if !GLOBAL_SETTINGS_KEYS.contains(&store.as_str())
         && !ACCOUNT_SETTINGS_KEYS.contains(&store.as_str())
     {
-        Some(common_store_path(&app, &store)?)
+        Some(common_store_path(&app, &store, pre_acc)?)
     } else {
         None
     };
@@ -191,8 +190,13 @@ pub async fn common_store_load(
         }
 
         let path = pre_path.ok_or_else(|| format!("Unknown common store: {store}"))?;
-        let key = if store == "chat_drafts" && pre_acc > 0 {
+        let key = if (store == "chat_drafts" || store == "stories_cache") && pre_acc > 0 {
             crypto_key(&app, pre_acc)
+        } else {
+            None
+        };
+        let _stories_guard = if store == "stories_cache" {
+            Some(STORIES_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
         } else {
             None
         };
@@ -207,12 +211,19 @@ pub async fn common_store_save(
     app: AppHandle,
     store: String,
     data: Value,
+    account_id: Option<u64>,
 ) -> Result<(), String> {
-    let pre_acc = load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0);
+    let pre_acc = match account_id {
+        Some(id) => id,
+        None => load_accounts(&app).get("current").and_then(|x| x.as_u64()).unwrap_or(0),
+    };
+    if store == "stories_cache" && pre_acc == 0 {
+        return Ok(());
+    }
     let pre_path = if !GLOBAL_SETTINGS_KEYS.contains(&store.as_str())
         && !ACCOUNT_SETTINGS_KEYS.contains(&store.as_str())
     {
-        Some(common_store_path(&app, &store)?)
+        Some(common_store_path(&app, &store, pre_acc)?)
     } else {
         None
     };
@@ -237,8 +248,13 @@ pub async fn common_store_save(
         }
 
         let path = pre_path.ok_or_else(|| format!("Unknown common store: {store}"))?;
-        let key = if store == "chat_drafts" && pre_acc > 0 {
+        let key = if (store == "chat_drafts" || store == "stories_cache") && pre_acc > 0 {
             crypto_key(&app, pre_acc)
+        } else {
+            None
+        };
+        let _stories_guard = if store == "stories_cache" {
+            Some(STORIES_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
         } else {
             None
         };

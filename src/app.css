@@ -350,6 +350,8 @@ img {
   --z-call: 110;
   --z-call-banner: 115;
   --z-picker: 110;
+  --z-plugin-modal: 112;
+  --z-plugin-modal-offset: 22;
 
   /* Call UI variables (aligned with Max Messenger dark call palette) */
   --call-bg: #17181c;

@@ -26,6 +26,11 @@ export const storiesApiMixin = {
     return await invoke("get_stories_history", params);
   },
 
+  async getStoriesListByOwners(owners) {
+    const list = Array.isArray(owners) ? owners : [owners];
+    return await invoke("get_stories_list_by_owners", { owners: list.map(normalizeStoryOwner) });
+  },
+
   async getStoriesByOwners(owners) {
     const list = Array.isArray(owners) ? owners : [owners];
     return await invoke("get_stories_by_owners", { owners: list.map(normalizeStoryOwner) });
@@ -71,16 +76,27 @@ export const storiesApiMixin = {
     return await invoke("send_story", { stories: payload });
   },
 
-  async editStory(storyId, settings) {
-    return await invoke("edit_story", {
+  async editStory(storyId, settings, blacklistIds = null) {
+    const params = {
       storyId: Number(storyId),
       settings: Number(settings)
-    });
+    };
+    if (Array.isArray(blacklistIds)) {
+      params.blacklistIds = blacklistIds.map(Number);
+    }
+    return await invoke("edit_story", params);
   },
 
   async deleteStories(storyIds) {
     const ids = (Array.isArray(storyIds) ? storyIds : [storyIds]).map(Number);
     return await invoke("delete_stories", { storyIds: ids });
+  },
+
+  async setContactStoriesHidden(contactId, hidden) {
+    return await invoke("set_contact_stories_hidden", {
+      contactId: Number(contactId),
+      hidden: Boolean(hidden)
+    });
   },
 
   async requestStoryPhotoUpload(count = 1) {
@@ -154,7 +170,7 @@ export const storiesApiMixin = {
     };
   },
 
-  async publishPhotoStory({ photoToken, settings = 1, expiration = 86400000, layers = [] }) {
+  async publishPhotoStory({ photoToken, settings = 1, expiration = 86400000, layers = [], blacklistIds = null }) {
     const cid = Date.now();
     const storyItem = {
       cid,
@@ -165,6 +181,9 @@ export const storiesApiMixin = {
         photoToken
       }
     };
+    if (Array.isArray(blacklistIds) && blacklistIds.length > 0) {
+      storyItem.blacklistIds = blacklistIds.map(Number);
+    }
     if (Array.isArray(layers) && layers.length > 0) {
       storyItem.layers = layers;
     }
@@ -173,7 +192,7 @@ export const storiesApiMixin = {
     return response;
   },
 
-  async publishVideoStory({ videoToken, durationMs, settings = 1, expiration = 86400000, layers = [], isMuted = false }) {
+  async publishVideoStory({ videoToken, durationMs, settings = 1, expiration = 86400000, layers = [], isMuted = false, blacklistIds = null }) {
     const cid = Date.now();
     const storyItem = {
       cid,
@@ -183,10 +202,12 @@ export const storiesApiMixin = {
         _type: "VIDEO",
         videoType: 2,
         token: videoToken,
-        duration: Math.round(Number(durationMs)),
-        ...(isMuted ? { isMuted: true, mute: true } : {})
+        duration: Math.round(Number(durationMs))
       }
     };
+    if (Array.isArray(blacklistIds) && blacklistIds.length > 0) {
+      storyItem.blacklistIds = blacklistIds.map(Number);
+    }
     if (Array.isArray(layers) && layers.length > 0) {
       storyItem.layers = layers;
     }

@@ -51,7 +51,6 @@
   import { setupFetchProxyInterceptor } from "$lib/utils/network";
   import { loadProxyConfig, checkVpn, vpnStatus, vpnWarningDismissed } from "$lib/stores/proxySettings";
 
-  const pluginGlobalModals = getMountStore("global:modal");
   const pluginGlobalOverlays = getMountStore("global:overlay");
 
   let settings;
@@ -343,6 +342,7 @@
     if (shouldShowCallScreen && !callScreenLayerId) {
       const handle = openViewer(CallScreen, {}, {
         canSwipe: true,
+        zOffset: 28,
         onClose: () => {
           callScreenLayerId = null;
           if ($activeCall.phase === CALL_PHASE.INCOMING && $activeCall.incomingExpanded) {
@@ -427,10 +427,6 @@
     onCancel={() => closeVideoCropModal()}
   />
 {/if}
-
-{#each $pluginGlobalModals as item (item.id)}
-  <PluginMountSlot {item} context={{}} className="plugin-global-modal" />
-{/each}
 
 {#each $pluginGlobalOverlays as item (item.id)}
   <PluginMountSlot {item} context={{}} className="plugin-global-overlay" />

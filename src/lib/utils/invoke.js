@@ -101,6 +101,26 @@ export const invoke = async (command, args) => {
   }
 };
 
+const TRANSPORT_ERROR_TYPES = new Set([
+  "RequestTimeout",
+  "ConnectionFailed",
+  "NotConnected",
+  "ConnectionClosed",
+  "SendFailed"
+]);
+
+export function isInvokeError(res) {
+  if (!res) return false;
+  if (res instanceof Error || typeof res === "string") return true;
+  if (typeof res !== "object") return false;
+  return Boolean(
+    res.error ||
+    res.type === "ApiResponse" ||
+    TRANSPORT_ERROR_TYPES.has(res.type) ||
+    res.success === false
+  );
+}
+
 let activeReconnect = null;
 
 async function restart(command, args, originalError) {
