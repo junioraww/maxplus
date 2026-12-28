@@ -3046,6 +3046,7 @@ dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
+ "cookie",
  "dirs 6.0.0",
  "ed25519-dalek",
  "flate2",
