@@ -31,7 +31,7 @@ async function inspectImageCandidate(url, targetId) {
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return null;
+  if (!ctx || !("getImageData" in ctx)) return null;
   ctx.drawImage(img, 0, 0, 512, 512);
   const imgData = ctx.getImageData(0, 0, 512, 512);
   if (decodeStegoPayload(imgData, targetId)) return null;

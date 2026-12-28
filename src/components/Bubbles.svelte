@@ -12,9 +12,12 @@
   export let speed = 0.6;
   export let parallax = false;
 
+  /** @type {HTMLCanvasElement} */
   let canvas;
-  let ctx;
-  let rafId;
+  /** @type {CanvasRenderingContext2D | null} */
+  let ctx = null;
+  /** @type {number | null} */
+  let rafId = null;
 
   let particles = [];
 
@@ -57,6 +60,7 @@
       offCanvas.width = size;
       offCanvas.height = size;
       const sCtx = offCanvas.getContext("2d");
+      if (!sCtx || !("createRadialGradient" in sCtx)) continue;
       const r = size / 2;
       const g = sCtx.createRadialGradient(r - r * 0.3, r - r * 0.4, r * 0.1, r, r, r);
       g.addColorStop(0, color);
@@ -83,12 +87,17 @@
     canvas.height = Math.max(1, Math.floor(height * dpr));
 
     ctx = canvas.getContext("2d");
+    if (!ctx) {
+      stopLoop();
+      return;
+    }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.scale(dpr, dpr);
   }
 
   function draw() {
+    if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
 
     for (const p of particles) {
@@ -158,7 +167,7 @@
   }
 
   function startLoop() {
-    if (!rafId && isVisible && isPageVisible) {
+    if (ctx && !rafId && isVisible && isPageVisible) {
       lastFrameTime = performance.now();
       rafId = requestAnimationFrame(loop);
     }
@@ -182,6 +191,7 @@
 
   function onPointerMove(e) {
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
 
     let clientX, clientY;
 
