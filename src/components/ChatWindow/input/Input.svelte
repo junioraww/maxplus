@@ -80,6 +80,7 @@
   export let attachesDropout;
   export let chatSettings;
   export let botCommands = [];
+  export let canOpenApp = false;
   export let editingMessage = null;
   export let decodedMessages = null;
   export let showStickerPanel = false;
@@ -2320,7 +2321,7 @@
       on:send={(e) => sendReviewedVideoNote(e.detail)}
     />
   {:else}
-    <div class="input-controls" class:keyboard-open={isBottomOpen}>
+    <div class="input-controls" class:keyboard-open={isBottomOpen} class:with-app={canOpenApp && !isRecording}>
       {#if isRecording}
         <RecordingBar
           {recordMode}
@@ -2334,6 +2335,13 @@
           on:sendLocked={stopAndSendRecording}
         />
       {:else}
+        {#if canOpenApp}
+          <button
+            type="button"
+            class="bot-open-btn font-title"
+            on:click={() => dispatch("openBotApp")}
+          >Открыть</button>
+        {/if}
         <button
           bind:this={emojiBtnEl}
           class="button emoji-btn"
@@ -2858,6 +2866,44 @@
   .voice-button:hover {
     color: var(--accent-primary, #248bfe);
     background: var(--accent-subtle, rgba(36, 139, 254, 0.12));
+  }
+
+  .bot-open-btn {
+    flex-shrink: 0;
+    height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 18px;
+    background: var(--accent-primary, #248bfe);
+    color: var(--accent-contrast, #fff);
+    font-size: var(--font-size-subtitle-dynamic, 13px);
+    cursor: pointer;
+  }
+
+  .bot-open-btn:active {
+    opacity: 0.8;
+  }
+
+  @media (max-width: 400px) {
+    .with-app .bot-open-btn {
+      padding: 0 8px;
+    }
+
+    .with-app .button {
+      width: 30px;
+      margin-inline: 0;
+    }
+
+    .with-app textarea::placeholder {
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+  }
+
+  @media (max-width: 340px) {
+    .with-app textarea::placeholder {
+      font-size: var(--font-size-subtitle-dynamic, 13px);
+    }
   }
 
   .bot-cmd-btn {

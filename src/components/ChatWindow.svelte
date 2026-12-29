@@ -14,6 +14,8 @@
   import { invoke } from "$lib/utils/invoke";
   import { parseApiError } from "$lib/utils/errors";
   import { openMiniApp } from "$lib/stores/webapp";
+  import { getBotProfile } from "$lib/stores/botInfo";
+  import { hasBotWebApp, isChatBot } from "$lib/utils/chatMeta";
 
   import { canPinInChat } from "$lib/utils/chatPermissions";
   import { consumeCallHandshake } from "$lib/crypto/transports";
@@ -158,6 +160,7 @@
   $: chatStore = chatId != null ? getChat(chatId).chatInfo : null;
   $: chat = chatStore ? $chatStore : null;
 
+  /** @type {string | undefined} */
   let title;
   let gotSecretChatRequest = null;
 
@@ -1036,9 +1039,11 @@
 
   $: cachedContact = chat?.type === "DIALOG" ? getContact(avatarUserId) : writable(undefined);
   $: title = chat?.id === 0 ? "Избранное" : (chat?.title || $cachedContact?.names?.[0]?.name);
-  $: isBot = $cachedContact?.options?.includes("BOT") || chat?.options?.BOT === true || chat?.options?.IS_BOT === true;
-
-  let botInfo = null;
+  $: isBot = chat?.type === "DIALOG" && isChatBot(chat, $cachedContact);
+  $: botProfile = isBot && avatarUserId && avatarUserId !== Number($currentUser)
+    ? getBotProfile(avatarUserId) : null;
+  $: botInfo = $botProfile;
+  $: canOpenApp = Boolean(botProfile && hasBotWebApp(avatarUserId, chat, $cachedContact, botInfo));
   let botCommands = [];
   let botStarting = false;
   let loadedBotTarget = null;
@@ -1058,9 +1063,8 @@
   async function loadBotData(peerId, cId) {
     try {
       if (peerId) {
-        const info = await $API.getBotInfo(peerId);
+        const info = await botProfile?.load();
         if (info) {
-          botInfo = info;
           if (Array.isArray(info.commands) && info.commands.length > 0) {
             botCommands = info.commands;
           }
@@ -1077,7 +1081,7 @@
     }
   }
 
-  $: if (isBot && avatarUserId && avatarUserId !== loadedBotTarget) {
+  $: if (botProfile && avatarUserId !== loadedBotTarget) {
     loadedBotTarget = avatarUserId;
     loadBotData(avatarUserId, chat?.id);
   } else if (!isBot && (chat?.type === "GROUP" || chat?.type === "CHAT") && chat?.id !== loadedBotTarget) {
@@ -1087,34 +1091,24 @@
 
   $: showBotStart = isBot && chat?.type === "DIALOG" && allRendered && $messages.length === 0;
 
+  function handleOpenBotApp() {
+    if (!canOpenApp || chat?.id == null) return;
+    return openMiniApp({
+      botId: avatarUserId,
+      chatId: chat.id,
+      title: title || (avatarUserId === 353984730 ? "Восстановление профиля MAX" : "Мини-приложение"),
+    });
+  }
+
   async function handleBotStart() {
     if (botStarting || chat?.id == null) return;
-    const botIdNum = Number(avatarUserId);
-    const hasWebApp = Boolean(
-      botIdNum === 353984730 ||
-      $cachedContact?.options?.includes?.("HAS_WEBAPP") ||
-      $cachedContact?.webApp ||
-      botInfo?.webApp
-    );
-    if (botIdNum === 353984730) {
-      openMiniApp({
-        botId: botIdNum,
-        chatId: chat.id,
-        title: $cachedContact?.names?.[0]?.name || "Восстановление профиля MAX",
-      });
-      return;
-    }
+    if (avatarUserId === 353984730) return handleOpenBotApp();
     botStarting = true;
     try {
       const response = await $API.sendBotStart(chat.id, "");
       if (response?.error) {
-        if (response.error === "error.user.blocked.send" && hasWebApp && botIdNum) {
-          openMiniApp({
-            botId: botIdNum,
-            chatId: chat.id,
-            title: $cachedContact?.names?.[0]?.name || "Мини-приложение",
-          });
-          return;
+        if (response.error === "error.user.blocked.send" && canOpenApp) {
+          return handleOpenBotApp();
         }
         showAlert(parseApiError(response));
         return;
@@ -2830,6 +2824,8 @@
       {messages}
       {chatSettings}
       {botCommands}
+      {canOpenApp}
+      on:openBotApp={handleOpenBotApp}
       {decodedMessages}
       on:previewMedia={handleUnsentMediaPreview}
     />

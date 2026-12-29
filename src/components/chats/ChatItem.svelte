@@ -3,7 +3,8 @@
   import { get } from "svelte/store";
   import { currentUser } from "$lib/stores/api";
   import { getContact } from "$lib/stores/contacts";
-  import { getDialogPeerId, isChatBot, isServiceAccount, getChatDisplayTitle } from "$lib/utils/chatMeta";
+  import { getDialogPeerId, isChatBot, hasBotWebApp, isServiceAccount, getChatDisplayTitle } from "$lib/utils/chatMeta";
+  import { botLookupReady, getBotProfile } from "$lib/stores/botInfo";
   import { getAttachText, getSystemText } from "$lib/utils/attachs";
   import Session, { openChat, openProfile, get as sessionGet } from "$lib/stores/session";
   import { adaptiveLayout, isSplitMode } from "$lib/stores/adaptiveLayout";
@@ -43,12 +44,12 @@
   $: currentChat = (chatStore && $chatStore) || chat;
   $: unread = currentChat?.newMessages ?? 0;
 
-  $: peerId = getDialogPeerId(chat, $currentUser);
+  $: peerId = getDialogPeerId(currentChat, $currentUser) ?? getDialogPeerId(chat, $currentUser);
 
   $: contact = getContact(peerId);
 
   $: muted = Boolean(isChatMuted(currentChat) || isChatMuted(chat) || currentChat?.muted || currentChat?.isMuted || chat?.muted || chat?.isMuted);
-  $: isBot = isChatBot(chat, $contact);
+  $: isBot = isChatBot(currentChat, $contact) || isChatBot(chat, $contact);
   let loadedPresencePeerId = null;
   $: if (
     peerId &&
@@ -254,22 +255,32 @@
     };
   })();
 
-  $: hasBotWebApp = Boolean(
-    isBot && (
-      $contact?.options?.includes?.("HAS_WEBAPP") ||
-      $contact?.options?.includes?.("HAS_WEB_APP") ||
-      $contact?.options?.includes?.("WEBAPP") ||
-      $contact?.options?.includes?.("WEB_APP") ||
-      $contact?.options?.includes?.("APP") ||
-      $contact?.webApp ||
-      $contact?.app ||
-      currentChat?.options?.HAS_WEBAPP ||
-      currentChat?.options?.WEB_APP ||
-      currentChat?.options?.hasWebApp ||
-      currentChat?.webApp ||
-      currentChat?.bot?.app
-    )
-  );
+  $: botId = isBot && !selectionMode && peerId && peerId !== Number($currentUser) ? peerId : null;
+  $: localApp = botId && hasBotWebApp(botId, currentChat, chat, $contact);
+  $: profile = botId && !localApp ? getBotProfile(botId) : null;
+  $: showApp = botId && (localApp || hasBotWebApp(botId, $profile));
+
+  /**
+   * @param {HTMLElement} node
+   * @param {{load: () => void} | null} target
+   */
+  function loadVisibleBot(node, target) {
+    /** @type {IntersectionObserver | undefined} */
+    let observer;
+    /** @param {typeof target} next */
+    function update(next) {
+      observer?.disconnect();
+      if (!next) return;
+      observer = new IntersectionObserver(([entry], current) => {
+        if (!entry.isIntersecting) return;
+        current.disconnect();
+        next.load();
+      });
+      observer.observe(node);
+    }
+    update(target);
+    return { update, destroy: () => observer?.disconnect() };
+  }
 
   function handleOpenBotApp(e) {
     e?.stopPropagation?.();
@@ -438,6 +449,7 @@
 
 <div
   class="chat-item"
+  use:loadVisibleBot={$botLookupReady ? profile : null}
   class:selected={isSelected}
   class:active-chat={isActiveChat}
   class:compact={isCompact}
@@ -600,8 +612,8 @@
           </p>
         {/if}
       </div>
-      {#if hasBotWebApp}
-        <button class="bot-open-btn font-title" on:click={handleOpenBotApp}>
+      {#if showApp}
+        <button type="button" class="bot-open-btn font-title" on:click={handleOpenBotApp}>
           Открыть
         </button>
       {/if}

@@ -6,6 +6,7 @@
   import { currentUser } from "$lib/stores/api";
   import { getChatSettings } from "$lib/stores/messages";
   import { getContact } from "$lib/stores/contacts";
+  import { isChatBot } from "$lib/utils/chatMeta";
   import { CallService } from "$lib/services/CallService";
   import { activeCall, CALL_PHASE } from "$lib/stores/calls";
   import { getMountStore } from "$lib/plugins/mount-registry";
@@ -43,8 +44,7 @@
     chat.type === "DIALOG" &&
     avatarUserId &&
     Number(avatarUserId) !== Number($currentUser) &&
-    !$peerContact?.bot &&
-    !$peerContact?.options?.includes("BOT") &&
+    !isChatBot(chat, $peerContact) &&
     $peerContact?.status !== "REMOVED" &&
     $peerContact?.accountStatus !== "DELETED"
   );
