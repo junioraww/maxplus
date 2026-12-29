@@ -1,8 +1,21 @@
 <script context="module">
+  import { getAssetUrl, getProxiedMediaUrl } from "$lib/utils/images";
+
+  /** @param {string} targetUrl */
+  async function resolveLottieFetchUrl(targetUrl) {
+    if (!targetUrl) return null;
+    if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+      const cached = await getAssetUrl(targetUrl).catch(() => null);
+      return cached || getProxiedMediaUrl(targetUrl);
+    }
+    return targetUrl;
+  }
+
   const lottieDataCache = new Map();
   const lottieInflight = new Map();
   const MAX_LOTTIE_CACHE = 50;
 
+  /** @type {IntersectionObserver | null} */
   let sharedMediaObserver = null;
   const mediaCallbacks = new Map();
 
@@ -24,6 +37,7 @@
     return sharedMediaObserver;
   }
 
+  /** @param {Element} el @param {(entry: {isIntersecting: boolean}) => void} cb */
   function observeMedia(el, cb) {
     const obs = getMediaObserver();
     if (!obs) {
@@ -38,6 +52,7 @@
     };
   }
 
+  /** @param {string} targetUrl */
   async function fetchLottieJson(targetUrl) {
     if (!targetUrl) return null;
     if (lottieDataCache.has(targetUrl)) {
@@ -72,127 +87,97 @@
 
 <script>
   import { onMount, onDestroy, tick } from "svelte";
-  import lottie from "lottie-web/build/player/lottie_light";
-  import { getAssetUrl, getProxiedMediaUrl } from "$lib/utils/images";
-
-  /** @param {string} targetUrl */
-  async function resolveLottieFetchUrl(targetUrl) {
-    if (!targetUrl) return null;
-    if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
-      const cached = await getAssetUrl(targetUrl).catch(() => null);
-      return cached || getProxiedMediaUrl(targetUrl);
-    }
-    return targetUrl;
-  }
 
   export let url = "";
+  /** @type {string | null} */
   export let lottieUrl = null;
   export let size = 120;
   export let autoplay = true;
   export let loop = true;
   export let alt = "Sticker";
 
+  /** @type {HTMLDivElement} */
   let rootEl;
+  /** @type {HTMLDivElement} */
   let containerEl;
+  /** @type {import("lottie-web").AnimationItem | null} */
   let anim = null;
   let isVisible = false;
   let hasStartedLoading = false;
   let loading = true;
   let loadError = false;
+  /** @type {string | null} */
   let resolvedStaticUrl = null;
+  /** @type {(() => void) | null} */
   let unobserve = null;
   let destroyed = false;
+  let generation = 0;
 
-  let currentLoadedUrl = null;
-  let currentLoadedLottieUrl = null;
-  let currentLoadedAutoplay = null;
+  $: resetMedia(url, lottieUrl, autoplay);
 
-  $: if (!destroyed && (url !== currentLoadedUrl || lottieUrl !== currentLoadedLottieUrl || autoplay !== currentLoadedAutoplay)) {
-    currentLoadedUrl = url;
-    currentLoadedLottieUrl = lottieUrl;
-    currentLoadedAutoplay = autoplay;
-    if (isVisible) {
-      loadMedia();
-    }
+  /** @param {string} _url @param {string | null} _animation @param {boolean} _autoplay */
+  function resetMedia(_url, _animation, _autoplay) {
+    generation++;
+    anim?.destroy();
+    anim = null;
+    resolvedStaticUrl = null;
+    hasStartedLoading = false;
+    loading = true;
+    loadError = false;
+    if (isVisible) loadMedia();
   }
 
-  async function loadStaticImage() {
-    if (!url || destroyed) return;
-    try {
-      const assetUrl = await getAssetUrl(url);
-      if (destroyed) return;
-      resolvedStaticUrl = assetUrl || getProxiedMediaUrl(url) || null;
-      loading = false;
-    } catch {
-      if (destroyed) return;
-      resolvedStaticUrl = getProxiedMediaUrl(url) || null;
-      loading = false;
-    }
+  /** @param {number} request */
+  async function loadStaticImage(request) {
+    const src = url;
+    const asset = await getAssetUrl(src).catch(() => null);
+    if (request !== generation || destroyed) return;
+    resolvedStaticUrl = asset || getProxiedMediaUrl(src) || null;
+    if (!lottieUrl || !autoplay || loadError) loading = false;
   }
 
-  async function loadLottieAnimation() {
-    if (!lottieUrl || destroyed) return;
+  /** @param {string} src @param {number} request */
+  async function loadLottieAnimation(src, request) {
+    const isCurrent = () => !destroyed && request === generation;
+    const fail = () => {
+      if (!isCurrent()) return;
+      loadError = true;
+      loading = false;
+      anim?.destroy();
+      anim = null;
+    };
     try {
-      const data = await fetchLottieJson(lottieUrl);
-      if (destroyed || !data) {
-        if (!destroyed) {
-          loadError = true;
-          loadStaticImage();
-        }
-        return;
-      }
-
+      const [data, { default: lottie }] = await Promise.all([
+        fetchLottieJson(src),
+        import("lottie-web/build/player/lottie_light_canvas"),
+      ]);
+      if (!data) return fail();
       await tick();
-      if (destroyed || !containerEl) return;
-
-      if (anim) {
-        anim.destroy();
-        anim = null;
-      }
-
-      const animationData = typeof structuredClone === "function" ? structuredClone(data) : JSON.parse(JSON.stringify(data));
+      if (!isCurrent() || !containerEl) return;
 
       anim = lottie.loadAnimation({
         container: containerEl,
         renderer: "canvas",
         loop,
         autoplay: autoplay && isVisible,
-        animationData,
-        rendererSettings: {
-          preserveAspectRatio: "xMidYMid meet",
-          clearCanvas: true,
-        },
+        animationData: typeof structuredClone === "function" ? structuredClone(data) : JSON.parse(JSON.stringify(data)),
+        rendererSettings: { preserveAspectRatio: "xMidYMid meet", clearCanvas: true },
       });
-
       anim.addEventListener("DOMLoaded", () => {
-        if (!destroyed) loading = false;
+        if (isCurrent()) loading = false;
       });
-
-      anim.addEventListener("data_failed", () => {
-        if (!destroyed) {
-          loadError = true;
-          loadStaticImage();
-        }
-      });
+      anim.addEventListener("data_failed", fail);
     } catch {
-      if (!destroyed) {
-        loadError = true;
-        loadStaticImage();
-      }
+      fail();
     }
   }
 
   function loadMedia() {
     if (destroyed) return;
     hasStartedLoading = true;
-    loading = true;
-    loadError = false;
-
-    if (url) {
-      loadStaticImage();
-    }
+    if (url) loadStaticImage(generation);
     if (lottieUrl && (autoplay || !url)) {
-      loadLottieAnimation();
+      loadLottieAnimation(lottieUrl, generation);
     } else if (!url) {
       loading = false;
     }
@@ -278,7 +263,11 @@
     justify-content: center;
   }
 
-  .lottie-container.hidden,
+  .lottie-container.hidden {
+    position: absolute;
+    visibility: hidden;
+  }
+
   .static-img.hidden {
     display: none;
   }
