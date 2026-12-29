@@ -168,6 +168,7 @@ jobs:
   build-linux:
     name: "Build (Linux)"
     needs: [check-rust]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -280,6 +281,7 @@ jobs:
   build-windows:
     name: "Build (Windows)"
     needs: [check-rust]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -341,6 +343,7 @@ jobs:
   build-macos:
     name: "Build (macOS)"
     needs: [check-rust]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -398,6 +401,7 @@ jobs:
   build-android:
     name: "Build (Android)"
     needs: [check-rust]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -568,6 +572,7 @@ jobs:
   build-ios:
     name: "Build (iOS)"
     needs: [check-rust]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 40
     env:

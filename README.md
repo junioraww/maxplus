@@ -280,7 +280,7 @@ bun tauri ios build --target aarch64 --no-sign
 
 Неподписанный IPA появится в `src-tauri/gen/apple/build/arm64/`. Для установки на устройство его нужно подписать (или настроить [Apple Developer и подпись Tauri](https://v2.tauri.app/distribute/sign/ios/) и убрать `--no-sign`).
 
-В GitHub Actions эту сборку выполняют workflow **Build Pipeline** (автоматически при push в `main`) и **Build Max+ iOS** (ручной запуск через `workflow_dispatch`); готовый архив доступен в артефакте `maxplus-ios-unsigned`.
+В GitHub Actions эту сборку выполняют workflow **Build Pipeline** и **Build Max+ iOS** (ручной запуск через `workflow_dispatch`); готовый архив доступен в артефакте `maxplus-ios-unsigned`.
 </details>
 
 ## Сброс данных клиента

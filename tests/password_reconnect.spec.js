@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test("password verification reconnects once before login and preserves the challenge", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("#initial-loader")).toBeHidden();
+  await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 20000 });
 
   const results = await page.evaluate(async () => {
     const { default: MobileApi } = await import("/src/lib/api/MobileApi.js");

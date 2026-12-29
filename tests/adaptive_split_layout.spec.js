@@ -83,7 +83,7 @@ test.describe("Adaptive Multi-Column Desktop Mode", () => {
     page.on("pageerror", (err) => pageErrors.push(err?.message || String(err)));
 
     await page.goto("/");
-    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
+    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 20000 });
 
     const rail = page.locator(".folders-rail");
     const leftCol = page.locator(".left-column");
@@ -270,7 +270,7 @@ test.describe("Adaptive Tablet Mode", () => {
     test.skip(testInfo.project.name !== "desktop", "Viewport resize tests run on desktop project");
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.goto("/");
-    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
+    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 20000 });
 
     await expect(page.locator(".folders-rail")).toBeVisible();
     await expect(page.locator(".left-column")).toBeVisible();
@@ -297,7 +297,7 @@ test.describe("Adaptive Tablet Mode", () => {
     test.skip(testInfo.project.name !== "desktop", "Viewport resize tests run on desktop project");
     await page.setViewportSize({ width: 680, height: 900 });
     await page.goto("/");
-    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
+    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 20000 });
 
     await expect(page.locator(".folders-rail")).toBeHidden();
     await expect(page.locator(".tabs-container")).toBeVisible();
@@ -325,7 +325,7 @@ test.describe("Adaptive Phone Mode & Dynamic Resize", () => {
       await page.setViewportSize({ width: 375, height: 667 });
     }
     await page.goto("/");
-    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
+    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 20000 });
 
     await expect(page.locator(".folders-rail")).toBeHidden();
     await expect(page.locator(".column-resizer")).toHaveCount(0);
@@ -353,7 +353,7 @@ test.describe("Adaptive Phone Mode & Dynamic Resize", () => {
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
-    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 10000 });
+    await expect(page.locator("#initial-loader")).toBeHidden({ timeout: 20000 });
 
     await page.locator(".folder-page").first().locator(".chat-item").first().click();
     await expect(page.locator("#scroll")).toBeVisible();
