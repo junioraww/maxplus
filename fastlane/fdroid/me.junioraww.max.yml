@@ -23,8 +23,6 @@ Builds:
     output: build/outputs/apk/arm64Foss/release/app-arm64-foss-release-unsigned.apk
     scanignore:
       - node_modules/@esbuild
-    srclibs:
-      - rumax@ed790cf
     rm:
       - src-tauri/gen/android/app/google-services.json
       - src-tauri/gen/android/app/src/fcm
@@ -34,8 +32,10 @@ Builds:
       - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
       - . "$HOME/.cargo/env"
       - rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android wasm32-unknown-unknown
-      - sed -i 's|path = "../../rumax"|path = "$$rumax$$"|g' ../../../Cargo.toml
-      - cd ../../../.. && bun install --frozen-lockfile
+      - cd ../../../..
+      - git clone https://github.com/junioraww/rumax.git src-tauri/rumax && git -C src-tauri/rumax checkout ed790cf
+      - sed -i 's|path = "../../rumax"|path = "rumax"|g' src-tauri/Cargo.toml
+      - bun install --frozen-lockfile
       - cargo fetch --manifest-path src-tauri/Cargo.toml --locked
       - cargo fetch --manifest-path src-wasm/ru/Cargo.toml --locked
       - cargo fetch --manifest-path src-wasm/words/Cargo.toml --locked

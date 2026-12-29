@@ -10,10 +10,6 @@ on:
         description: "Branch of rumax to use"
         required: false
         default: "dev"
-      biometry_branch:
-        description: "Branch of tauri-plugin-biometry to use"
-        required: false
-        default: "main"
 
 jobs:
   browser-tests:
@@ -151,9 +147,7 @@ jobs:
       - name: Patch Cargo.toml for CI
         run: |
           RUMAX_BRANCH="${{ github.event.inputs.rumax_branch || 'dev' }}"
-          BIOMETRY_BRANCH="${{ github.event.inputs.biometry_branch || 'main' }}"
           sed -i "s|path = \"../../rumax\"|git = \"https://github.com/junioraww/rumax.git\", branch = \"$RUMAX_BRANCH\"|g" src-tauri/Cargo.toml
-          sed -i "s|path = \"../../tauri-plugin-biometry\"|git = \"https://github.com/junioraww/tauri-plugin-biometry.git\", branch = \"$BIOMETRY_BRANCH\"|g" src-tauri/Cargo.toml
           grep -E "rumax|tauri-plugin-biometry" src-tauri/Cargo.toml
 
       - run: bun install --frozen-lockfile
@@ -226,9 +220,7 @@ jobs:
       - name: Patch Cargo.toml for CI
         run: |
           RUMAX_BRANCH="${{ github.event.inputs.rumax_branch || 'dev' }}"
-          BIOMETRY_BRANCH="${{ github.event.inputs.biometry_branch || 'main' }}"
           sed -i "s|path = \"../../rumax\"|git = \"https://github.com/junioraww/rumax.git\", branch = \"$RUMAX_BRANCH\"|g" src-tauri/Cargo.toml
-          sed -i "s|path = \"../../tauri-plugin-biometry\"|git = \"https://github.com/junioraww/tauri-plugin-biometry.git\", branch = \"$BIOMETRY_BRANCH\"|g" src-tauri/Cargo.toml
           grep -E "rumax|tauri-plugin-biometry" src-tauri/Cargo.toml
 
       - run: bun install --frozen-lockfile
@@ -310,9 +302,7 @@ jobs:
       - name: Patch Cargo.toml for CI
         run: |
           $branch = "${{ github.event.inputs.rumax_branch || 'dev' }}"
-          $biometry_branch = "${{ github.event.inputs.biometry_branch || 'main' }}"
           (Get-Content src-tauri/Cargo.toml) -replace 'path = "\.\./\.\./rumax"', "git = `"https://github.com/junioraww/rumax.git`", branch = `"$branch`"" | Set-Content src-tauri/Cargo.toml
-          (Get-Content src-tauri/Cargo.toml) -replace 'path = "\.\./\.\./tauri-plugin-biometry"', "git = `"https://github.com/junioraww/tauri-plugin-biometry.git`", branch = `"$biometry_branch`"" | Set-Content src-tauri/Cargo.toml
           (Get-Content src-tauri/Cargo.toml) | Where-Object { $_ -notmatch 'libwebrtc' } | Set-Content src-tauri/Cargo.toml
           Select-String -Path src-tauri/Cargo.toml -Pattern "rumax|tauri-plugin-biometry"
 
@@ -374,9 +364,7 @@ jobs:
       - name: Patch Cargo.toml for CI
         run: |
           RUMAX_BRANCH="${{ github.event.inputs.rumax_branch || 'dev' }}"
-          BIOMETRY_BRANCH="${{ github.event.inputs.biometry_branch || 'main' }}"
           sed -i '' "s|path = \"../../rumax\"|git = \"https://github.com/junioraww/rumax.git\", branch = \"$RUMAX_BRANCH\"|g" src-tauri/Cargo.toml
-          sed -i '' "s|path = \"../../tauri-plugin-biometry\"|git = \"https://github.com/junioraww/tauri-plugin-biometry.git\", branch = \"$BIOMETRY_BRANCH\"|g" src-tauri/Cargo.toml
           sed -i '' '/libwebrtc/d' src-tauri/Cargo.toml
           grep -E "rumax|tauri-plugin-biometry" src-tauri/Cargo.toml
 
@@ -468,9 +456,7 @@ jobs:
       - name: Patch Cargo.toml for CI
         run: |
           RUMAX_BRANCH="${{ github.event.inputs.rumax_branch || 'dev' }}"
-          BIOMETRY_BRANCH="${{ github.event.inputs.biometry_branch || 'main' }}"
           sed -i "s|path = \"../../rumax\"|git = \"https://github.com/junioraww/rumax.git\", branch = \"$RUMAX_BRANCH\"|g" src-tauri/Cargo.toml
-          sed -i "s|path = \"../../tauri-plugin-biometry\"|git = \"https://github.com/junioraww/tauri-plugin-biometry.git\", branch = \"$BIOMETRY_BRANCH\"|g" src-tauri/Cargo.toml
           sed -i '/libwebrtc/d' src-tauri/Cargo.toml
           grep -E "rumax|tauri-plugin-biometry" src-tauri/Cargo.toml
 
@@ -601,9 +587,7 @@ jobs:
       - name: Patch Cargo.toml for CI
         run: |
           RUMAX_BRANCH="${{ github.event.inputs.rumax_branch || 'dev' }}"
-          BIOMETRY_BRANCH="${{ github.event.inputs.biometry_branch || 'main' }}"
           sed -i '' "s|path = \"../../rumax\"|git = \"https://github.com/junioraww/rumax.git\", branch = \"$RUMAX_BRANCH\"|g" src-tauri/Cargo.toml
-          sed -i '' "s|path = \"../../tauri-plugin-biometry\"|git = \"https://github.com/junioraww/tauri-plugin-biometry.git\", branch = \"$BIOMETRY_BRANCH\"|g" src-tauri/Cargo.toml
           sed -i '' '/libwebrtc/d' src-tauri/Cargo.toml
           grep -E "rumax|tauri-plugin-biometry" src-tauri/Cargo.toml
 
