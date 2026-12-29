@@ -1,4 +1,5 @@
 <script>
+  import { getDialogId } from "$lib/utils/chatMeta";
   import { createEventDispatcher, onMount } from "svelte";
   import { get } from "svelte/store";
   import { fade } from "svelte/transition";
@@ -157,7 +158,8 @@
   }
 
   function openDirectChat(user) {
-    const dialogId = Number(BigInt($currentUser) ^ BigInt(user.id));
+    const dialogId = getDialogId($currentUser, user?.id);
+    if (dialogId == null) return;
     openChat(dialogId);
     handleClose();
   }
@@ -272,7 +274,8 @@
               if (item.chat) chatId = item.chat.id;
               else if (item.contact) {
                 const c = item.contact;
-                chatId = Number(BigInt($currentUser) ^ BigInt(c.id));
+                chatId = getDialogId($currentUser, c.id);
+                if (chatId == null) return;
                 await updateContact(c);
               }
               openFoundChat(chatId);

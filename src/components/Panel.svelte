@@ -9,6 +9,8 @@
   import { getMountStore } from "$lib/plugins/mount-registry";
   import PluginMountSlot from "$components/plugins/PluginMountSlot.svelte";
   import { currentRealChats } from "$lib/stores/api";
+  import { derived } from "svelte/store";
+  import { getChatInfo } from "$lib/stores/messages";
   import Session from "$lib/stores/session";
   import { effectiveSnowConfig } from "$lib/stores/clientSettings";
   import SnowDriftBar from "$components/common/SnowDriftBar.svelte";
@@ -38,7 +40,23 @@
   const REORDER_COOLDOWN = 110;
 
   $: currentDefault = $panelConfig.defaultItem;
-  $: unreadChatsCount = ($currentRealChats || []).filter((c) => (c?.newMessages || 0) > 0).length;
+  const unreadChatsCount = derived(currentRealChats, (ids, set) => {
+    let total = 0;
+    let initializing = true;
+    const unsubscribe = ids.map(id => {
+      let unread = false;
+      return getChatInfo(id).subscribe(/** @param {{newMessages?: number} | null} chat */ chat => {
+        const next = Number(chat?.newMessages || 0) > 0;
+        if (unread === next) return;
+        unread = next;
+        total += next ? 1 : -1;
+        if (!initializing) set(total);
+      });
+    });
+    initializing = false;
+    set(total);
+    return () => unsubscribe.forEach(stop => stop());
+  }, 0);
   $: availableCatalogItems = [
     ...Object.values(CATALOG),
     ...Array.from($pluginPanelItems.values()),
@@ -301,8 +319,8 @@
                 style="-webkit-mask-image: url('/icons/{page.icon}.svg'); mask-image: url('/icons/{page.icon}.svg');"
               ></span>
             {/if}
-            {#if page.id === "chats" && unreadChatsCount > 0}
-              <span class="nav-badge font-title">{unreadChatsCount > 999 ? "999+" : unreadChatsCount}</span>
+            {#if page.id === "chats" && $unreadChatsCount > 0}
+              <span class="nav-badge font-title">{$unreadChatsCount > 999 ? "999+" : $unreadChatsCount}</span>
             {/if}
           </div>
           <span class="label">{page.name}</span>

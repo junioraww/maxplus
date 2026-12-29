@@ -12,6 +12,7 @@
   export let selectionMode = false;
   export let isSelected = false;
   export let chat = {};
+  /** @type {number | string | null | undefined} */
   export let contactId = null;
   export let userId = null;
   export let src = null;
