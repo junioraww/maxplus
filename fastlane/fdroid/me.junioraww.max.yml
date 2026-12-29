@@ -13,9 +13,9 @@ RepoType: git
 Repo: https://github.com/junioraww/maxplus.git
 
 Builds:
-  - versionName: 0.2.1
-    versionCode: 20199
-    commit: v0.2.1
+  - versionName: 0.2.2
+    versionCode: 20299
+    commit: v0.2.2
     subdir: src-tauri/gen/android/app
     sudo:
       - apt-get update
@@ -33,7 +33,7 @@ Builds:
       - . "$HOME/.cargo/env"
       - rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android wasm32-unknown-unknown
       - cd ../../../..
-      - git clone https://github.com/junioraww/rumax.git src-tauri/rumax && git -C src-tauri/rumax checkout ed790cf
+      - git clone https://github.com/junioraww/rumax.git src-tauri/rumax && git -C src-tauri/rumax checkout a2f21b6
       - sed -i 's|path = "../../rumax"|path = "rumax"|g' src-tauri/Cargo.toml
       - bun install --frozen-lockfile
       - cargo fetch --manifest-path src-tauri/Cargo.toml --locked
@@ -56,5 +56,5 @@ MaintainerNotes: |
 AutoUpdateMode: Version v%v
 UpdateCheckMode: Tags
 UpdateCheckData: src-tauri/tauri.conf.json|"versionCode":\s*(\d+)|.|"version":\s*"([^"]+)"
-CurrentVersion: 0.2.1
-CurrentVersionCode: 20199
+CurrentVersion: 0.2.2
+CurrentVersionCode: 20299
