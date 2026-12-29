@@ -2928,9 +2928,7 @@
     gap: 10px;
     padding: 8px 14px;
     border-radius: 999px;
-    background: rgba(20, 22, 30, 0.9);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(20, 22, 30, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.14);
     color: #fff;
     font-size: var(--font-size-subtitle-dynamic, 13px);

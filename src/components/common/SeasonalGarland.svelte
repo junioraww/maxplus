@@ -101,12 +101,9 @@
     ctx.globalAlpha = 1;
   }
 
-  function step(now) {
-    rafId = requestAnimationFrame(step);
+  function tick() {
     if (typeof document !== "undefined" && document.hidden) return;
-    if (now - lastDrawTs < 66) return;
-    lastDrawTs = now;
-    draw(now);
+    draw(performance.now());
   }
 
   onMount(() => {
@@ -117,12 +114,13 @@
       resizeObserver = new ResizeObserver(() => updateSize());
       resizeObserver.observe(hostEl);
     }
-    rafId = requestAnimationFrame(step);
+    draw(performance.now());
+    rafId = setInterval(tick, 120);
   });
 
   onDestroy(() => {
     if (!browser) return;
-    if (rafId !== null) cancelAnimationFrame(rafId);
+    if (rafId !== null) clearInterval(rafId);
     if (resizeObserver) resizeObserver.disconnect();
   });
 </script>
