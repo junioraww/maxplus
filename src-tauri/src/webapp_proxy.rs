@@ -9,6 +9,8 @@ use std::time::Duration;
 use tauri::Emitter;
 use tiny_http::{Header, Method, Response, Server};
 
+mod otp;
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct WebAppFilterRule {
     pub id: String,
@@ -107,6 +109,7 @@ fn check_blocked(url: &str) -> Option<String> {
 }
 
 struct ProxyState {
+    otp: Mutex<otp::Challenges>,
     last_origin: Mutex<String>,
     last_base_url: Mutex<String>,
     last_full_url: Mutex<String>,
@@ -441,7 +444,9 @@ fn handle_request(
     for h in request.headers() {
         let name = h.field.as_str().to_string();
         let val = h.value.as_str().to_string();
-        req_headers_map.insert(name.clone(), serde_json::Value::String(val.clone()));
+        if !name.eq_ignore_ascii_case("cookie") || !val.split(';').any(otp::is_state) {
+            req_headers_map.insert(name.clone(), serde_json::Value::String(val.clone()));
+        }
 
         if name.eq_ignore_ascii_case("origin") {
             browser_has_origin = true;
@@ -647,7 +652,10 @@ fn handle_request(
     if method_str == "POST" || method_str == "PUT" || method_str == "PATCH" {
         let _ = request.as_reader().read_to_end(&mut req_body);
     }
-    let req_body_str = if !req_body.is_empty() {
+    let otp_request = method_str == "POST" && matches!(candidates[0].as_str(), otp::INIT | otp::VERIFY);
+    let req_body_str = if otp_request {
+        None
+    } else if !req_body.is_empty() {
         if let Ok(s) = std::str::from_utf8(&req_body) {
             if s.len() > 32768 {
                 Some(format!("{}... [truncated]", &s[..32768]))
@@ -669,6 +677,8 @@ fn handle_request(
         get_origin_from_url(&candidates[0])
     };
 
+    // Never use the last page visited by another frame as the OTP caller.
+    let otp_page = otp_request.then(|| upstream_referer.clone());
     if upstream_referer.is_empty() {
         if let Ok(lock) = state.last_full_url.lock() {
             if !lock.is_empty() {
@@ -715,8 +725,23 @@ fn handle_request(
                 rb = rb.header("Origin", &upstream_origin);
             }
         }
+        let verifying = otp_request && url == otp::VERIFY;
+        let mut cookies = Vec::new();
         for (name, val) in &passthrough_headers {
-            rb = rb.header(name.as_str(), val.as_str());
+            if verifying && name.eq_ignore_ascii_case("cookie") {
+                cookies.extend(val.split(';').map(str::trim).filter(|c| !otp::is_state(c)));
+            } else {
+                rb = rb.header(name.as_str(), val.as_str());
+            }
+        }
+        if verifying {
+            let challenge = state.otp.lock().ok().and_then(|mut jar| {
+                jar.take(otp_page.as_deref()?, url, &req_body, std::time::Instant::now())
+            });
+            cookies.extend(challenge.as_deref());
+            if !cookies.is_empty() {
+                rb = rb.header(reqwest::header::COOKIE, cookies.join("; "));
+            }
         }
         if !req_body.is_empty() {
             rb = rb.body(req_body.clone());
@@ -842,6 +867,9 @@ fn handle_request(
 
     let mut resp_headers_map = serde_json::Map::new();
     for (k, v) in res.headers() {
+        if otp_request && k == reqwest::header::SET_COOKIE {
+            continue;
+        }
         if let Ok(val_str) = v.to_str() {
             resp_headers_map.insert(
                 k.as_str().to_string(),
@@ -899,6 +927,14 @@ fn handle_request(
         }
         if name.eq_ignore_ascii_case("set-cookie") {
             let val = v.to_str().unwrap_or("");
+            if matches!(effective_target.as_str(), otp::INIT | otp::VERIFY) && otp::is_state(val) {
+                if status == 201 && effective_target == otp::INIT {
+                    if let (Some(page), Ok(mut jar)) = (&otp_page, state.otp.lock()) {
+                        jar.remember(page, &effective_target, &req_body, val, std::time::Instant::now());
+                    }
+                }
+                continue;
+            }
             let cleaned = clean_set_cookie_header(val);
             if let Ok(h) = Header::from_bytes(name.as_bytes(), cleaned.as_bytes()) {
                 headers.push(h);
@@ -937,6 +973,9 @@ fn handle_request(
                 for (ck, cv) in res.headers() {
                     if ck.as_str().eq_ignore_ascii_case("set-cookie") {
                         if let Ok(cval) = cv.to_str() {
+                            if matches!(effective_target.as_str(), otp::INIT | otp::VERIFY) && otp::is_state(cval) {
+                                continue;
+                            }
                             let cleaned = clean_set_cookie_header(cval);
                             if let Ok(h) = Header::from_bytes(b"Set-Cookie", cleaned.as_bytes()) {
                                 resp_headers.push(h);
@@ -1084,7 +1123,9 @@ fn handle_request(
         headers.push(h);
     }
 
-    let resp_body_preview = if len > 0 {
+    let resp_body_preview = if otp_request {
+        None
+    } else if len > 0 {
         if is_html
             || content_type.contains("javascript")
             || content_type.contains("json")
@@ -1148,7 +1189,9 @@ fn handle_request(
 
 fn build_webapp_blocking_client(proxy_cfg: Option<&rumax::ProxyConfig>) -> reqwest::blocking::Client {
     let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.url().as_str().contains("externalCallback=1") {
+        if attempt.previous().last().is_some_and(|url| url.as_str() == otp::VERIFY) {
+            attempt.stop()
+        } else if attempt.url().as_str().contains("externalCallback=1") {
             attempt.stop()
         } else if attempt.previous().len() >= 10 {
             attempt.stop()
@@ -1199,6 +1242,7 @@ pub fn start_webapp_proxy() {
             build_webapp_blocking_client,
         ));
         let state = Arc::new(ProxyState {
+            otp: Mutex::new(otp::Challenges::default()),
             last_origin: Mutex::new(String::new()),
             last_base_url: Mutex::new(String::new()),
             last_full_url: Mutex::new(String::new()),
