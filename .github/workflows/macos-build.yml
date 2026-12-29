@@ -7,10 +7,6 @@ on:
         description: "Branch of rumax to use"
         required: false
         default: "dev"
-      biometry_branch:
-        description: "Branch of tauri-plugin-biometry to use"
-        required: false
-        default: "main"
 
 jobs:
   build:
@@ -44,9 +40,7 @@ jobs:
       - name: Patch Cargo.toml for CI
         run: |
           RUMAX_BRANCH="${{ github.event.inputs.rumax_branch || 'dev' }}"
-          BIOMETRY_BRANCH="${{ github.event.inputs.biometry_branch || 'main' }}"
           sed -i '' "s|path = \"../../rumax\"|git = \"https://github.com/junioraww/rumax.git\", branch = \"$RUMAX_BRANCH\"|g" src-tauri/Cargo.toml
-          sed -i '' "s|path = \"../../tauri-plugin-biometry\"|git = \"https://github.com/junioraww/tauri-plugin-biometry.git\", branch = \"$BIOMETRY_BRANCH\"|g" src-tauri/Cargo.toml
           sed -i '' '/libwebrtc/d' src-tauri/Cargo.toml
           grep -E "rumax|tauri-plugin-biometry" src-tauri/Cargo.toml
 

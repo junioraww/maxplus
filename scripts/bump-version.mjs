@@ -85,6 +85,49 @@ const restoreBackups = () => {
   }
 };
 
+const resolveRumaxCommit = () => {
+  let remoteFull = "";
+  try {
+    const out = execFileSync(
+      "git",
+      ["ls-remote", "https://github.com/junioraww/rumax.git", "refs/heads/main"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+    ).trim();
+    remoteFull = out.split(/\s+/)[0] || "";
+  } catch (err) {
+    console.error("Failed to query remote rumax main branch:", err?.message || err);
+    process.exit(1);
+  }
+  if (!remoteFull) {
+    console.error("Could not resolve refs/heads/main on https://github.com/junioraww/rumax.git");
+    process.exit(1);
+  }
+
+  const localRumax = path.resolve(root, "../rumax");
+  if (fs.existsSync(localRumax)) {
+    let localFull = "";
+    try {
+      localFull = execFileSync("git", ["-C", localRumax, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    } catch (err) {
+      console.error("Failed to read local ../rumax HEAD:", err?.message || err);
+      process.exit(1);
+    }
+    if (localFull !== remoteFull) {
+      console.error(
+        `Refusing to bump: local ../rumax HEAD (${localFull.slice(0, 7)}) does not match remote rumax main (${remoteFull.slice(0, 7)}). Push or sync rumax main first.`
+      );
+      process.exit(1);
+    }
+  }
+
+  return remoteFull.slice(0, 7);
+};
+
+const rumaxCommit = resolveRumaxCommit();
+
 try {
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   pkg.version = version;
@@ -120,6 +163,11 @@ try {
       .replace(/^(\s*commit:\s*).+$/m, `$1v${version}`)
       .replace(/^(CurrentVersion:\s*).+$/m, `$1${version}`)
       .replace(/^(CurrentVersionCode:\s*)\d+$/m, `$1${versionCode}`);
+    if (rumaxCommit) {
+      yml = yml
+        .replace(/(git -C src-tauri\/rumax checkout )[0-9a-fA-F]+/, `$1${rumaxCommit}`)
+        .replace(/^(\s*-\s*rumax@)[0-9a-fA-F]+$/m, `$1${rumaxCommit}`);
+    }
     writeWithBackup(fdroidPath, yml);
   }
 
@@ -151,4 +199,6 @@ try {
   throw err;
 }
 
-console.log(`Bumped version to ${version} (Android versionCode: ${versionCode})`);
+console.log(
+  `Bumped version to ${version} (Android versionCode: ${versionCode}${rumaxCommit ? `, rumax: ${rumaxCommit}` : ""})`
+);
