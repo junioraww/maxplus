@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { invoke } from "@tauri-apps/api/core";
   import Chats from "./chats/+page.svelte";
@@ -44,7 +44,6 @@
   import {
     hasPromptedAddressBook,
     isMobileAddressBookSupported,
-    markAddressBookPrompted,
   } from "$lib/services/addressBook";
   import { getCurrentAccount, getAccounts, setCurrentAccount } from "$lib/stores/accounts";
   import { openLockScreen } from "$lib/stores/lockScreen";
@@ -231,21 +230,22 @@
     return set;
   })();
 
-  let checkedAddressBookForUser = null;
+  let promptRevision = 0;
+  onDestroy(() => { promptRevision++; });
 
-  $: if ($currentUser && checkedAddressBookForUser !== $currentUser) {
-    checkedAddressBookForUser = $currentUser;
-    maybePromptAddressBook($currentUser);
-  }
+  $: maybePromptAddressBook($currentUser);
 
+  /** @param {number | string | null | undefined} accountId */
   async function maybePromptAddressBook(accountId) {
+    const revision = ++promptRevision;
+    if (!accountId) return;
+    const isCurrent = () => revision === promptRevision && $currentUser === accountId;
     try {
       const supported = await isMobileAddressBookSupported();
       if (!supported) return;
       const alreadyPrompted = await hasPromptedAddressBook(accountId);
-      if (alreadyPrompted) return;
-      await markAddressBookPrompted(accountId);
-      await openContactsImport();
+      if (alreadyPrompted || !isCurrent()) return;
+      await openContactsImport({ automatic: true }, isCurrent);
     } catch {}
   }
 

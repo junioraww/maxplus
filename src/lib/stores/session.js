@@ -348,8 +348,9 @@ export async function openStartConversation() {
   return openScreen(mod.default || mod);
 }
 
-export async function openContactsImport(props = {}) {
+export async function openContactsImport(props = {}, canOpen = () => true) {
   const mod = await import("$components/contacts/ContactsImportScreen.svelte");
+  if (!canOpen()) return;
   return openScreen(mod.default || mod, props);
 }
 

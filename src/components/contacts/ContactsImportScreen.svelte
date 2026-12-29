@@ -14,6 +14,7 @@
   export let close = null;
   export let setBackHandler = null;
   export let skipRationale = false;
+  export let automatic = false;
 
   const dispatch = createEventDispatcher();
 
@@ -76,6 +77,7 @@
   }
 
   onMount(async () => {
+    if (automatic) markAddressBookPrompted($currentUser).catch(() => {});
     if (!setBackHandler) {
       unregisterBack = registerBackHandler(handleBack);
     }
