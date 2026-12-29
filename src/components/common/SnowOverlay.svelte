@@ -22,8 +22,11 @@
   let height = 0;
   let dpr = 1;
   let rafId = null;
+  let frameTimer = null;
   let lastTs = 0;
   let docHidden = false;
+  let driftDirty = true;
+  let blockDirty = true;
 
   let sprites = [];
   let flakes = [];
@@ -44,6 +47,10 @@
   $: hasOpaquePortalScreen = $layerStack.some(
     (l) => l.type === "screen" && !l.isClosing && !l.options?.transparent
   );
+  $: if (browser && ($layerStack || blockSettleEnabled !== undefined)) {
+    driftDirty = true;
+    blockDirty = true;
+  }
 
   $: if (browser && width > 0 && height > 0 && densityFactor) {
     syncFlakePool();
@@ -101,53 +108,74 @@
     const rect = hostEl.getBoundingClientRect();
     width = Math.max(1, Math.floor(rect.width));
     height = Math.max(1, Math.floor(rect.height));
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = 1;
 
-    canvasEl.width = Math.floor(width * dpr);
-    canvasEl.height = Math.floor(height * dpr);
+    canvasEl.width = width;
+    canvasEl.height = height;
     ctx = canvasEl.getContext("2d");
     if (ctx) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
+    driftDirty = true;
+    blockDirty = true;
     lastDriftSampleTs = 0;
+    lastBlockSampleTs = 0;
     sampleSurfacesIfNeeded(performance.now());
     syncFlakePool();
   }
 
   function sampleSurfacesIfNeeded(now) {
+    const needDrift = driftDirty || now - lastDriftSampleTs >= 350;
+    const needBlocks = blockSettleEnabled && (blockDirty || now - lastBlockSampleTs >= 1500);
+    if (!needDrift && !needBlocks) return;
+
     const containerRect = hostEl?.getBoundingClientRect();
     if (!containerRect) return;
     const root = scope === "chats" ? hostEl?.parentElement : document;
 
-    if (now - lastDriftSampleTs >= 250) {
+    if (needDrift && now - lastDriftSampleTs >= (driftDirty ? 100 : 350)) {
       lastDriftSampleTs = now;
+      driftDirty = false;
       driftTargets = (scope === "everywhere" && hasOpaquePortalScreen)
         ? []
         : collectDriftTargets(root, containerRect);
     }
 
     if (!blockSettleEnabled) {
+      blockDirty = false;
       if (blockEdges.length > 0) blockEdges = [];
       if (settledSpecs.length > 0) settledSpecs = [];
       return;
     }
 
-    if (now - lastBlockSampleTs >= 1100) {
+    if (needBlocks && now - lastBlockSampleTs >= (blockDirty ? 120 : 1500)) {
       lastBlockSampleTs = now;
+      blockDirty = false;
       blockEdges = collectBlockTopEdges(root, containerRect);
     }
   }
 
   function handleScrollFade() {
+    driftDirty = true;
+    blockDirty = true;
     for (let i = 0; i < settledSpecs.length; i++) {
       settledSpecs[i].life = Math.max(settledSpecs[i].life, settledSpecs[i].maxLife * 0.72);
     }
   }
 
+  function scheduleNextFrame() {
+    if (frameTimer !== null || rafId !== null) return;
+    frameTimer = setTimeout(() => {
+      frameTimer = null;
+      rafId = requestAnimationFrame(step);
+    }, 36);
+  }
+
   function step(now) {
-    rafId = requestAnimationFrame(step);
+    rafId = null;
     if (paused || docHidden || !ctx || width <= 0 || height <= 0) {
       lastTs = now;
+      scheduleNextFrame();
       return;
     }
 
@@ -250,6 +278,7 @@
     }
 
     ctx.globalAlpha = 1;
+    scheduleNextFrame();
   }
 
   function handleVisibilityChange() {
@@ -275,6 +304,7 @@
 
   onDestroy(() => {
     if (!browser) return;
+    if (frameTimer !== null) clearTimeout(frameTimer);
     if (rafId !== null) cancelAnimationFrame(rafId);
     if (resizeObserver) resizeObserver.disconnect();
     document.removeEventListener("visibilitychange", handleVisibilityChange);

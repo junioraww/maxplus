@@ -83,7 +83,7 @@
     const nextW = Math.max(1, Math.floor(rect.width));
     if (nextW === width && ctx) return;
     width = nextW;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = 1;
 
     canvasEl.width = Math.floor(width * dpr);
     canvasEl.height = Math.floor(canvasHeight * dpr);

@@ -127,6 +127,7 @@ class MediaPoolEngine {
     this.pauseStartedAt = 0;
     this.pauseListeners = new Set();
     this.rafId = null;
+    this.renderTimer = null;
     this.render = this.render.bind(this);
 
     if (typeof document !== "undefined") {
@@ -377,7 +378,7 @@ class MediaPoolEngine {
         entry.masterCtx = entry.masterCanvas.getContext("2d", { willReadFrequently: false });
         if (entry.masterCtx) {
           entry.masterCtx.imageSmoothingEnabled = true;
-          entry.masterCtx.imageSmoothingQuality = "medium";
+          entry.masterCtx.imageSmoothingQuality = targetSize <= 160 ? "low" : "medium";
         }
       }
     }
@@ -1000,6 +1001,10 @@ class MediaPoolEngine {
 
     if (nowPaused) {
       this.pauseStartedAt = now;
+      if (this.renderTimer) {
+        clearTimeout(this.renderTimer);
+        this.renderTimer = null;
+      }
       if (this.rafId) {
         cancelAnimationFrame(this.rafId);
         this.rafId = null;
@@ -1158,8 +1163,9 @@ class MediaPoolEngine {
           }
         }
 
-        // Wait until decoder has a painted frame and throttle live blits to ~30fps
-        if ((video.readyState >= 3 || video.currentTime > 0) && now - entry.lastLiveDrawTime >= 30) {
+        // Wait until decoder has a painted frame and throttle live blits
+        const liveMinInterval = this._hasHighResConsumer(entry) ? 30 : 42;
+        if ((video.readyState >= 3 || video.currentTime > 0) && now - entry.lastLiveDrawTime >= liveMinInterval) {
           entry.lastLiveDrawTime = now;
           let frame;
           if (!entry.isCapturing && entry.visibleConsumers.size === 1) {
@@ -1228,7 +1234,24 @@ class MediaPoolEngine {
     }
 
     if (keepLoopRunning) {
-      this.rafId = requestAnimationFrame(this.render);
+      let anyHighRes = false;
+      for (const entry of this.pool.values()) {
+        if (entry.type === "video" && entry.visibleConsumers.size > 0 && this._hasHighResConsumer(entry)) {
+          anyHighRes = true;
+          break;
+        }
+      }
+      if (anyHighRes) {
+        this.rafId = requestAnimationFrame(this.render);
+      } else {
+        this.rafId = null;
+        this.renderTimer = setTimeout(() => {
+          this.renderTimer = null;
+          if (this.isRendering && !this.isPaused) {
+            this.rafId = requestAnimationFrame(this.render);
+          }
+        }, 36);
+      }
     } else {
       this.rafId = null;
       this.isRendering = false;

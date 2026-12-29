@@ -76,6 +76,27 @@ export default defineConfig(async () => {
     devSourcemap: true,
   },
 
+  optimizeDeps: {
+    include: [
+      "@choochmeque/tauri-plugin-biometry-api",
+      "@tauri-apps/api",
+      "@tauri-apps/api/app",
+      "@tauri-apps/api/core",
+      "@tauri-apps/api/event",
+      "@tauri-apps/api/path",
+      "@tauri-apps/api/window",
+      "@tauri-apps/plugin-dialog",
+      "@tauri-apps/plugin-notification",
+      "@tauri-apps/plugin-opener",
+      "@tauri-apps/plugin-os",
+      "jsqr",
+      "lottie-web/build/player/lottie_light_canvas",
+      "mp4-muxer",
+      "omggif",
+      "qrcode",
+    ],
+  },
+
   clearScreen: false,
   server: {
     port: 1420,
