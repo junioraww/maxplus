@@ -21,8 +21,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
-import java.net.NetworkInterface
-import java.util.Collections
 import java.util.concurrent.CountDownLatch
 
 class MainActivity : TauriActivity() {
@@ -144,20 +142,11 @@ class MainActivity : TauriActivity() {
       val ctx = getApplicationContextStatic() ?: return false
       return try {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val hasVpnNet = cm?.allNetworks?.any { net ->
-          val caps = cm.getNetworkCapabilities(net) ?: return@any false
-          caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-        } ?: false
-
-        if (hasVpnNet) return true
-
-        val ifaces = Collections.list(NetworkInterface.getNetworkInterfaces())
-        ifaces.any { iface ->
-          if (!iface.isUp || iface.isLoopback) return@any false
-          val name = iface.name.lowercase()
-          name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("wg") || name.startsWith("ipsec")
-        }
+          ?: return false
+        val network = cm.boundNetworkForProcess ?: cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+          !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
       } catch (_: Throwable) {
         false
       }
